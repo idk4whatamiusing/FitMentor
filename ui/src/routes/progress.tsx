@@ -13,9 +13,11 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import { FileText } from "lucide-react";
+import { FileText, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { jsPDF } from "jspdf";
+import { SharePostDialog } from "@/components/SharePostDialog";
+import type { ShareCard } from "@/utils/community";
 import { PageHeader, PrimaryButton, SectionLabel, StatBlock } from "@/components/editorial";
 
 export const Route = createFileRoute("/progress")({
@@ -150,6 +152,11 @@ function ProgressPage() {
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [streak, setStreak] = useState(0);
   const [weight, setWeight] = useState("");
+  const [share, setShare] = useState<{
+    card: ShareCard;
+    caption: string;
+    weightKg?: number;
+  } | null>(null);
   const { profile } = useProfile();
 
   useEffect(() => {
@@ -182,6 +189,58 @@ function ProgressPage() {
     toast.success("Weight logged");
   };
 
+  const todayLabel = new Date().toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+  });
+  const rangeLabel =
+    logs.length > 1
+      ? `${new Date(`${logs[0].date}T00:00:00`).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+        })} – ${new Date(`${logs[logs.length - 1].date}T00:00:00`).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+        })}`
+      : todayLabel;
+
+  const shareWeek = () => {
+    setShare({
+      card: {
+        kind: "progress",
+        title: workouts > 0 ? `${workouts} workouts this week` : "A quieter week",
+        subtitle: "Seven days of sleep, food, steps, and training.",
+        stats: [
+          { label: "Workouts", value: `${workouts}/${profile?.daysPerWeek ?? 4}` },
+          { label: "Protein", value: `${avgProtein} g` },
+          { label: "Sleep", value: `${avgSleep} h` },
+          { label: "Streak", value: `${streak} d` },
+        ],
+        date: rangeLabel,
+        footnote: "Logged in FitMentor",
+      },
+      caption: `Week in review: ${workouts} workouts, ${avgProtein}g protein, ${avgSleep}h sleep.`,
+      weightKg: profile?.weightKg,
+    });
+  };
+
+  const shareStreak = () => {
+    setShare({
+      card: {
+        kind: "milestone",
+        title: `${streak}-day streak`,
+        subtitle: "Showing up, one day at a time.",
+        stats: [
+          { label: "Workouts", value: String(workouts) },
+          { label: "Protein", value: `${avgProtein} g` },
+        ],
+        date: todayLabel,
+        footnote: "Milestone",
+      },
+      caption: `${streak} days in a row. Still showing up.`,
+    });
+  };
+
   return (
     <MobileShell wide>
       <div className="px-5 pt-8 lg:px-8 lg:pt-12">
@@ -194,12 +253,28 @@ function ProgressPage() {
           }
           description="Seven days at a glance. Log the same things at the same time and the trend does the talking."
           action={
-            <button
-              onClick={() => exportPDF(logs, streak, profile)}
-              className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-            >
-              <FileText className="h-3.5 w-3.5" /> Export PDF
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {streak >= 3 ? (
+                <button
+                  onClick={shareStreak}
+                  className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+                >
+                  <Share2 className="h-3.5 w-3.5" /> Share streak
+                </button>
+              ) : null}
+              <button
+                onClick={shareWeek}
+                className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              >
+                <Share2 className="h-3.5 w-3.5" /> Share week
+              </button>
+              <button
+                onClick={() => exportPDF(logs, streak, profile)}
+                className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              >
+                <FileText className="h-3.5 w-3.5" /> Export PDF
+              </button>
+            </div>
           }
         />
 
@@ -346,6 +421,18 @@ function ProgressPage() {
           </div>
         </div>
       </div>
+
+      {share ? (
+        <SharePostDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setShare(null);
+          }}
+          card={share.card}
+          caption={share.caption}
+          weightKg={share.weightKg}
+        />
+      ) : null}
     </MobileShell>
   );
 }

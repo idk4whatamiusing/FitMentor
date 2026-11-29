@@ -23,6 +23,8 @@ import {
   VerdictHero,
 } from "@/components/home";
 import { computeReadiness } from "@/utils/readiness";
+import { SharePostDialog } from "@/components/SharePostDialog";
+import type { ShareCard } from "@/utils/community";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({ meta: [{ title: "Today — FitMentor" }] }),
@@ -36,6 +38,7 @@ function DashboardPage() {
   const [streak, setStreak] = useState(0);
   const [week, setWeek] = useState<DailyLog[]>([]);
   const [apiPlan, setApiPlan] = useState<ReturnType<typeof generateWorkoutPlan>>([]);
+  const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const meFn = useServerFn(proxyMe);
   const workoutFn = useServerFn(proxyWorkoutPlan);
 
@@ -154,6 +157,30 @@ function DashboardPage() {
     saveLog({ ...ensureToday(), ...patch });
   }
 
+  const shareReadiness = () => {
+    const hasScore = readiness.score !== null;
+    setShare({
+      card: {
+        kind: "insight",
+        title: hasScore ? `${readiness.verdict} today.` : "Today's check-in.",
+        subtitle: hasScore
+          ? `Readiness ${readiness.score}% from today's sleep, water, protein, and steps.`
+          : "Readiness is derived from today's logs, never guessed.",
+        stats: [
+          { label: "Sleep", value: log.sleep > 0 ? `${log.sleep} h` : "—" },
+          { label: "Protein", value: `${log.proteinG} g` },
+          { label: "Water", value: `${log.water}/8` },
+          { label: "Steps", value: log.steps > 0 ? log.steps.toLocaleString("en-IN") : "—" },
+        ],
+        date: dateLabel,
+        footnote: "From today's logs",
+      },
+      caption: hasScore
+        ? `Readiness ${readiness.score}% — ${readiness.verdict.toLowerCase()} today.`
+        : "Today's check-in: sleep, water, protein, steps.",
+    });
+  };
+
   return (
     <MobileShell wide>
       <div className="px-5 pb-4 pt-5 lg:px-8 lg:pt-8">
@@ -177,7 +204,11 @@ function DashboardPage() {
 
           <div className="grid min-w-0 grid-cols-5 gap-3.5 lg:col-span-2">
             <div className="col-span-3 min-w-0">
-              <ReadinessCard readiness={readiness} history={readinessHistory} />
+              <ReadinessCard
+                readiness={readiness}
+                history={readinessHistory}
+                onShare={shareReadiness}
+              />
             </div>
             <div className="col-span-2 min-w-0">
               <LoadCard
@@ -208,6 +239,17 @@ function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {share ? (
+        <SharePostDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setShare(null);
+          }}
+          card={share.card}
+          caption={share.caption}
+        />
+      ) : null}
     </MobileShell>
   );
 }

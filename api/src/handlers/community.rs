@@ -330,12 +330,77 @@ struct MediaUpload {
     size_bytes: i64,
 }
 
+const SHARE_CARD_KINDS: [&str; 7] = [
+    "insight",
+    "progress",
+    "workout",
+    "meal",
+    "coach",
+    "milestone",
+    "text",
+];
+
+fn clean_card_str(value: Option<&Value>, max: usize) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.chars().take(max).collect())
+}
+
+/// Validate a share card snapshot.
+///
+/// The card is rendered by the client, so the server only accepts known
+/// variants and bounded plain-text fields. Links and markup never survive.
+fn sanitize_card(value: Option<&Value>) -> Result<Option<Value>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(card) = value.as_object() else {
+        return Err("invalid_card".into());
+    };
+    let kind = card.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !SHARE_CARD_KINDS.contains(&kind) {
+        return Err("invalid_card".into());
+    }
+    let title = clean_card_str(card.get("title"), 120).ok_or_else(|| "invalid_card".to_string())?;
+    let mut clean = json!({ "kind": kind, "title": title });
+    for (field, max) in [
+        ("subtitle", 160usize),
+        ("body", 800),
+        ("footnote", 120),
+        ("date", 40),
+    ] {
+        if let Some(text) = clean_card_str(card.get(field), max) {
+            clean[field] = json!(text);
+        }
+    }
+    if let Some(stats) = card.get("stats").and_then(Value::as_array) {
+        let mut clean_stats = Vec::new();
+        for stat in stats.iter().take(6) {
+            let label = clean_card_str(stat.get("label"), 40);
+            let value = clean_card_str(stat.get("value"), 40);
+            if let (Some(label), Some(value)) = (label, value) {
+                clean_stats.push(json!({ "label": label, "value": value }));
+            }
+        }
+        if !clean_stats.is_empty() {
+            clean["stats"] = json!(clean_stats);
+        }
+    }
+    Ok(Some(clean))
+}
+
 /// Build the stored body from text plus server-verified media keys.
 ///
 /// Clients never send URLs: every key must belong to the caller and exist in
 /// `media_uploads`, and the canonical metadata is read back from that row.
 async fn build_body(users: &PgPool, user_id: &str, variables: &Value) -> Result<String, String> {
     let text = var_str(variables, "text").trim().to_string();
+    let card = sanitize_card(variables.get("card"))?;
     let requested = media_for(variables);
     let items = requested.as_array().cloned().unwrap_or_default();
     if items.len() > 4 {
@@ -376,13 +441,28 @@ async fn build_body(users: &PgPool, user_id: &str, variables: &Value) -> Result<
         media.push(entry);
     }
 
-    if text.is_empty() && media.is_empty() {
+    if text.is_empty() && media.is_empty() && card.is_none() {
         return Err("empty_post".into());
     }
     if text.chars().count() > 2000 {
         return Err("post_too_long".into());
     }
-    Ok(json!({ "text": text, "media": media }).to_string())
+    // Older clients only know `text`. A card-only post therefore keeps a
+    // readable caption so it still makes sense outside this build.
+    let text = if text.is_empty() {
+        card.as_ref()
+            .and_then(|value| value.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        text
+    };
+    let mut body = json!({ "text": text, "media": media });
+    if let Some(card) = card {
+        body["card"] = card;
+    }
+    Ok(body.to_string())
 }
 
 /// Mark the media referenced by a post as claimed.
@@ -992,4 +1072,56 @@ pub async fn backfill(users: &PgPool, community: &PgPool) -> Result<Value, Strin
         "reports": reports_written,
         "blocks": blocks_written,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_card;
+    use serde_json::json;
+
+    #[test]
+    fn card_requires_a_known_kind_and_title() {
+        assert!(sanitize_card(Some(&json!({ "kind": "progress" }))).is_err());
+        assert!(sanitize_card(Some(&json!({ "kind": "hack", "title": "no" }))).is_err());
+        assert!(sanitize_card(Some(&json!({ "kind": "progress", "title": "Week" }))).is_ok());
+    }
+
+    #[test]
+    fn card_is_bounded_and_keeps_only_plain_fields() {
+        let stats: Vec<_> = (0..9)
+            .map(|_| json!({ "label": "L".repeat(80), "value": "V".repeat(80) }))
+            .collect();
+        let clean = sanitize_card(Some(&json!({
+            "kind": "meal",
+            "title": "T".repeat(200),
+            "subtitle": "S".repeat(300),
+            "body": "B".repeat(2000),
+            "footnote": "F".repeat(300),
+            "date": "D".repeat(80),
+            "stats": stats,
+            "url": "https://evil.example",
+            "html": "<script>alert(1)</script>",
+        })))
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(clean["title"].as_str().unwrap().chars().count(), 120);
+        assert_eq!(clean["subtitle"].as_str().unwrap().chars().count(), 160);
+        assert_eq!(clean["body"].as_str().unwrap().chars().count(), 800);
+        assert_eq!(clean["footnote"].as_str().unwrap().chars().count(), 120);
+        assert_eq!(clean["date"].as_str().unwrap().chars().count(), 40);
+        assert_eq!(clean["stats"].as_array().unwrap().len(), 6);
+        assert_eq!(
+            clean["stats"][0]["label"].as_str().unwrap().chars().count(),
+            40
+        );
+        assert!(clean.get("url").is_none());
+        assert!(clean.get("html").is_none());
+    }
+
+    #[test]
+    fn null_card_is_absent() {
+        assert!(sanitize_card(Some(&json!(null))).unwrap().is_none());
+        assert!(sanitize_card(None).unwrap().is_none());
+    }
 }

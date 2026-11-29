@@ -23,10 +23,29 @@ export interface UploadedMedia {
   duration?: number;
 }
 
+export type ShareCardKind =
+  "insight" | "progress" | "workout" | "meal" | "coach" | "milestone" | "text";
+
+export interface ShareCardStat {
+  label: string;
+  value: string;
+}
+
+/** A snapshot rendered as a card. Values are fixed at publish time. */
+export interface ShareCard {
+  kind: ShareCardKind;
+  title: string;
+  subtitle?: string;
+  body?: string;
+  stats?: ShareCardStat[];
+  footnote?: string;
+  date?: string;
+}
+
 export interface CommunityPost {
   id: string;
   user_id: string;
-  body: { text: string; media: CommunityMedia[] };
+  body: { text: string; media: CommunityMedia[]; card?: ShareCard };
   parent_id: string | null;
   reshare_id: string | null;
   hidden: boolean;
@@ -102,10 +121,10 @@ export const community = {
   },
 
   // Mutations
-  createPost(text: string, media?: UploadedMedia[]) {
+  createPost(text: string, media?: UploadedMedia[], card?: ShareCard) {
     return gql<{ createPost: CommunityPost }>(
-      "mutation createPost($text: String, $media: JSON)",
-      { text, media: media ?? [] },
+      "mutation createPost($text: String, $media: JSON, $card: JSON)",
+      { text, media: media ?? [], card: card ?? null },
     );
   },
 
@@ -122,14 +141,10 @@ export const community = {
     );
   },
 
-  replyToPost(
-    postId: string,
-    text: string,
-    media?: UploadedMedia[],
-  ) {
+  replyToPost(postId: string, text: string, media?: UploadedMedia[], card?: ShareCard) {
     return gql<{ replyToPost: CommunityPost }>(
-      "mutation replyToPost($postId: String, $text: String, $media: JSON)",
-      { postId, text, media: media ?? [] },
+      "mutation replyToPost($postId: String, $text: String, $media: JSON, $card: JSON)",
+      { postId, text, media: media ?? [], card: card ?? null },
     );
   },
 
@@ -140,12 +155,7 @@ export const community = {
     );
   },
 
-  requestUploadUrl(
-    kind: MediaKind,
-    contentType: string,
-    size: number,
-    duration?: number,
-  ) {
+  requestUploadUrl(kind: MediaKind, contentType: string, size: number, duration?: number) {
     return gql<{
       requestUploadUrl: {
         uploadUrl: string;
@@ -243,9 +253,7 @@ async function prepareImage(
   };
 }
 
-function probeVideo(
-  file: File,
-): Promise<{ duration: number; width: number; height: number }> {
+function probeVideo(file: File): Promise<{ duration: number; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");

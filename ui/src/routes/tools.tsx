@@ -32,7 +32,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { CommunityMedia, UploadedMedia } from "@/utils/community";
+import { ShareCardView } from "@/components/ShareCard";
+import type { CommunityMedia, ShareCard, UploadedMedia } from "@/utils/community";
 import { toast } from "sonner";
 import { PageHeader, Pill as EditorialPill, ProgressBar, SectionLabel } from "@/components/editorial";
 import { Button } from "@/components/ui/button";
@@ -828,6 +829,7 @@ type CommunityPostView = {
   userId: string;
   text: string;
   media: CommunityMedia[];
+  card?: ShareCard;
   timestamp: number;
   likedByMe: boolean;
   likes: number;
@@ -847,6 +849,7 @@ function toCommunityView(p: any): CommunityPostView {
     userId: p.user_id,
     text: p.body?.text ?? "",
     media: Array.isArray(p.body?.media) ? p.body.media : [],
+    card: p.body?.card ?? undefined,
     timestamp: Number.isNaN(parsed) ? Date.now() : parsed,
     likedByMe: !!p.liked_by_me,
     likes: p.like_count ?? 0,
@@ -936,9 +939,7 @@ function CommunityFeed() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Upload failed";
       toast.error(
-        message === "media_not_configured"
-          ? "Media uploads are not configured yet."
-          : message,
+        message === "media_not_configured" ? "Media uploads are not configured yet." : message,
       );
     } finally {
       setUploading(false);
@@ -1339,6 +1340,8 @@ function CommunityFeed() {
                 </div>
               </div>
 
+              {post.card ? <ShareCardView card={post.card} className="mt-4" /> : null}
+
               {post.text ? (
                 <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">{post.text}</p>
               ) : null}
@@ -1394,9 +1397,7 @@ function CommunityFeed() {
                   onClick={() => toggleLike(post.id)}
                   className={cn(
                     "flex items-center gap-1.5 text-xs transition-colors",
-                    post.likedByMe
-                      ? "text-orange"
-                      : "text-muted-foreground hover:text-foreground",
+                    post.likedByMe ? "text-orange" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   <Heart className={cn("h-4 w-4", post.likedByMe && "fill-orange")} />

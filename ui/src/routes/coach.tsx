@@ -10,11 +10,14 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Share2,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
+import { SharePostDialog } from "@/components/SharePostDialog";
+import type { ShareCard } from "@/utils/community";
 import {
   proxyCoachSessions,
   proxyCoachSession,
@@ -58,6 +61,7 @@ function Coach() {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { profile } = useProfile();
   const authUser = useAuth();
@@ -131,6 +135,19 @@ function Coach() {
     } catch {
       toast.error("Could not delete session");
     }
+  }
+
+  function shareMessage(content: string) {
+    setShare({
+      card: {
+        kind: "coach",
+        title: "A note from my coach",
+        body: content.slice(0, 800),
+        date: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+        footnote: "Shared with permission",
+      },
+      caption: "A note from my coach.",
+    });
   }
 
   const isFirstMessage = messages.length === 0;
@@ -359,6 +376,15 @@ function Coach() {
                           <div className="space-y-2 text-sm leading-relaxed [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:leading-relaxed [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5">
                             <ReactMarkdown>{m.content}</ReactMarkdown>
                           </div>
+                          <div className="mt-1 flex justify-end">
+                            <button
+                              onClick={() => shareMessage(m.content)}
+                              aria-label="Share this coach message"
+                              className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-orange"
+                            >
+                              <Share2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-relaxed text-background">
@@ -410,6 +436,17 @@ function Coach() {
           </section>
         </div>
       </div>
+
+      {share ? (
+        <SharePostDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setShare(null);
+          }}
+          card={share.card}
+          caption={share.caption}
+        />
+      ) : null}
     </MobileShell>
   );
 }

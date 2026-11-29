@@ -6,10 +6,12 @@ import { useProfile } from "@/utils/profile";
 import { EXERCISE_LIBRARY, type WorkoutDay } from "@/utils/workouts";
 import { saveLog, ensureToday } from "@/utils/habits";
 import { syncWorkoutDone } from "@/services/sync";
-import { Check, ChevronDown, Clock, Play } from "lucide-react";
+import { Check, ChevronDown, Clock, Play, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { proxyWorkoutPlan } from "@/services/api-proxy";
 import { PageHeader, Pill } from "@/components/editorial";
+import { SharePostDialog } from "@/components/SharePostDialog";
+import type { ShareCard } from "@/utils/community";
 import { cn } from "@/utils/cn";
 
 export const Route = createFileRoute("/workouts")({
@@ -24,6 +26,7 @@ function Workouts() {
   const [fetchError, setFetchError] = useState(false);
   const [openIdx, setOpenIdx] = useState<number | null>(0);
   const [workoutDone, setWorkoutDone] = useState(() => ensureToday().workoutDone);
+  const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const { profile } = useProfile();
   const sync = useServerFn(syncWorkoutDone);
 
@@ -43,6 +46,23 @@ function Workouts() {
       .catch(() => setFetchError(true))
       .finally(() => setLoading(false));
   }, [profile]);
+
+  const shareDay = (day: WorkoutDay, index: number) => {
+    const exercises = day.exercises
+      .slice(0, 6)
+      .map((exercise) => `${exercise.name} — ${exercise.sets}×${exercise.reps}`);
+    setShare({
+      card: {
+        kind: "workout",
+        title: day.title,
+        subtitle: `${day.focus} · ${day.exercises.length} moves`,
+        body: exercises.join("\n"),
+        date: `Day ${index + 1}`,
+        footnote: "Training plan",
+      },
+      caption: `On the plan: ${day.title} — ${day.focus}.`,
+    });
+  };
 
   return (
     <MobileShell>
@@ -120,33 +140,44 @@ function Workouts() {
                       open ? "border-foreground/25 bg-card" : "border-border bg-card",
                     )}
                   >
-                    <button
-                      onClick={() => setOpenIdx(open ? null : i)}
-                      className="flex w-full items-center gap-5 p-5 text-left sm:p-6"
-                    >
-                      <span
-                        className={cn(
-                          "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-wordmark text-xs",
-                          open ? "bg-orange text-ink" : "bg-secondary text-muted-foreground",
-                        )}
+                    <div className="flex items-stretch">
+                      <button
+                        onClick={() => setOpenIdx(open ? null : i)}
+                        className="flex min-w-0 flex-1 items-center gap-5 p-5 text-left sm:p-6"
                       >
-                        {String(i + 1).padStart(2, "0")}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="label-micro text-muted-foreground">Day {i + 1}</p>
-                        <p className="mt-1 truncate text-lg font-semibold">{day.title}</p>
-                        <p className="truncate text-xs text-muted-foreground">{day.focus}</p>
+                        <span
+                          className={cn(
+                            "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-wordmark text-xs",
+                            open ? "bg-orange text-ink" : "bg-secondary text-muted-foreground",
+                          )}
+                        >
+                          {String(i + 1).padStart(2, "0")}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="label-micro text-muted-foreground">Day {i + 1}</p>
+                          <p className="mt-1 truncate text-lg font-semibold">{day.title}</p>
+                          <p className="truncate text-xs text-muted-foreground">{day.focus}</p>
+                        </div>
+                        <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+                          <Clock className="h-3.5 w-3.5" /> {day.exercises.length} moves
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            "h-5 w-5 shrink-0 text-muted-foreground transition-transform",
+                            open && "rotate-180",
+                          )}
+                        />
+                      </button>
+                      <div className="flex items-center pr-3 sm:pr-4">
+                        <button
+                          onClick={() => shareDay(day, i)}
+                          aria-label={`Share ${day.title}`}
+                          className="flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+                        >
+                          <Share2 className="h-4 w-4" />
+                        </button>
                       </div>
-                      <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-                        <Clock className="h-3.5 w-3.5" /> {day.exercises.length} moves
-                      </span>
-                      <ChevronDown
-                        className={cn(
-                          "h-5 w-5 shrink-0 text-muted-foreground transition-transform",
-                          open && "rotate-180",
-                        )}
-                      />
-                    </button>
+                    </div>
 
                     {open ? (
                       <div className="border-t border-border px-5 pb-5 sm:px-6">
@@ -234,6 +265,17 @@ function Workouts() {
           </div>
         )}
       </div>
+
+      {share ? (
+        <SharePostDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setShare(null);
+          }}
+          card={share.card}
+          caption={share.caption}
+        />
+      ) : null}
     </MobileShell>
   );
 }

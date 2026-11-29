@@ -601,6 +601,15 @@ Posts are stored in Aurora DSQL. `author_name` is resolved from CockroachDB
 once at publish time. Uploads use presigned R2 PUT URLs; the server stores
 object keys only and returns signed GET URLs with the feed.
 
+Share cards are snapshots, not live references. `createPost` and
+`replyToPost` accept a `card` with one of `insight`, `progress`, `workout`,
+`meal`, `coach`, `milestone`, or `text`. The server bounds every field, stores
+it under `body.card`, and keeps `body.text` as a caption so older clients still
+render something readable. The client always shows the exact card and requires
+an explicit confirm before posting. Weight is off unless the user turns it on
+in that dialog, and coach sharing sends only the one selected message — never
+memory, facts, or the rest of the conversation.
+
 ### 6.9 Subscription & Payment
 
 ```

@@ -6,6 +6,7 @@ import {
   Flame,
   Moon,
   Plus,
+  Share2,
   Sparkles,
   Zap,
 } from "lucide-react";
@@ -200,9 +201,11 @@ const bandTone: Record<ReadinessBand, string> = {
 export function ReadinessCard({
   readiness,
   history,
+  onShare,
 }: {
   readiness: Readiness;
   history: Array<number | null>;
+  onShare?: () => void;
 }) {
   const max = 100;
   const score = readiness.score;
@@ -223,14 +226,26 @@ export function ReadinessCard({
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/65">
             Readiness
           </p>
-          <span
-            className={cn(
-              "rounded-full px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em]",
-              bandTone[readiness.band],
-            )}
-          >
-            {readinessBandLabel(readiness.band)}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {onShare ? (
+              <button
+                type="button"
+                onClick={onShare}
+                aria-label="Share readiness"
+                className="-my-2 -mr-2 flex h-11 w-11 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <span
+              className={cn(
+                "rounded-full px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em]",
+                bandTone[readiness.band],
+              )}
+            >
+              {readinessBandLabel(readiness.band)}
+            </span>
+          </div>
         </div>
 
         <div className="mt-3">

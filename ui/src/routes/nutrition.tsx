@@ -5,12 +5,14 @@ import { COMMON_FOODS } from "@/utils/meals";
 import { useProfile, calcTargets } from "@/utils/profile";
 import { saveLog, ensureToday } from "@/utils/habits";
 import { loadCustomProteinTarget, saveCustomProteinTarget } from "@/utils/proteinTarget";
-import { Check, Pencil, Plus, Sparkles } from "lucide-react";
+import { Check, Pencil, Plus, Share2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Slider } from "@/components/ui/slider";
 import type { MealPlan } from "@fitmentor/shared";
 import { proxyMealPlan } from "@/services/api-proxy";
 import { MediaCard, PageHeader, Pill, ProgressBar, SectionLabel } from "@/components/editorial";
+import { SharePostDialog } from "@/components/SharePostDialog";
+import type { ShareCard } from "@/utils/community";
 import { cn } from "@/utils/cn";
 import fuelImg from "@/assets/photos/fuel-thali.jpg";
 
@@ -28,6 +30,7 @@ function Nutrition() {
   const [aiPlans, setAiPlans] = useState<MealPlan[] | null>(null);
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [planAttempted, setPlanAttempted] = useState(false);
+  const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
 
   useEffect(() => {
     setToday(ensureToday());
@@ -72,6 +75,23 @@ function Nutrition() {
   const plans = aiPlans ?? [];
   const proteinPct =
     effectiveProtein > 0 ? Math.min(100, (today.proteinG / effectiveProtein) * 100) : 0;
+
+  const shareMeal = (meal: MealPlan["meals"][number], planTitle: string) => {
+    setShare({
+      card: {
+        kind: "meal",
+        title: meal.name.slice(0, 120),
+        subtitle: meal.items.slice(0, 160),
+        stats: [
+          { label: "Calories", value: `${meal.kcal} kcal` },
+          { label: "Protein", value: `${meal.protein} g` },
+        ],
+        date: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+        footnote: planTitle.slice(0, 120),
+      },
+      caption: `${meal.name} — ${meal.kcal} kcal, ${meal.protein}g protein.`,
+    });
+  };
 
   return (
     <MobileShell>
@@ -258,6 +278,13 @@ function Nutrition() {
                           <p>{m.kcal} kcal</p>
                           <p className="mt-1 text-orange">{m.protein} g P</p>
                         </div>
+                        <button
+                          onClick={() => shareMeal(m, plan.title)}
+                          aria-label={`Share ${m.name}`}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+                        >
+                          <Share2 className="h-4 w-4" />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -309,6 +336,17 @@ function Nutrition() {
           </div>
         )}
       </div>
+
+      {share ? (
+        <SharePostDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setShare(null);
+          }}
+          card={share.card}
+          caption={share.caption}
+        />
+      ) : null}
     </MobileShell>
   );
 }
