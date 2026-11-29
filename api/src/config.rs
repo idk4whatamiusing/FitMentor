@@ -25,6 +25,11 @@ pub struct Config {
     pub google_web_client_secret: String,
     pub google_web_redirect_uri: String,
     pub google_tokeninfo_url: String,
+    pub r2_bucket: String,
+    pub r2_access_key_id: String,
+    pub r2_secret_access_key: String,
+    pub r2_region: String,
+    pub r2_host: String,
 }
 
 impl Config {
@@ -88,6 +93,11 @@ impl Config {
             }),
             google_tokeninfo_url: env::var("GOOGLE_TOKENINFO_URL")
                 .unwrap_or_else(|_| "https://oauth2.googleapis.com/tokeninfo".to_string()),
+            r2_bucket: env::var("R2_BUCKET").unwrap_or_default(),
+            r2_access_key_id: env::var("R2_ACCESS_KEY_ID").unwrap_or_default(),
+            r2_secret_access_key: env::var("R2_SECRET_ACCESS_KEY").unwrap_or_default(),
+            r2_region: env::var("R2_REGION").unwrap_or_else(|_| "auto".to_string()),
+            r2_host: env::var("R2_HOST").unwrap_or_default(),
         })
     }
 }

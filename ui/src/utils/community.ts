@@ -1,9 +1,32 @@
 import { proxyCommunityGraphQL } from "@/services/community-proxy";
 
+export type MediaKind = "image" | "audio" | "video";
+
+/** Media stored on a post. The server adds a short-lived signed `url`. */
+export interface CommunityMedia {
+  key: string;
+  kind: MediaKind;
+  content_type: string;
+  size: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  url?: string;
+}
+
+/** Media metadata accepted by createPost/replyToPost (never a URL). */
+export interface UploadedMedia {
+  key: string;
+  kind: MediaKind;
+  width?: number;
+  height?: number;
+  duration?: number;
+}
+
 export interface CommunityPost {
   id: string;
   user_id: string;
-  body: { text: string; media: { type: string; url: string }[] };
+  body: { text: string; media: CommunityMedia[] };
   parent_id: string | null;
   reshare_id: string | null;
   hidden: boolean;
@@ -79,7 +102,7 @@ export const community = {
   },
 
   // Mutations
-  createPost(text: string, media?: { type: string; url: string }[]) {
+  createPost(text: string, media?: UploadedMedia[]) {
     return gql<{ createPost: CommunityPost }>(
       "mutation createPost($text: String, $media: JSON)",
       { text, media: media ?? [] },
@@ -102,7 +125,7 @@ export const community = {
   replyToPost(
     postId: string,
     text: string,
-    media?: { type: string; url: string }[],
+    media?: UploadedMedia[],
   ) {
     return gql<{ replyToPost: CommunityPost }>(
       "mutation replyToPost($postId: String, $text: String, $media: JSON)",
@@ -117,10 +140,23 @@ export const community = {
     );
   },
 
-  requestUploadUrl(filename: string, contentType: string) {
-    return gql<{ requestUploadUrl: { uploadUrl: string; publicUrl: string } }>(
-      "mutation requestUploadUrl($filename: String, $contentType: String)",
-      { filename, contentType },
+  requestUploadUrl(
+    kind: MediaKind,
+    contentType: string,
+    size: number,
+    duration?: number,
+  ) {
+    return gql<{
+      requestUploadUrl: {
+        uploadUrl: string;
+        key: string;
+        kind: MediaKind;
+        expiresIn: number;
+        headers: Record<string, string>;
+      };
+    }>(
+      "mutation requestUploadUrl($kind: String, $contentType: String, $size: Float, $duration: Int)",
+      { kind, contentType, size, duration },
     );
   },
 
@@ -157,23 +193,134 @@ export const community = {
   },
 };
 
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_SECONDS = 300;
+const MAX_IMAGE_EDGE = 2048;
+
+function kindFor(contentType: string): MediaKind | null {
+  if (contentType.startsWith("image/")) return "image";
+  if (contentType.startsWith("video/")) return "video";
+  if (contentType.startsWith("audio/")) return "audio";
+  return null;
+}
+
 /**
- * Upload a file to R2 via presigned URL and return the public URL.
+ * Resize and re-encode an image to WebP so uploads stay small and never
+ * exceed 2048 px on the long edge.
  */
-export async function uploadToR2(
+async function prepareImage(
   file: File,
-): Promise<string> {
+): Promise<{ blob: Blob; contentType: string; width: number; height: number }> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error("Use a JPEG, PNG, or WebP image.");
+  }
+
+  const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image processing is unavailable.");
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/webp", 0.82),
+  );
+  if (!blob) throw new Error("Could not prepare the image.");
+  return {
+    blob,
+    contentType: blob.type || "image/webp",
+    width,
+    height,
+  };
+}
+
+function probeVideo(
+  file: File,
+): Promise<{ duration: number; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      const duration = video.duration;
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      URL.revokeObjectURL(url);
+      if (!Number.isFinite(duration) || duration > MAX_VIDEO_SECONDS) {
+        reject(new Error("Videos must be 5 minutes or shorter."));
+        return;
+      }
+      resolve({ duration: Math.round(duration), width, height });
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read that video."));
+    };
+    video.src = url;
+  });
+}
+
+/**
+ * Prepare, upload, and return the metadata a post stores.
+ *
+ * Bytes go straight to the private bucket through a presigned PUT URL; the
+ * API only ever receives the object key and canonical metadata.
+ */
+export async function uploadToR2(file: File): Promise<UploadedMedia> {
+  const kind = kindFor(file.type);
+  if (!kind) throw new Error("Choose an image, audio, or video file.");
+
+  let blob: Blob = file;
+  let contentType = file.type;
+  let width: number | undefined;
+  let height: number | undefined;
+  let duration: number | undefined;
+
+  if (kind === "image") {
+    const prepared = await prepareImage(file);
+    blob = prepared.blob;
+    contentType = prepared.contentType;
+    width = prepared.width;
+    height = prepared.height;
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error("Images must be 8 MB or smaller.");
+  } else if (kind === "video") {
+    const probe = await probeVideo(file);
+    duration = probe.duration;
+    width = probe.width;
+    height = probe.height;
+    if (blob.size > MAX_VIDEO_BYTES) throw new Error("Videos must be 200 MB or smaller.");
+  } else if (blob.size > MAX_AUDIO_BYTES) {
+    throw new Error("Audio must be 25 MB or smaller.");
+  }
+
   const { requestUploadUrl } = await community.requestUploadUrl(
-    file.name,
-    file.type,
+    kind,
+    contentType,
+    blob.size,
+    duration,
   );
 
-  const res = await fetch(requestUploadUrl.uploadUrl, {
+  const response = await fetch(requestUploadUrl.uploadUrl, {
     method: "PUT",
-    headers: { "Content-Type": file.type },
-    body: file,
+    headers: requestUploadUrl.headers,
+    body: blob,
   });
+  if (!response.ok) throw new Error("Upload failed. Try again.");
 
-  if (!res.ok) throw new Error("Upload failed");
-  return requestUploadUrl.publicUrl;
+  return {
+    key: requestUploadUrl.key,
+    kind: requestUploadUrl.kind,
+    width,
+    height,
+    duration,
+  };
 }

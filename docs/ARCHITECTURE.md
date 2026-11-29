@@ -250,6 +250,30 @@ database. There are no foreign keys to CockroachDB: `user_id` is opaque,
 `author_name` is denormalised at publish time, and account deletion runs as a
 saga across CockroachDB, DSQL, and R2.
 
+### 3.3 Media (Cloudflare R2)
+
+Media bytes never pass through the API. The client asks for a presigned PUT
+URL, uploads directly to the private bucket, then references the returned
+object key in `createPost` / `replyToPost`. The server signs GET URLs when a
+post is serialized, so stored bodies contain keys only.
+
+| Limit | Value |
+|-------|-------|
+| Image | 8 MB, re-encoded client-side to WebP, max 2048 px |
+| Audio | 25 MB |
+| Video | 200 MB, max 5 minutes |
+| Attachments per post | 4 |
+| Uploads per user per day | 100 |
+| Total storage per user | 1 GB |
+| Presigned PUT lifetime | 15 minutes |
+| Signed GET lifetime | 1 hour (refreshed on feed reload) |
+
+`media_uploads` in CockroachDB records ownership, quota usage, and lifecycle:
+`pending` when the URL is issued, `claimed` when a post references the key.
+A daily cleanup should delete `pending` rows and their R2 objects after 24
+hours. The API refuses keys that do not belong to the caller, and the bucket
+is never public.
+
 #### Coach conversations
 
 Coach conversations are not stored in MongoDB. They live in CockroachDB as

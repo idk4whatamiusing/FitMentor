@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { MobileShell } from "@/components/MobileShell";
 import { loadProfile, useProfile, calcTargets } from "@/utils/profile";
 import { useAuth } from "@/utils/auth";
@@ -18,6 +18,7 @@ import {
   MessageCircle,
   Moon,
   MoreHorizontal,
+  Paperclip,
   Pill,
   Repeat2,
   Scale,
@@ -29,7 +30,9 @@ import {
   TrendingDown,
   TrendingUp,
   Users,
+  X,
 } from "lucide-react";
+import type { CommunityMedia, UploadedMedia } from "@/utils/community";
 import { toast } from "sonner";
 import { PageHeader, Pill as EditorialPill, ProgressBar, SectionLabel } from "@/components/editorial";
 import { Button } from "@/components/ui/button";
@@ -824,6 +827,7 @@ type CommunityPostView = {
   author: string;
   userId: string;
   text: string;
+  media: CommunityMedia[];
   timestamp: number;
   likedByMe: boolean;
   likes: number;
@@ -842,6 +846,7 @@ function toCommunityView(p: any): CommunityPostView {
     author: p.author_name || "User",
     userId: p.user_id,
     text: p.body?.text ?? "",
+    media: Array.isArray(p.body?.media) ? p.body.media : [],
     timestamp: Number.isNaN(parsed) ? Date.now() : parsed,
     likedByMe: !!p.liked_by_me,
     likes: p.like_count ?? 0,
@@ -869,6 +874,9 @@ function CommunityFeed() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [resharing, setResharing] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<UploadedMedia[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadFeed = useCallback(async () => {
     try {
@@ -887,6 +895,14 @@ function CommunityFeed() {
     loadFeed();
   }, [loadFeed]);
 
+  const mediaRefreshAt = useRef(0);
+  const refreshMedia = useCallback(() => {
+    const now = Date.now();
+    if (now - mediaRefreshAt.current < 60_000) return;
+    mediaRefreshAt.current = now;
+    loadFeed();
+  }, [loadFeed]);
+
   const loadNotifications = async () => {
     try {
       const { community } = await import("@/utils/community");
@@ -901,14 +917,44 @@ function CommunityFeed() {
     }
   };
 
+  const attachFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const remaining = 4 - attachments.length;
+    if (remaining <= 0) {
+      toast.error("You can attach up to 4 files.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const { uploadToR2 } = await import("@/utils/community");
+      const uploaded: UploadedMedia[] = [];
+      for (const file of Array.from(files).slice(0, remaining)) {
+        uploaded.push(await uploadToR2(file));
+      }
+      setAttachments((prev) => [...prev, ...uploaded].slice(0, 4));
+      toast.success(uploaded.length === 1 ? "Media attached" : `${uploaded.length} files attached`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Upload failed";
+      toast.error(
+        message === "media_not_configured"
+          ? "Media uploads are not configured yet."
+          : message,
+      );
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
   const addPost = async () => {
-    if (!newPost.trim()) return;
+    if (!newPost.trim() && attachments.length === 0) return;
     setPosting(true);
     try {
       const { community } = await import("@/utils/community");
-      const result = await community.createPost(newPost.trim(), []);
+      const result = await community.createPost(newPost.trim(), attachments);
       setPosts((prev) => [toCommunityView(result.createPost), ...prev]);
       setNewPost("");
+      setAttachments([]);
       toast.success("Posted");
     } catch {
       toast.error("Failed to post");
@@ -1139,11 +1185,62 @@ function CommunityFeed() {
             className="mt-2 w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
             rows={3}
           />
+          {attachments.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {attachments.map((item) => (
+                <span
+                  key={item.key}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[10px] capitalize text-muted-foreground"
+                >
+                  {item.kind}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((entry) => entry.key !== item.key))
+                    }
+                    aria-label={`Remove ${item.kind}`}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
           <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
-            <span className="text-[10px] text-muted-foreground">Keep it useful or keep it kind.</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || attachments.length >= 4}
+                aria-label="Attach media"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-40"
+              >
+                {uploading ? (
+                  <Loader className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Paperclip className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*,audio/*"
+                multiple
+                className="hidden"
+                onChange={(event) => attachFiles(event.target.files)}
+              />
+              <span className="text-[10px] text-muted-foreground">
+                {uploading
+                  ? "Uploading…"
+                  : attachments.length > 0
+                    ? `${attachments.length} attached`
+                    : "Photo, audio, or video"}
+              </span>
+            </div>
             <button
               onClick={addPost}
-              disabled={posting || !newPost.trim()}
+              disabled={posting || uploading || (!newPost.trim() && attachments.length === 0)}
               className="inline-flex items-center gap-2 rounded-full bg-foreground py-1.5 pl-4 pr-2 text-xs font-semibold text-background disabled:opacity-40"
             >
               {posting ? <Loader className="h-3.5 w-3.5 animate-spin" /> : "Post"}
@@ -1242,7 +1339,55 @@ function CommunityFeed() {
                 </div>
               </div>
 
-              <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">{post.text}</p>
+              {post.text ? (
+                <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">{post.text}</p>
+              ) : null}
+
+              {post.media.length > 0 ? (
+                <div className="mt-4 space-y-2">
+                  {post.media.map((item) => {
+                    if (!item.url) return null;
+                    if (item.kind === "image") {
+                      return (
+                        <img
+                          key={item.key}
+                          src={item.url}
+                          alt=""
+                          loading="lazy"
+                          onError={refreshMedia}
+                          className="max-h-96 w-full rounded-xl border border-border object-cover"
+                        />
+                      );
+                    }
+                    if (item.kind === "video") {
+                      return (
+                        <video
+                          key={item.key}
+                          src={item.url}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          onError={refreshMedia}
+                          className="max-h-96 w-full rounded-xl bg-black"
+                        />
+                      );
+                    }
+                    if (item.kind === "audio") {
+                      return (
+                        <audio
+                          key={item.key}
+                          src={item.url}
+                          controls
+                          preload="metadata"
+                          onError={refreshMedia}
+                          className="w-full"
+                        />
+                      );
+                    }
+                    return null;
+                  })}
+                </div>
+              ) : null}
 
               <div className="mt-5 flex items-center gap-5 border-t border-border pt-4">
                 <button

@@ -14,5 +14,6 @@ pub mod db;
 pub mod embeddings;
 pub mod error;
 pub mod handlers;
+pub mod media;
 pub mod memory;
 pub mod models;

@@ -76,6 +76,46 @@ One-time setup:
 The Lambda creates the DSQL schema on cold start. Leave `DSQL_URL` unset to
 keep community on CockroachDB; the API falls back automatically.
 
+## Community media (Cloudflare R2)
+
+Media is stored in a private R2 bucket and uploaded directly from the client
+with presigned PUT URLs. The API only stores object keys and signs GET URLs
+when posts are read.
+
+1. Create a private bucket and an R2 API token with **Object Read & Write**
+   for that bucket.
+2. Allow the web and Capacitor origins to PUT:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": [
+         "https://fitmentor-ey9.pages.dev",
+         "http://localhost:5173",
+         "https://localhost",
+         "capacitor://localhost"
+       ],
+       "AllowedMethods": ["GET", "HEAD", "PUT"],
+       "AllowedHeaders": ["Content-Type"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+3. Add GitHub Actions secrets:
+
+   ```
+   R2_BUCKET
+   R2_ACCESS_KEY_ID
+   R2_SECRET_ACCESS_KEY
+   R2_REGION=auto
+   R2_HOST=https://<account-id>.r2.cloudflarestorage.com
+   ```
+
+4. Apply `api/migrations/cockroach/0008_media_uploads.sql` before deploying
+   the API. With no bucket configured, `requestUploadUrl` returns
+   `media_not_configured` and the rest of the app keeps working.
+
 ## Cloudflare Pages settings (required for cutover)
 
 Set these in the Pages project (`fitmentor`) and redeploy:

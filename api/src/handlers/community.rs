@@ -18,7 +18,9 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
+use crate::config::Config;
 use crate::error::{ApiError, ApiResult};
+use crate::media;
 
 #[derive(Deserialize)]
 struct GraphqlRequest {
@@ -179,14 +181,16 @@ pub async fn graphql(State(state): State<AppState>, headers: HeaderMap, body: By
         "reportPost" => report_post(community, user_id, &variables).await,
         "blockUser" => block_user(community, user_id, &variables).await,
         "unblockUser" => unblock_user(community, user_id, &variables).await,
-        "requestUploadUrl" => Err("media_uploads_not_configured".into()),
+        "requestUploadUrl" => request_upload_url(users, &state.config, user_id, &variables).await,
         _ => Err(format!("unknown_operation: {operation}")),
     };
 
-    Ok(Json(match result {
+    let mut response = match result {
         Ok(data) => ok(data),
         Err(message) => gql_err(message),
-    }))
+    };
+    media::sign_response(&mut response, &state.config);
+    Ok(Json(response))
 }
 
 async fn feed(pool: &PgPool, user_id: &str, variables: &Value) -> Result<Value, String> {
@@ -318,20 +322,169 @@ async fn author_name(users: &PgPool, user_id: &str) -> String {
         .unwrap_or_else(|| "User".to_string())
 }
 
-fn post_body(variables: &Value) -> Result<String, String> {
+#[derive(sqlx::FromRow)]
+struct MediaUpload {
+    object_key: String,
+    kind: String,
+    content_type: String,
+    size_bytes: i64,
+}
+
+/// Build the stored body from text plus server-verified media keys.
+///
+/// Clients never send URLs: every key must belong to the caller and exist in
+/// `media_uploads`, and the canonical metadata is read back from that row.
+async fn build_body(users: &PgPool, user_id: &str, variables: &Value) -> Result<String, String> {
     let text = var_str(variables, "text").trim().to_string();
-    let media = media_for(variables);
-    let media_empty = media
-        .as_array()
-        .map(|items| items.is_empty())
-        .unwrap_or(true);
-    if text.is_empty() && media_empty {
+    let requested = media_for(variables);
+    let items = requested.as_array().cloned().unwrap_or_default();
+    if items.len() > 4 {
+        return Err("too_many_media".into());
+    }
+
+    let mut media = Vec::with_capacity(items.len());
+    for item in &items {
+        let key = item.get("key").and_then(Value::as_str).unwrap_or("");
+        if key.is_empty() {
+            return Err("invalid_media".into());
+        }
+        let row = sqlx::query_as::<_, MediaUpload>(
+            "SELECT object_key, kind, content_type, size_bytes
+             FROM media_uploads
+             WHERE object_key = $1 AND user_id = $2 AND status IN ('pending', 'claimed')",
+        )
+        .bind(key)
+        .bind(user_id)
+        .fetch_optional(users)
+        .await
+        .map_err(|error| format!("query_failed: {error}"))?;
+        let Some(row) = row else {
+            return Err("media_not_found".into());
+        };
+
+        let mut entry = json!({
+            "key": row.object_key,
+            "kind": row.kind,
+            "content_type": row.content_type,
+            "size": row.size_bytes,
+        });
+        for field in ["width", "height", "duration"] {
+            if let Some(value) = item.get(field) {
+                entry[field] = value.clone();
+            }
+        }
+        media.push(entry);
+    }
+
+    if text.is_empty() && media.is_empty() {
         return Err("empty_post".into());
     }
     if text.chars().count() > 2000 {
         return Err("post_too_long".into());
     }
     Ok(json!({ "text": text, "media": media }).to_string())
+}
+
+/// Mark the media referenced by a post as claimed.
+///
+/// Errors are logged rather than failing the post: the post already exists,
+/// and the daily cleanup treats an unclaimed object as orphaned.
+async fn claim_media(users: &PgPool, user_id: &str, post_id: &str, body: &str) {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return;
+    };
+    let Some(items) = value.get("media").and_then(Value::as_array) else {
+        return;
+    };
+    for item in items {
+        let Some(key) = item.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Err(error) = sqlx::query(
+            "UPDATE media_uploads
+             SET status = 'claimed', post_id = $1, claimed_at = now()
+             WHERE object_key = $2 AND user_id = $3 AND status = 'pending'",
+        )
+        .bind(post_id)
+        .bind(key)
+        .bind(user_id)
+        .execute(users)
+        .await
+        {
+            tracing::warn!(%error, key, "failed to claim media upload");
+        }
+    }
+}
+
+async fn request_upload_url(
+    users: &PgPool,
+    config: &Config,
+    user_id: &str,
+    variables: &Value,
+) -> Result<Value, String> {
+    let Some(store) = media::R2::from_config(config) else {
+        return Err("media_not_configured".into());
+    };
+
+    let content_type = var_str(variables, "contentType")
+        .trim()
+        .to_ascii_lowercase();
+    let kind = var_str(variables, "kind");
+    let size = variables.get("size").and_then(Value::as_i64).unwrap_or(0);
+    let duration = variables.get("duration").and_then(Value::as_i64);
+    media::validate_upload(&kind, &content_type, size, duration)?;
+    let kind = media::kind_for(&content_type).unwrap_or("image");
+
+    let (daily_count, _daily_bytes): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)::BIGINT
+         FROM media_uploads
+         WHERE user_id = $1 AND created_at > now() - INTERVAL '1 day'",
+    )
+    .bind(user_id)
+    .fetch_one(users)
+    .await
+    .map_err(|error| format!("query_failed: {error}"))?;
+    if daily_count >= media::DAILY_UPLOAD_LIMIT {
+        return Err("upload_daily_limit".into());
+    }
+
+    let stored_bytes = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(SUM(size_bytes), 0)::BIGINT
+         FROM media_uploads
+         WHERE user_id = $1 AND status <> 'deleted'",
+    )
+    .bind(user_id)
+    .fetch_one(users)
+    .await
+    .map_err(|error| format!("query_failed: {error}"))?;
+    if stored_bytes.saturating_add(size) > media::TOTAL_STORAGE_BYTES {
+        return Err("storage_limit".into());
+    }
+
+    let key = media::object_key(user_id, &content_type);
+    sqlx::query(
+        "INSERT INTO media_uploads (object_key, user_id, kind, content_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(&key)
+    .bind(user_id)
+    .bind(kind)
+    .bind(&content_type)
+    .bind(size)
+    .execute(users)
+    .await
+    .map_err(|error| format!("query_failed: {error}"))?;
+
+    let upload_url = store.presign_put(&key, &content_type, media::PUT_TTL_SECONDS);
+    Ok(json!({
+        "requestUploadUrl": {
+            "uploadUrl": upload_url,
+            "key": key,
+            "kind": kind,
+            "expiresIn": media::PUT_TTL_SECONDS,
+            "headers": { "Content-Type": content_type },
+        }
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -395,7 +548,7 @@ async fn create_post(
     user_id: &str,
     variables: &Value,
 ) -> Result<Value, String> {
-    let body = post_body(variables)?;
+    let body = build_body(users, user_id, variables).await?;
     let author = author_name(users, user_id).await;
     let id = Uuid::new_v4().to_string();
     let created_at = crate::db::now_text();
@@ -414,6 +567,7 @@ async fn create_post(
     })
     .await
     .map_err(|error| format!("query_failed: {error}"))?;
+    claim_media(users, user_id, &id, &body).await;
 
     let row = build_row(id, user_id, body, None, None, created_at, author, 0, 0);
     Ok(json!({ "createPost": row.to_json() }))
@@ -506,7 +660,7 @@ async fn reply_to_post(
         return Err("post_not_found".into());
     };
 
-    let body = post_body(variables)?;
+    let body = build_body(users, user_id, variables).await?;
     let author = author_name(users, user_id).await;
     let id = Uuid::new_v4().to_string();
     let created_at = crate::db::now_text();
@@ -526,6 +680,7 @@ async fn reply_to_post(
     })
     .await
     .map_err(|error| format!("query_failed: {error}"))?;
+    claim_media(users, user_id, &id, &body).await;
 
     notify(community, &parent_author, user_id, &parent_id, "reply").await?;
 

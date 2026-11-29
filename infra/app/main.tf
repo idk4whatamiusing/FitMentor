@@ -39,6 +39,35 @@ variable "dsql_url" {
   default     = ""
 }
 
+variable "r2_bucket" {
+  type        = string
+  description = "Private R2 bucket for community media. Empty disables uploads."
+  default     = ""
+}
+
+variable "r2_access_key_id" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
+variable "r2_secret_access_key" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
+variable "r2_region" {
+  type    = string
+  default = "auto"
+}
+
+variable "r2_host" {
+  type        = string
+  description = "S3 endpoint, for example https://<account>.r2.cloudflarestorage.com"
+  default     = ""
+}
+
 variable "api_shared_secret" {
   type      = string
   sensitive = true
@@ -160,6 +189,11 @@ locals {
     RUST_LOG                 = "info"
     DATABASE_URL             = var.database_url
     DSQL_URL                 = var.dsql_url
+    R2_BUCKET                = var.r2_bucket
+    R2_ACCESS_KEY_ID         = var.r2_access_key_id
+    R2_SECRET_ACCESS_KEY     = var.r2_secret_access_key
+    R2_REGION                = var.r2_region
+    R2_HOST                  = var.r2_host
     API_SHARED_SECRET        = var.api_shared_secret
     AI_WORKER_URL            = var.ai_worker_url
     POLAR_ACCESS_TOKEN       = var.polar_access_token
