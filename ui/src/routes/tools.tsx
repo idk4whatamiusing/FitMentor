@@ -964,13 +964,16 @@ function CommunityFeed() {
     setUploading(true);
     try {
       const { pickNativeMedia, uploadNativeToR2 } = await import("@/utils/community");
-      const picked = await pickNativeMedia(remaining);
+      const picked = await pickNativeMedia();
       if (picked.length === 0) return;
+      if (picked.length > remaining) {
+        toast.error(`You can attach ${remaining} more ${remaining === 1 ? "file" : "files"}.`);
+      }
       const uploaded: UploadedMedia[] = [];
       for (const file of picked.slice(0, remaining)) {
         uploaded.push(await uploadNativeToR2(file));
       }
-      acceptAttachments(uploaded);
+      if (uploaded.length > 0) acceptAttachments(uploaded);
     } catch (error) {
       if (error instanceof Error && /cancel/i.test(error.message)) return;
       showUploadError(error);

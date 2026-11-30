@@ -353,17 +353,19 @@ export interface PickedMedia {
   webPath: string;
   mimeType: string;
   size: number;
+  width?: number;
+  height?: number;
+  duration?: number;
 }
 
 /**
  * Open the Android picker and return file paths the native transfer plugin can
  * read. `readData` is deliberately off: videos can be 200 MB.
  */
-export async function pickNativeMedia(limit: number): Promise<PickedMedia[]> {
+export async function pickNativeMedia(): Promise<PickedMedia[]> {
   const { FilePicker } = await import("@capawesome/capacitor-file-picker");
   const result = await FilePicker.pickFiles({
     types: ["image/*", "video/*", "audio/*"],
-    limit: Math.max(1, Math.min(4, limit)),
     readData: false,
   });
   const picked = result.files.flatMap((file) => {
@@ -375,6 +377,9 @@ export async function pickNativeMedia(limit: number): Promise<PickedMedia[]> {
         webPath: file.webPath,
         mimeType: file.mimeType || "",
         size: file.size,
+        width: file.width,
+        height: file.height,
+        duration: file.duration,
       },
     ];
   });
@@ -455,10 +460,19 @@ export async function uploadNativeToR2(file: PickedMedia): Promise<UploadedMedia
     }
   } else if (kind === "video") {
     if (file.size > MAX_VIDEO_BYTES) throw new Error("Videos must be 200 MB or smaller.");
-    const probe = await probeVideoUrl(file.webPath, false);
-    duration = probe.duration;
-    width = probe.width;
-    height = probe.height;
+    if (file.duration && file.duration > MAX_VIDEO_SECONDS) {
+      throw new Error("Videos must be 5 minutes or shorter.");
+    }
+    if (file.duration) {
+      duration = Math.round(file.duration);
+      width = file.width;
+      height = file.height;
+    } else {
+      const probe = await probeVideoUrl(file.webPath, false);
+      duration = probe.duration;
+      width = probe.width;
+      height = probe.height;
+    }
   } else if (file.size > MAX_AUDIO_BYTES) {
     throw new Error("Audio must be 25 MB or smaller.");
   }
