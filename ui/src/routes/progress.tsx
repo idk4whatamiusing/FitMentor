@@ -1,8 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { MobileShell } from "@/components/MobileShell";
 import { last7, ensureToday, saveLog, computeStreak, type DailyLog } from "@/utils/habits";
 import { loadProfile, useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
+import { fetchMilestones } from "@/services/sync";
+import {
+  emptyMilestones,
+  milestoneDescription,
+  milestoneLabel,
+  type MilestoneAward,
+  type MilestonesResponse,
+} from "@/utils/milestones";
 import {
   LineChart,
   Line,
@@ -24,6 +33,20 @@ export const Route = createFileRoute("/progress")({
   head: () => ({ meta: [{ title: "Progress — FitMentor" }] }),
   component: ProgressPage,
 });
+
+function awardDate(value: string): string {
+  const normalized = value
+    .replace(" ", "T")
+    .replace(/(\.\d{3})\d+/, "$1")
+    .replace(/\+00$/, "Z");
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
+  return date.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 function exportPDF(logs: DailyLog[], streak: number, profile: ReturnType<typeof loadProfile>) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -157,17 +180,34 @@ function ProgressPage() {
     caption: string;
     weightKg?: number;
   } | null>(null);
+  const [milestones, setMilestones] = useState<MilestonesResponse>(() => emptyMilestones());
   const { profile } = useProfile();
+  const fetchMilestonesFn = useServerFn(fetchMilestones);
+
+  const loadMilestones = useCallback(() => {
+    fetchMilestonesFn()
+      .then((data) => setMilestones(data ?? emptyMilestones()))
+      .catch(() => undefined);
+  }, [fetchMilestonesFn]);
 
   useEffect(() => {
-    const refresh = () => {
+    let timer: number | undefined;
+    const onLogs = () => {
       setLogs(last7());
       setStreak(computeStreak());
+      // The server awards after the log write; give it a moment to land.
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(loadMilestones, 1500);
     };
-    refresh();
-    window.addEventListener("fitmentor:logs", refresh);
-    return () => window.removeEventListener("fitmentor:logs", refresh);
-  }, []);
+    setLogs(last7());
+    setStreak(computeStreak());
+    loadMilestones();
+    window.addEventListener("fitmentor:logs", onLogs);
+    return () => {
+      window.removeEventListener("fitmentor:logs", onLogs);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [loadMilestones]);
 
   const targets = profile ? calcTargets(profile) : null;
   const weightSeries = logs.map((l) => ({ d: l.date.slice(5), w: l.weightKg ?? null }));
@@ -241,6 +281,24 @@ function ProgressPage() {
     });
   };
 
+  const shareMilestone = (award: MilestoneAward) => {
+    setShare({
+      card: {
+        kind: "milestone",
+        title: milestoneLabel(award),
+        subtitle: milestoneDescription(award),
+        stats: [
+          { label: "Streak", value: `${milestones.stats.streak} d` },
+          { label: "Workouts", value: String(milestones.stats.workouts) },
+          { label: "Days logged", value: String(milestones.stats.loggedDays) },
+        ],
+        date: awardDate(award.awarded_at),
+        footnote: "Milestone",
+      },
+      caption: `Milestone unlocked: ${milestoneLabel(award)}.`,
+    });
+  };
+
   return (
     <MobileShell wide>
       <div className="px-5 pt-8 lg:px-8 lg:pt-12">
@@ -284,6 +342,44 @@ function ProgressPage() {
           <StatBlock label="Avg protein" value={avgProtein} unit="g / day" />
           <StatBlock label="Avg sleep" value={avgSleep} unit="h / night" />
         </div>
+
+        <section className="mt-4 rounded-[2rem] border border-border bg-card p-6 lg:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <SectionLabel index="00">Milestones</SectionLabel>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Earned from your logs. Nothing is shared unless you choose it.
+              </p>
+            </div>
+            <span className="rounded-full border border-border px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+              {milestones.milestones.length} earned
+            </span>
+          </div>
+
+          {milestones.milestones.length === 0 ? (
+            <p className="mt-5 text-sm text-muted-foreground">
+              Your first award lands at a 3-day streak or your first logged workout.
+            </p>
+          ) : (
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              {milestones.milestones.map((award) => (
+                <button
+                  key={`${award.kind}-${award.threshold}`}
+                  onClick={() => shareMilestone(award)}
+                  className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-border px-4 py-3 text-left transition-colors hover:border-foreground/30"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{milestoneLabel(award)}</p>
+                    <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      {awardDate(award.awarded_at)}
+                    </p>
+                  </div>
+                  <Share2 className="h-4 w-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <section className="rounded-[2rem] border border-border bg-card p-6 lg:p-8">
@@ -349,7 +445,9 @@ function ProgressPage() {
               <div>
                 <SectionLabel index="02">Protein</SectionLabel>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  {targets ? `Target: ${targets.protein} g per day` : "Complete onboarding for a target."}
+                  {targets
+                    ? `Target: ${targets.protein} g per day`
+                    : "Complete onboarding for a target."}
                 </p>
               </div>
               <span className="label-micro text-orange">{avgProtein} g avg</span>

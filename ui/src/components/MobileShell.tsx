@@ -1,12 +1,14 @@
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Home, Dumbbell, Sparkles, Apple, User, Wrench } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useCallback, useEffect } from "react";
+import { toast } from "sonner";
 import { cn } from "@/utils/cn";
 import { Wordmark } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { fetchLogRange, syncLocalLogs, upsertTodayLog } from "@/services/sync";
 import { allLogs, ensureToday, mergeServerLogs, todayKey } from "@/utils/habits";
+import { milestoneLabel, type MilestoneAward } from "@/utils/milestones";
 
 const TABS = [
   { to: "/dashboard", label: "Home", icon: Home },
@@ -31,30 +33,48 @@ function daysAgo(days: number) {
 
 export function MobileShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const fetchRange = useServerFn(fetchLogRange);
   const syncLogs = useServerFn(syncLocalLogs);
   const upsertLog = useServerFn(upsertTodayLog);
+
+  const announceAwards = useCallback(
+    (awarded?: MilestoneAward[] | null) => {
+      if (!awarded?.length) return;
+      toast.success(`New milestone: ${milestoneLabel(awarded[0])}`, {
+        description:
+          awarded.length > 1
+            ? `${awarded.length} new awards. Share them from Progress.`
+            : "Share it from Progress whenever you're ready.",
+        action: { label: "View", onClick: () => navigate({ to: "/progress" }) },
+      });
+    },
+    [navigate],
+  );
 
   useEffect(() => {
     if (logsHydrated) return;
     logsHydrated = true;
     const local = allLogs();
     syncLogs({ data: { logs: local } })
+      .then((result) => announceAwards(result?.awarded))
       .catch(() => null)
       .then(() => fetchRange({ data: { from: daysAgo(120), to: todayKey() } }))
       .then((remote) => mergeServerLogs(remote as Parameters<typeof mergeServerLogs>[0]))
       .catch(() => null);
-  }, [syncLogs, fetchRange]);
+  }, [syncLogs, fetchRange, announceAwards]);
 
   useEffect(() => {
     const syncToday = () => {
       const log = ensureToday();
       if (!log.water && !log.sleep && !log.steps && !log.proteinG && !log.workoutDone) return;
-      upsertLog({ data: log }).catch(() => undefined);
+      upsertLog({ data: log })
+        .then((result) => announceAwards(result?.awarded))
+        .catch(() => undefined);
     };
     window.addEventListener("fitmentor:logs", syncToday);
     return () => window.removeEventListener("fitmentor:logs", syncToday);
-  }, [upsertLog]);
+  }, [upsertLog, announceAwards]);
 
   return (
     <div className="relative min-h-screen bg-background text-foreground">
@@ -77,7 +97,10 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
                 >
                   {tab.label}
                   {active ? (
-                    <span className="absolute -bottom-0.5 left-0 h-0.5 w-full bg-orange" aria-hidden />
+                    <span
+                      className="absolute -bottom-0.5 left-0 h-0.5 w-full bg-orange"
+                      aria-hidden
+                    />
                   ) : null}
                 </Link>
               );

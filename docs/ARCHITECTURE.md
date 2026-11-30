@@ -80,7 +80,7 @@ The shipped backend uses three stores with one writer per fact:
 
 | Store | Owns | Does not hold |
 |-------|------|---------------|
-| **CockroachDB** (`fitmentor`) | identity, profiles, subscriptions, daily logs, workouts, plans, coach sessions/messages, coach facts/summaries (`VECTOR(1024)`) | public posts, media bytes |
+| **CockroachDB** (`fitmentor`) | identity, profiles, subscriptions, daily logs, workouts, plans, coach sessions/messages, coach facts/summaries (`VECTOR(1024)`), milestone awards, media-upload metadata | public posts, media bytes |
 | **Aurora DSQL** (`ap-south-1`) | community posts, replies, reshares, likes, notifications, reports, blocks | health logs, coach content, media bytes |
 | **Cloudflare R2** (private) | image/audio/video objects, addressed by keys | queryable rows |
 
@@ -524,14 +524,21 @@ GET /v1/logs/today
 
 PUT /v1/logs/today
 Body: { water?, sleep?, steps?, proteinG?, workoutDone?, weightKg? }
-→ 200 { log: { ... } }
+→ 200 { log: { ... }, awarded: [{ kind, threshold, awarded_at }] }
 
 GET /v1/logs?from=2026-07-13&to=2026-07-20
 → 200 { logs: [{ date, water, sleep, steps, proteinG, workoutDone, weightKg }] }
 
+POST /v1/logs/sync
+Body: { logs: [{ date, water?, sleep?, steps?, proteinG?, workoutDone?, weightKg? }] }
+→ 200 { inserted: number, awarded: [{ kind, threshold, awarded_at }] }
+
 GET /v1/logs/streak
 → 200 { streak: number }
 ```
+
+Log writes award milestones in the same request and return only the awards
+created by that write, so the client can toast without polling.
 
 ### 6.4 Workouts
 
@@ -578,7 +585,30 @@ GET /v1/progress/charts
 → 200 { weightSeries: [{ d, w }], proteinSeries: [{ d, p }] }
 ```
 
-### 6.8 Community
+### 6.8 Milestones
+
+```
+GET /v1/milestones
+→ 200 {
+    milestones: [{ kind: "streak"|"workouts"|"logged_days", threshold, awarded_at }],
+    stats: { streak, workouts, loggedDays }
+  }
+```
+
+Awards are stored once per `(user_id, kind, threshold)` and never re-derived on
+read. Log writes award any newly reached threshold; the read endpoint also
+backfills missing awards for logs that predate the table, so existing users are
+repaired on their first visit. Thresholds:
+
+| Kind | Thresholds |
+|------|------------|
+| `streak` | 3, 7, 14, 30, 60, 100, 365 days |
+| `workouts` | 1, 10, 25, 50, 100, 250, 500 sessions |
+| `logged_days` | 7, 30, 100, 365 days with any log field |
+
+Sharing a milestone posts a snapshot card; the card does not read this table.
+
+### 6.9 Community
 
 Community is a single GraphQL endpoint. The server owns author lookup,
 permission checks, and storage routing; the client never chooses a database.
@@ -610,7 +640,7 @@ an explicit confirm before posting. Weight is off unless the user turns it on
 in that dialog, and coach sharing sends only the one selected message — never
 memory, facts, or the rest of the conversation.
 
-### 6.9 Subscription & Payment
+### 6.10 Subscription & Payment
 
 ```
 POST /v1/subscriptions/checkout
@@ -627,7 +657,7 @@ GET /v1/subscriptions/portal
 → 200 { portalUrl: string }
 ```
 
-### 6.10 Polar.sh Webhook
+### 6.11 Polar.sh Webhook
 
 ```
 POST /v1/webhooks/polar
@@ -644,7 +674,7 @@ Handled events:
   - checkout.updated    → Track checkout progress
 ```
 
-### 6.11 Tools
+### 6.12 Tools
 
 ```
 GET /v1/tools/bmi?weight=65&height=170
@@ -654,7 +684,7 @@ GET /v1/tools/calorie-timeline?deficit=400&weeks=12
 → 200 { projectedWeightLoss: "...", projectedWeightGain: "...", ... }
 ```
 
-### 6.12 API Response Envelope
+### 6.13 API Response Envelope
 
 All successful responses:
 ```json

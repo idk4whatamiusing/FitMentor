@@ -3,6 +3,7 @@ import { getCookie } from "@tanstack/react-start/server";
 import type { Profile, DailyLog } from "@fitmentor/shared";
 import { resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { emptyMilestones, type MilestoneAward, type MilestonesResponse } from "@/utils/milestones";
 
 const SESSION_COOKIE = "fitmentor_session";
 
@@ -100,7 +101,10 @@ export const syncWorkoutDone = createServerFn({ method: "POST" })
       },
       body: JSON.stringify({ workoutDone }),
     });
-    return { ok: res.ok };
+    const json = (await res.json().catch(() => null)) as {
+      data?: { awarded?: MilestoneAward[] };
+    } | null;
+    return { ok: res.ok, awarded: json?.data?.awarded ?? [] };
   });
 
 export const fetchSubscription = createServerFn({ method: "POST" }).handler(async () => {
@@ -156,10 +160,10 @@ function isEmptyLog(log: DailyLog) {
 export const upsertTodayLog = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as DailyLog)
   .handler(async ({ data }) => {
-    if (isEmptyLog(data)) return { ok: true };
+    if (isEmptyLog(data)) return { ok: true, awarded: [] as MilestoneAward[] };
     const session = await resolveSession();
     const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return { ok: false };
+    if (!session || !apiKey) return { ok: false, awarded: [] as MilestoneAward[] };
     const res = await fetch(`${getEnv("API_URL")}/v1/logs/today`, {
       method: "PUT",
       headers: logHeaders(session, apiKey),
@@ -172,21 +176,47 @@ export const upsertTodayLog = createServerFn({ method: "POST" })
         weightKg: data.weightKg ?? null,
       }),
     });
-    return { ok: res.ok };
+    if (!res.ok) return { ok: false, awarded: [] as MilestoneAward[] };
+    const json = (await res.json().catch(() => null)) as {
+      data?: { awarded?: MilestoneAward[] };
+    } | null;
+    return { ok: true, awarded: json?.data?.awarded ?? [] };
   });
+
+export const fetchMilestones = createServerFn({ method: "GET" }).handler(
+  async (): Promise<MilestonesResponse> => {
+    const session = await resolveSession();
+    const apiKey = getEnv("API_SHARED_SECRET");
+    if (!session || !apiKey) return emptyMilestones();
+    const res = await fetch(`${getEnv("API_URL")}/v1/milestones`, {
+      headers: logHeaders(session, apiKey),
+    });
+    if (!res.ok) return emptyMilestones();
+    const json = (await res.json()) as { data?: MilestonesResponse };
+    return json?.data ?? emptyMilestones();
+  },
+);
 
 export const syncLocalLogs = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { logs: DailyLog[] })
   .handler(async ({ data }) => {
     const session = await resolveSession();
     const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey || data.logs.length === 0) return { ok: false, inserted: 0 };
+    if (!session || !apiKey || data.logs.length === 0) {
+      return { ok: false, inserted: 0, awarded: [] as MilestoneAward[] };
+    }
     const res = await fetch(`${getEnv("API_URL")}/v1/logs/sync`, {
       method: "POST",
       headers: logHeaders(session, apiKey),
       body: JSON.stringify({ logs: data.logs }),
     });
-    if (!res.ok) return { ok: false, inserted: 0 };
-    const json = (await res.json()) as { data?: { inserted?: number } };
-    return { ok: true, inserted: json?.data?.inserted ?? 0 };
+    if (!res.ok) return { ok: false, inserted: 0, awarded: [] as MilestoneAward[] };
+    const json = (await res.json()) as {
+      data?: { inserted?: number; awarded?: MilestoneAward[] };
+    };
+    return {
+      ok: true,
+      inserted: json?.data?.inserted ?? 0,
+      awarded: json?.data?.awarded ?? [],
+    };
   });

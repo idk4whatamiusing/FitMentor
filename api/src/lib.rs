@@ -16,4 +16,5 @@ pub mod error;
 pub mod handlers;
 pub mod media;
 pub mod memory;
+pub mod milestones;
 pub mod models;

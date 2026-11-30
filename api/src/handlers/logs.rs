@@ -108,7 +108,14 @@ pub async fn upsert_today(
     .fetch_optional(&state.pool)
     .await?;
 
-    Ok(Json(json!({ "data": { "log": row.map(|r| r.to_json()) } })))
+    let awarded = crate::milestones::award(&state.pool, &uid).await?;
+
+    Ok(Json(json!({
+        "data": {
+            "log": row.map(|r| r.to_json()),
+            "awarded": awarded,
+        }
+    })))
 }
 
 #[derive(Deserialize)]
@@ -185,7 +192,14 @@ pub async fn sync(
         inserted += result.rows_affected() as i64;
     }
 
-    Ok(Json(json!({ "data": { "inserted": inserted } })))
+    let awarded = crate::milestones::award(&state.pool, &uid).await?;
+
+    Ok(Json(json!({
+        "data": {
+            "inserted": inserted,
+            "awarded": awarded,
+        }
+    })))
 }
 
 #[derive(Deserialize)]
@@ -228,31 +242,7 @@ pub async fn streak(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
 
-    let rows = sqlx::query_as::<_, (String, i64, i64, i64)>(
-        "SELECT date, water, protein_g, workout_done FROM daily_logs
-         WHERE user_id = $1 ORDER BY date DESC LIMIT 400",
-    )
-    .bind(&uid)
-    .fetch_all(&state.pool)
-    .await?;
+    let stats = crate::milestones::stats(&state.pool, &uid).await?;
 
-    let mut streak: i64 = 0;
-    let mut expected = today();
-    for (date, water, protein, workout_done) in &rows {
-        if date != &expected {
-            break;
-        }
-        if *workout_done != 0 || *water >= 6 || *protein > 0 {
-            streak += 1;
-            if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&expected, "%Y-%m-%d") {
-                expected = (parsed - chrono::Duration::days(1))
-                    .format("%Y-%m-%d")
-                    .to_string();
-            }
-        } else {
-            break;
-        }
-    }
-
-    Ok(Json(json!({ "data": { "streak": streak } })))
+    Ok(Json(json!({ "data": { "streak": stats.streak } })))
 }

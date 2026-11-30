@@ -12,7 +12,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
 use crate::handlers::{
-    auth_api, coach, community, logs, payments, planner, plans, quota, user, workout,
+    auth_api, coach, community, logs, milestones, payments, planner, plans, quota, user, workout,
 };
 
 #[derive(Clone)]
@@ -86,6 +86,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/logs/streak", get(logs::streak))
         .route("/v1/logs", get(logs::range))
         .route("/v1/logs/sync", post(logs::sync))
+        .route("/v1/milestones", get(milestones::list))
         // coach
         .route("/v1/coach/sessions", get(coach::list))
         .route("/v1/coach/sessions", post(coach::create))

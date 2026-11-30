@@ -1,5 +1,6 @@
 // Native replacement for `@/services/sync`.
 import type { DailyLog, Profile } from "@fitmentor/shared";
+import { emptyMilestones, type MilestoneAward, type MilestonesResponse } from "@/utils/milestones";
 import { isEmptyLog, request, requestOrNull } from "./http";
 
 type MeEnvelope = {
@@ -26,9 +27,9 @@ export async function fetchProfile(): Promise<Profile | null> {
   return profile as unknown as Profile;
 }
 
-export async function syncProfile(profile: Profile): Promise<
-  { ok: true } | { ok: false; error: string }
-> {
+export async function syncProfile(
+  profile: Profile,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await request("/v1/user/profile", {
       method: "PUT",
@@ -55,15 +56,15 @@ export async function syncProfile(profile: Profile): Promise<
 
 export async function syncWorkoutDone(_opts: {
   data: { workoutDone: boolean };
-}): Promise<{ ok: boolean }> {
+}): Promise<{ ok: boolean; awarded: MilestoneAward[] }> {
   try {
-    await request("/v1/logs/today", {
+    const body = await request<{ data?: { awarded?: MilestoneAward[] } }>("/v1/logs/today", {
       method: "PUT",
       body: JSON.stringify({ workoutDone: _opts.data.workoutDone }),
     });
-    return { ok: true };
+    return { ok: true, awarded: body?.data?.awarded ?? [] };
   } catch {
-    return { ok: false };
+    return { ok: false, awarded: [] };
   }
 }
 
@@ -88,27 +89,41 @@ export async function fetchLogRange(opts: {
 
 export async function upsertTodayLog(opts: {
   data: DailyLog;
-}): Promise<{ ok: boolean }> {
-  if (isEmptyLog(opts.data)) return { ok: true };
+}): Promise<{ ok: boolean; awarded: MilestoneAward[] }> {
+  if (isEmptyLog(opts.data)) return { ok: true, awarded: [] };
   try {
-    await request("/v1/logs/today", { method: "PUT", body: logBody(opts.data) });
-    return { ok: true };
+    const body = await request<{ data?: { awarded?: MilestoneAward[] } }>("/v1/logs/today", {
+      method: "PUT",
+      body: logBody(opts.data),
+    });
+    return { ok: true, awarded: body?.data?.awarded ?? [] };
   } catch {
-    return { ok: false };
+    return { ok: false, awarded: [] };
   }
 }
 
 export async function syncLocalLogs(opts: {
   data: { logs: DailyLog[] };
-}): Promise<{ ok: boolean; inserted: number }> {
-  if (opts.data.logs.length === 0) return { ok: false, inserted: 0 };
+}): Promise<{ ok: boolean; inserted: number; awarded: MilestoneAward[] }> {
+  if (opts.data.logs.length === 0) return { ok: false, inserted: 0, awarded: [] };
   try {
-    const body = await request<{ data?: { inserted?: number } }>("/v1/logs/sync", {
+    const body = await request<{
+      data?: { inserted?: number; awarded?: MilestoneAward[] };
+    }>("/v1/logs/sync", {
       method: "POST",
       body: JSON.stringify({ logs: opts.data.logs }),
     });
-    return { ok: true, inserted: body?.data?.inserted ?? 0 };
+    return {
+      ok: true,
+      inserted: body?.data?.inserted ?? 0,
+      awarded: body?.data?.awarded ?? [],
+    };
   } catch {
-    return { ok: false, inserted: 0 };
+    return { ok: false, inserted: 0, awarded: [] };
   }
+}
+
+export async function fetchMilestones(): Promise<MilestonesResponse> {
+  const body = await requestOrNull<{ data?: MilestonesResponse }>("/v1/milestones");
+  return body?.data ?? emptyMilestones();
 }
