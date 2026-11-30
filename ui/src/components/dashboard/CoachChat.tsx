@@ -2,7 +2,6 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { askCoach } from "@/services/coach-functions";
-import { loadProfile, calcTargets } from "@/utils/profile";
 import { ArrowUpRight, Sparkles } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { Pill, SectionLabel } from "@/components/editorial";
@@ -20,6 +19,7 @@ export function CoachChat() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const sessionId = useRef<string | undefined>(undefined);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -29,14 +29,15 @@ export function CoachChat() {
   async function send(text: string) {
     const q = text.trim();
     if (!q || loading) return;
-    const profile = loadProfile();
-    const profileWithTargets = profile ? { ...profile, ...calcTargets(profile) } : undefined;
     const newMsgs: Msg[] = [...messages, { role: "user", content: q }];
     setMessages(newMsgs);
     setInput("");
     setLoading(true);
     try {
-      const res = await ask({ data: { messages: newMsgs, profile: profileWithTargets } });
+      const res = await ask({
+        data: { session_id: sessionId.current, messages: [{ role: "user", content: q }] },
+      });
+      sessionId.current = res.sessionId;
       setMessages([...newMsgs, { role: "assistant", content: res.reply }]);
     } catch {
       setMessages([

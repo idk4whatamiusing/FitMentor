@@ -1,8 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
-import { useProfile, calcTargets } from "@/utils/profile";
-import { useAuth } from "@/utils/oauth";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   ArrowUp,
@@ -63,8 +61,6 @@ function Coach() {
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const { profile } = useProfile();
-  const authUser = useAuth();
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -159,7 +155,7 @@ function Coach() {
   ) {
     if (currentTitle && currentTitle !== "New Chat") return;
     try {
-      const { title } = await genTitle({ data: { userMessage: userText } });
+      const { title } = await genTitle({ data: { userMessage: userText.slice(0, 500) } });
       await proxyRenameCoachSession({ data: { id: sid, title } });
       loadSessions();
     } catch {
@@ -170,7 +166,6 @@ function Coach() {
   async function send(text: string) {
     const q = text.trim();
     if (!q || loading) return;
-    const profileWithTargets = profile ? { ...profile, ...calcTargets(profile) } : undefined;
 
     let sid = activeId;
     let createdNow = false;
@@ -199,10 +194,7 @@ function Coach() {
       const res = await ask({
         data: {
           session_id: sid,
-          messages: newMsgs,
-          profile: profileWithTargets,
-          user_sub: authUser?.sub,
-          user_email: authUser?.email,
+          messages: [{ role: "user", content: q }],
         },
       });
       setMessages([...newMsgs, { role: "assistant", content: res.reply }]);

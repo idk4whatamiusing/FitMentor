@@ -49,12 +49,22 @@ export const proxyWorkoutPlan = createServerFn({ method: "GET" }).handler(async 
   return await res.json();
 });
 
+const TOOL_ADVICE_PATHS = new Set([
+  "/v1/tools/bmi-advice",
+  "/v1/tools/sleep-advice",
+  "/v1/tools/injury-advice",
+  "/v1/tools/form-advice",
+]);
+
 export const proxyToolAdvice = createServerFn({ method: "GET" })
   .validator((d: unknown) => d as { path: string })
   .handler(async ({ data }) => {
     const session = await resolveSession();
-    if (!session) return { tips: [] };
-    const res = await fetch(`${apiUrl()}${data.path}`, { method: "GET", headers: authHeaders(session.sub) });
+    if (!session || !TOOL_ADVICE_PATHS.has(data?.path)) return { tips: [] };
+    const res = await fetch(`${apiUrl()}${data.path}`, {
+      headers: authHeaders(session.sub),
+      redirect: "error",
+    });
     if (!res.ok) return { tips: [] };
     const json = await res.json();
     const plan = json?.data?.plan ?? [];

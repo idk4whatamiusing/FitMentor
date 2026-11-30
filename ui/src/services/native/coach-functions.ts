@@ -2,8 +2,9 @@
 //
 // The API owns the system prompt, quota, profile lookup and message
 // persistence in `/v1/coach/chat`, so the client sends one message and gets
-// one reply. The web's alternate gateway path stays server-side.
+// one reply.
 import { ApiError, request } from "./http";
+import { getChatTitle } from "../coach-title";
 
 type ChatInput = {
   session_id?: string;
@@ -27,7 +28,7 @@ async function ensureSession(sessionId?: string): Promise<string> {
   return dashboardSessionId;
 }
 
-export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: string }> {
+export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: string; sessionId?: string }> {
   const lastUser = [...opts.data.messages]
     .reverse()
     .find((message) => message.role === "user");
@@ -44,14 +45,14 @@ export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: stri
 
   try {
     const result = await send(sessionId);
-    return { reply: result.reply };
+    return { reply: result.reply, sessionId };
   } catch (error) {
     // A cached dashboard session can belong to a signed-out user.
     if (error instanceof ApiError && error.status === 404 && !opts.data.session_id) {
       dashboardSessionId = null;
       sessionId = await ensureSession();
       const result = await send(sessionId);
-      return { reply: result.reply };
+      return { reply: result.reply, sessionId };
     }
     throw error;
   }
@@ -61,17 +62,5 @@ export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: stri
 export async function generateChatTitle(opts: {
   data: { userMessage: string };
 }): Promise<{ title: string }> {
-  const fallback = opts.data.userMessage.slice(0, 40).trim() || "New Chat";
-  const words = opts.data.userMessage
-    .replace(/[\n"'.,!?]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 5);
-  if (words.length === 0) return { title: "New Chat" };
-  const title = words
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(" ")
-    .slice(0, 40);
-  return { title: title || fallback };
+  return { title: getChatTitle(opts.data.userMessage) };
 }

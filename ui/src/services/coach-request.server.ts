@@ -1,0 +1,78 @@
+type Session = { sub: string };
+
+type CoachInput = {
+  session_id?: string;
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+};
+
+type CoachDependencies = {
+  resolveSession: () => Promise<Session | null>;
+  getApiUrl: () => string;
+  getApiKey: () => string;
+  fetch: typeof fetch;
+};
+
+/** The API checks chat ownership and quota before retrieving memory or generating a reply. */
+export async function requestCoachReply(
+  input: CoachInput,
+  dependencies: CoachDependencies,
+): Promise<{ reply: string; sessionId?: string }> {
+  const session = await dependencies.resolveSession();
+  if (!session?.sub) throw new Error("Sign in to use the coach.");
+
+  const message = [...input.messages]
+    .reverse()
+    .find((entry) => entry.role === "user")
+    ?.content.trim();
+  if (!message) return { reply: "Ask me anything about your plan." };
+
+  const apiUrl = dependencies.getApiUrl().replace(/\/+$/, "");
+  const apiKey = dependencies.getApiKey();
+  if (!apiUrl || !apiKey) throw new Error("Coach is unavailable right now.");
+
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Api-Key": apiKey,
+    "X-User-Id": session.sub,
+  };
+
+  async function post(path: string, body: object) {
+    try {
+      return await dependencies.fetch(`${apiUrl}${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch {
+      throw new Error("Coach is unavailable right now. Try again.");
+    }
+  }
+
+  let sessionId = input.session_id;
+  if (!sessionId) {
+    const created = await post("/v1/coach/sessions", {});
+    if (!created.ok) throw new Error("Could not create a coach session.");
+    const result: { id?: string } = await created.json();
+    if (!result.id) throw new Error("Could not create a coach session.");
+    sessionId = result.id;
+  }
+
+  const response = await post("/v1/coach/chat", { session_id: sessionId, message });
+  if (response.status === 404) throw new Error("Chat not found.");
+  if (response.status === 401) throw new Error("Sign in again to use the coach.");
+  const data: { reply?: string; error?: { message?: string } } = await response
+    .json()
+    .catch(() => ({}));
+  if (
+    response.status === 400 &&
+    /^Daily AI limit reached \(\d+ \/ \d+\)\.$/.test(data.error?.message ?? "")
+  ) {
+    throw new Error(data.error?.message);
+  }
+  if (!response.ok || typeof data.reply !== "string") {
+    throw new Error("Coach is unavailable right now. Try again.");
+  }
+  return { reply: data.reply, sessionId };
+}

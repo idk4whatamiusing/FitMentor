@@ -7,6 +7,7 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { reportLovableError } from "../utils/lovable-error-reporting";
@@ -52,7 +53,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
@@ -93,8 +94,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   // Native builds have no cookie check on a server, so verify the stored token
   // before any private route loads. Cached for the app run.
   beforeLoad: async ({ location }) => {
-    if (!isNative() || PUBLIC_PATHS.has(location.pathname)) return;
-    if (await ensureSession()) return;
+    if (!isNative() || PUBLIC_PATHS.has(location.pathname)) return undefined;
+    if (await ensureSession()) return undefined;
     throw redirect({ to: "/signin", replace: true });
   },
   head: () => ({
