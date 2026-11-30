@@ -50,6 +50,9 @@ api/build/
 
 build/
 
+# Local Git worktrees
+/.security-worktree/
+
 # AI agent config
 .lovable/
 .mimocode/

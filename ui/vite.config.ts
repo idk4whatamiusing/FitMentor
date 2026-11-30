@@ -12,7 +12,7 @@ import type { Plugin } from "vite";
 const mobile = process.env.FITMENTOR_TARGET === "mobile";
 
 // Server functions cannot run inside the app bundle. The mobile build swaps the
-// six modules that call them for Capacitor implementations with the same
+// five modules that call them for Capacitor implementations with the same
 // exports, so every screen stays untouched.
 const NATIVE_MODULES: Record<string, string> = {
   "@/utils/oauth": "oauth.ts",
@@ -20,7 +20,6 @@ const NATIVE_MODULES: Record<string, string> = {
   "@/services/sync": "sync.ts",
   "@/services/coach-functions": "coach-functions.ts",
   "@/services/community-proxy": "community-proxy.ts",
-  "@/services/coach-sessions.server": "coach-sessions.ts",
 };
 
 function nativeServices(): Plugin {
