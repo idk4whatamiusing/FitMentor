@@ -257,6 +257,14 @@ URL, uploads directly to the private bucket, then references the returned
 object key in `createPost` / `replyToPost`. The server signs GET URLs when a
 post is serialized, so stored bodies contain keys only.
 
+The web client PUTs the blob with `fetch`. The Capacitor app cannot send a
+Blob through `CapacitorHttp`, so it picks files with
+`@capawesome/capacitor-file-picker` and uploads their paths with
+`@capacitor/file-transfer`, sending the presigned URL without re-encoding its
+query string. Images are still resized and re-encoded to WebP when the WebView
+can read the picked file; otherwise the original bytes are sent and the server
+enforces the same limits.
+
 | Limit | Value |
 |-------|-------|
 | Image | 8 MB, re-encoded client-side to WebP, max 2048 px |

@@ -934,16 +934,57 @@ function CommunityFeed() {
       for (const file of Array.from(files).slice(0, remaining)) {
         uploaded.push(await uploadToR2(file));
       }
-      setAttachments((prev) => [...prev, ...uploaded].slice(0, 4));
-      toast.success(uploaded.length === 1 ? "Media attached" : `${uploaded.length} files attached`);
+      acceptAttachments(uploaded);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Upload failed";
-      toast.error(
-        message === "media_not_configured" ? "Media uploads are not configured yet." : message,
-      );
+      showUploadError(error);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const acceptAttachments = (uploaded: UploadedMedia[]) => {
+    setAttachments((prev) => [...prev, ...uploaded].slice(0, 4));
+    toast.success(uploaded.length === 1 ? "Media attached" : `${uploaded.length} files attached`);
+  };
+
+  const showUploadError = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "Upload failed";
+    toast.error(
+      message === "media_not_configured" ? "Media uploads are not configured yet." : message,
+    );
+  };
+
+  const attachNative = async () => {
+    const remaining = 4 - attachments.length;
+    if (remaining <= 0) {
+      toast.error("You can attach up to 4 files.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const { pickNativeMedia, uploadNativeToR2 } = await import("@/utils/community");
+      const picked = await pickNativeMedia(remaining);
+      if (picked.length === 0) return;
+      const uploaded: UploadedMedia[] = [];
+      for (const file of picked.slice(0, remaining)) {
+        uploaded.push(await uploadNativeToR2(file));
+      }
+      acceptAttachments(uploaded);
+    } catch (error) {
+      if (error instanceof Error && /cancel/i.test(error.message)) return;
+      showUploadError(error);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const openMediaPicker = async () => {
+    const { isNativePlatform } = await import("@/utils/community");
+    if (isNativePlatform()) {
+      await attachNative();
+    } else {
+      fileInputRef.current?.click();
     }
   };
 
@@ -1212,7 +1253,7 @@ function CommunityFeed() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={openMediaPicker}
                 disabled={uploading || attachments.length >= 4}
                 aria-label="Attach media"
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-40"

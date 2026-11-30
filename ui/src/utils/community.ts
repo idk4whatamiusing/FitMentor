@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { proxyCommunityGraphQL } from "@/services/community-proxy";
 
 export type MediaKind = "image" | "audio" | "video";
@@ -221,7 +222,7 @@ function kindFor(contentType: string): MediaKind | null {
  * exceed 2048 px on the long edge.
  */
 async function prepareImage(
-  file: File,
+  file: Blob,
 ): Promise<{ blob: Blob; contentType: string; width: number; height: number }> {
   let bitmap: ImageBitmap;
   try {
@@ -254,15 +255,24 @@ async function prepareImage(
 }
 
 function probeVideo(file: File): Promise<{ duration: number; width: number; height: number }> {
+  return probeVideoUrl(URL.createObjectURL(file), true);
+}
+
+function probeVideoUrl(
+  src: string,
+  revoke: boolean,
+): Promise<{ duration: number; width: number; height: number }> {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
     const video = document.createElement("video");
     video.preload = "metadata";
+    const cleanup = () => {
+      if (revoke) URL.revokeObjectURL(src);
+    };
     video.onloadedmetadata = () => {
       const duration = video.duration;
       const width = video.videoWidth;
       const height = video.videoHeight;
-      URL.revokeObjectURL(url);
+      cleanup();
       if (!Number.isFinite(duration) || duration > MAX_VIDEO_SECONDS) {
         reject(new Error("Videos must be 5 minutes or shorter."));
         return;
@@ -270,10 +280,10 @@ function probeVideo(file: File): Promise<{ duration: number; width: number; heig
       resolve({ duration: Math.round(duration), width, height });
     };
     video.onerror = () => {
-      URL.revokeObjectURL(url);
+      cleanup();
       reject(new Error("Could not read that video."));
     };
-    video.src = url;
+    video.src = src;
   });
 }
 
@@ -332,3 +342,153 @@ export async function uploadToR2(file: File): Promise<UploadedMedia> {
     duration,
   };
 }
+
+export function isNativePlatform(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+export interface PickedMedia {
+  name: string;
+  path: string;
+  webPath: string;
+  mimeType: string;
+  size: number;
+}
+
+/**
+ * Open the Android picker and return file paths the native transfer plugin can
+ * read. `readData` is deliberately off: videos can be 200 MB.
+ */
+export async function pickNativeMedia(limit: number): Promise<PickedMedia[]> {
+  const { FilePicker } = await import("@capawesome/capacitor-file-picker");
+  const result = await FilePicker.pickFiles({
+    types: ["image/*", "video/*", "audio/*"],
+    limit: Math.max(1, Math.min(4, limit)),
+    readData: false,
+  });
+  const picked = result.files.flatMap((file) => {
+    if (!file.path || !file.webPath) return [];
+    return [
+      {
+        name: file.name || "upload",
+        path: file.path,
+        webPath: file.webPath,
+        mimeType: file.mimeType || "",
+        size: file.size,
+      },
+    ];
+  });
+  if (result.files.length > 0 && picked.length === 0) {
+    throw new Error("Could not read the selected file.");
+  }
+  return picked;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.slice(result.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(new Error("Could not read the selected file."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function writeCacheFile(name: string, blob: Blob): Promise<string> {
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  await Filesystem.writeFile({
+    path: name,
+    data: await blobToBase64(blob),
+    directory: Directory.Cache,
+    recursive: true,
+  });
+  const { uri } = await Filesystem.getUri({ path: name, directory: Directory.Cache });
+  return uri;
+}
+
+async function removeCacheFile(name: string): Promise<void> {
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  await Filesystem.deleteFile({ path: name, directory: Directory.Cache }).catch(() => undefined);
+}
+
+/**
+ * Native upload path: the Android WebView cannot PUT a Blob through
+ * CapacitorHttp, so the file goes through `@capacitor/file-transfer`.
+ *
+ * Images are still re-encoded when the WebView can read the picked file.
+ * If that read fails, the original bytes are uploaded and the server enforces
+ * the 8 MB limit.
+ */
+export async function uploadNativeToR2(file: PickedMedia): Promise<UploadedMedia> {
+  const kind = kindFor(file.mimeType);
+  if (!kind) throw new Error("Choose an image, audio, or video file.");
+
+  let uploadPath = file.path;
+  let uploadSize = file.size;
+  let contentType = file.mimeType;
+  let width: number | undefined;
+  let height: number | undefined;
+  let duration: number | undefined;
+  let cacheName: string | null = null;
+
+  if (kind === "image") {
+    try {
+      const response = await fetch(file.webPath);
+      if (!response.ok) throw new Error("read_failed");
+      const prepared = await prepareImage(await response.blob());
+      if (prepared.blob.size > MAX_IMAGE_BYTES) {
+        throw new Error("Images must be 8 MB or smaller.");
+      }
+      cacheName = `upload-${Date.now()}-${Math.random().toString(36).slice(2)}.webp`;
+      uploadPath = await writeCacheFile(cacheName, prepared.blob);
+      uploadSize = prepared.blob.size;
+      contentType = prepared.contentType;
+      width = prepared.width;
+      height = prepared.height;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("8 MB")) throw error;
+      // Fall back to the original file; the server still validates its type
+      // and size, and the user gets a clear error if it is too large.
+      if (file.size > MAX_IMAGE_BYTES) throw new Error("Images must be 8 MB or smaller.");
+    }
+  } else if (kind === "video") {
+    if (file.size > MAX_VIDEO_BYTES) throw new Error("Videos must be 200 MB or smaller.");
+    const probe = await probeVideoUrl(file.webPath, false);
+    duration = probe.duration;
+    width = probe.width;
+    height = probe.height;
+  } else if (file.size > MAX_AUDIO_BYTES) {
+    throw new Error("Audio must be 25 MB or smaller.");
+  }
+
+  try {
+    const { requestUploadUrl } = await community.requestUploadUrl(
+      kind,
+      contentType,
+      uploadSize,
+      duration,
+    );
+    const { FileTransfer } = await import("@capacitor/file-transfer");
+    await FileTransfer.uploadFile({
+      url: requestUploadUrl.uploadUrl,
+      path: uploadPath,
+      method: "PUT",
+      headers: requestUploadUrl.headers,
+      chunkedMode: false,
+      // The presigned URL already contains percent-encoded query values.
+      shouldEncodeUrlParams: false,
+    });
+    return {
+      key: requestUploadUrl.key,
+      kind: requestUploadUrl.kind,
+      width,
+      height,
+      duration,
+    };
+  } finally {
+    if (cacheName) await removeCacheFile(cacheName);
+  }
+}
+
