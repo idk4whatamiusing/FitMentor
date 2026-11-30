@@ -202,15 +202,15 @@ function DashboardPage() {
             />
           </div>
 
-          <div className="grid min-w-0 grid-cols-5 gap-3.5 lg:col-span-2">
-            <div className="col-span-3 min-w-0">
+          <div className="grid min-w-0 grid-cols-1 gap-3.5 min-[380px]:grid-cols-5 lg:col-span-2">
+            <div className="min-w-0 min-[380px]:col-span-3">
               <ReadinessCard
                 readiness={readiness}
                 history={readinessHistory}
                 onShare={shareReadiness}
               />
             </div>
-            <div className="col-span-2 min-w-0">
+            <div className="min-w-0 min-[380px]:col-span-2">
               <LoadCard
                 sessions={sessions}
                 target={profile.daysPerWeek}

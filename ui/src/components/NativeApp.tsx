@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Capacitor } from "@capacitor/core";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { isNative, platformName } from "@/utils/platform";
 import { ensureSession } from "@/services/native/oauth";
@@ -13,7 +14,7 @@ import { ensureSession } from "@/services/native/oauth";
 export function NativeApp() {
   useEffect(() => {
     document.documentElement.dataset.platform = platformName();
-    if (!isNative()) return;
+    if (!Capacitor.isNativePlatform()) return;
 
     let disposed = false;
     const cleanups: Array<() => void> = [];

@@ -32,21 +32,26 @@ function GoogleIcon({ className }: { className?: string }) {
 export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [signInError, setSignInError] = useState(false);
   const isSignup = mode === "signup";
 
   useEffect(() => {
-    checkSession().then((s) => {
-      if (s.ok) window.location.href = "/dashboard";
-      else setChecking(false);
-    });
+    checkSession()
+      .then((s) => {
+        if (s.ok) window.location.href = "/dashboard";
+        else setChecking(false);
+      })
+      .catch(() => setChecking(false));
   }, []);
 
   const continueWithGoogle = async () => {
     setLoading(true);
+    setSignInError(false);
     try {
       const url = await getGoogleAuthUrl({ data: { mode: isSignup ? "signup" : "signin" } });
       window.location.href = url;
     } catch {
+      setSignInError(true);
       setLoading(false);
     }
   };
@@ -64,7 +69,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-[1.05fr_0.95fr]">
-      <div className="relative flex min-h-screen flex-col px-5 py-6 sm:px-10 lg:px-16">
+      <div className="relative flex min-h-dvh flex-col px-5 py-6 sm:px-10 lg:px-16">
         <div className="flex items-center justify-between">
           <Wordmark href="/" />
           <div className="flex items-center gap-4">
@@ -127,6 +132,18 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 <ArrowUpRight className="h-4 w-4" />
               </span>
             </button>
+
+            {signInError && (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                Couldn’t sign in with Google. Try again.
+              </p>
+            )}
+            <Link
+              to={isSignup ? "/signin" : "/signup"}
+              className="mt-4 block text-center text-sm font-medium underline-offset-4 hover:underline sm:hidden"
+            >
+              {isSignup ? "I have an account" : "Create account"}
+            </Link>
 
             <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
               By continuing you agree to the{" "}

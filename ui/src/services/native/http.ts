@@ -1,10 +1,11 @@
-// Shared HTTP + token core for the Capacitor build.
+// Shared HTTP + token core for packaged builds.
 //
 // Every request authenticates with the Bearer JWT issued by the
 // `/v1/auth/google` start/poll flow. The API accepts that token on every
 // data route (api/src/auth.rs::require_user), so the native client never
 // needs the web's shared API key.
 import type { DailyLog } from "@fitmentor/shared";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 const DEFAULT_API_URL =
   "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws";
@@ -36,6 +37,10 @@ async function secureStorage() {
 export async function getToken(): Promise<string | null> {
   if (cached !== undefined) return cached;
   try {
+    if (isTauri()) {
+      cached = await invoke<string | null>("get_session_token");
+      return cached;
+    }
     const { store } = await secureStorage();
     const value = await store.get(TOKEN_KEY);
     cached = typeof value === "string" && value.length > 0 ? value : null;
@@ -49,6 +54,10 @@ export async function setToken(token: string | null): Promise<void> {
   cached = token;
   sessionVerified = false;
   try {
+    if (isTauri()) {
+      await invoke("set_session_token", { token });
+      return;
+    }
     const { store } = await secureStorage();
     if (token) await store.set(TOKEN_KEY, token);
     else await store.remove(TOKEN_KEY);
@@ -107,7 +116,8 @@ export async function request<T>(
     ...init.headers,
   };
 
-  const res = await fetch(`${API_URL}${path}`, {
+  const send = isTauri() ? (await import("@tauri-apps/plugin-http")).fetch : fetch;
+  const res = await send(`${API_URL}${path}`, {
     method: init.method ?? "GET",
     headers,
     ...(init.body !== undefined ? { body: init.body } : {}),

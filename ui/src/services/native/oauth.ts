@@ -5,6 +5,7 @@
 // system browser and polls the API until the token lands — no deep link
 // and no extra OAuth client.
 import { useEffect, useState } from "react";
+import { openExternal } from "@/utils/platform";
 import {
   decodeToken,
   getToken,
@@ -103,8 +104,7 @@ export async function getGoogleAuthUrl(_opts?: {
     body: JSON.stringify({}),
   });
 
-  const { Browser } = await import("@capacitor/browser");
-  await Browser.open({ url: start.auth_url, presentationStyle: "popover" });
+  await openExternal(start.auth_url);
 
   const token = await pollForToken(start.state);
   await setToken(token);

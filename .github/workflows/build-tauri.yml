@@ -1,0 +1,48 @@
+name: Build Tauri Android preview
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "ui/**"
+      - "packages/shared/**"
+      - "package-lock.json"
+      - ".github/workflows/build-tauri.yml"
+  push:
+    branches: [tauri-preview]
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/src-tauri
+      - run: npm ci
+      - name: Build arm64 debug APK
+        working-directory: ui
+        run: |
+          npm run tauri -- android init --ci
+          npm run tauri -- android build --ci --debug --apk --target aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitMentor-Tauri-Android-arm64
+          path: ui/src-tauri/gen/android/app/build/outputs/apk/**/*debug*.apk
+          if-no-files-found: error
