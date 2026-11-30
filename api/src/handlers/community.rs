@@ -174,7 +174,7 @@ pub async fn graphql(State(state): State<AppState>, headers: HeaderMap, body: By
             mark_read(community, user_id, "markAllNotificationsRead").await
         }
         "createPost" => create_post(community, users, user_id, &variables).await,
-        "deletePost" => delete_post(community, user_id, &variables).await,
+        "deletePost" => delete_post(community, users, user_id, &variables).await,
         "toggleLike" => toggle_like(community, user_id, &variables).await,
         "replyToPost" => reply_to_post(community, users, user_id, &variables).await,
         "resharePost" => reshare_post(community, users, user_id, &variables).await,
@@ -653,14 +653,38 @@ async fn create_post(
     Ok(json!({ "createPost": row.to_json() }))
 }
 
-async fn delete_post(pool: &PgPool, user_id: &str, variables: &Value) -> Result<Value, String> {
+async fn delete_post(
+    pool: &PgPool,
+    users: &PgPool,
+    user_id: &str,
+    variables: &Value,
+) -> Result<Value, String> {
     let post_id = var_str(variables, "id");
     let result = sqlx::query("DELETE FROM community_posts WHERE id = $1 AND user_id = $2")
-        .bind(post_id)
+        .bind(&post_id)
         .bind(user_id)
         .execute(pool)
         .await
         .map_err(|error| format!("query_failed: {error}"))?;
+
+    // Bytes are purged by the daily cleanup after signed GET URLs expire.
+    // A reshare has its own post id, so this only touches the post's own
+    // uploads and never the original post's media.
+    if result.rows_affected() > 0 {
+        if let Err(error) = sqlx::query(
+            "UPDATE media_uploads
+             SET status = 'deleted', deleted_at = now()
+             WHERE post_id = $1 AND user_id = $2 AND status = 'claimed'",
+        )
+        .bind(&post_id)
+        .bind(user_id)
+        .execute(users)
+        .await
+        {
+            tracing::warn!(%error, %post_id, "failed to release media for deleted post");
+        }
+    }
+
     Ok(json!({ "deletePost": result.rows_affected() > 0 }))
 }
 

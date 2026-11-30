@@ -8,6 +8,7 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 
 use crate::config::Config;
 
@@ -65,6 +66,25 @@ impl R2 {
 
     pub fn presign_get(&self, key: &str, expires: u64) -> String {
         self.presign("GET", key, expires, None)
+    }
+
+    pub fn presign_delete(&self, key: &str, expires: u64) -> String {
+        self.presign("DELETE", key, expires, None)
+    }
+
+    /// Delete one object. A missing object is treated as already deleted.
+    pub async fn delete_object(&self, key: &str) -> Result<(), String> {
+        let url = self.presign_delete(key, PUT_TTL_SECONDS);
+        let response = reqwest::Client::new()
+            .delete(url)
+            .send()
+            .await
+            .map_err(|error| format!("request_failed: {error}"))?;
+        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(format!("delete_status: {}", response.status()))
+        }
     }
 
     fn presign(&self, method: &str, key: &str, expires: u64, content_type: Option<&str>) -> String {
@@ -250,6 +270,57 @@ fn sign_node(node: &mut Value, store: &R2) {
     }
 }
 
+#[derive(Debug, Default, serde::Serialize)]
+pub struct CleanupReport {
+    /// No bucket configured, so no rows were touched.
+    pub skipped: bool,
+    pub purged: usize,
+    pub failed: usize,
+}
+
+/// Delete orphaned R2 objects and free their metadata rows.
+///
+/// Two kinds of rows are eligible: uploads still `pending` after 24 hours
+/// (the PUT URL expired long ago), and rows marked `deleted` at least an hour
+/// ago (long enough for any signed GET already handed out to expire). A row is
+/// removed only after R2 confirms the delete, so failures retry the next day.
+pub async fn cleanup(pool: &PgPool, config: &Config) -> Result<CleanupReport, sqlx::Error> {
+    let Some(store) = R2::from_config(config) else {
+        return Ok(CleanupReport {
+            skipped: true,
+            ..CleanupReport::default()
+        });
+    };
+    let keys = sqlx::query_scalar::<_, String>(
+        "SELECT object_key FROM media_uploads
+         WHERE (status = 'pending' AND created_at < now() - INTERVAL '24 hours')
+            OR (status = 'deleted'
+                AND COALESCE(deleted_at, created_at) < now() - INTERVAL '1 hour')
+         ORDER BY created_at ASC
+         LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut report = CleanupReport::default();
+    for key in keys {
+        match store.delete_object(&key).await {
+            Ok(()) => {
+                sqlx::query("DELETE FROM media_uploads WHERE object_key = $1")
+                    .bind(&key)
+                    .execute(pool)
+                    .await?;
+                report.purged += 1;
+            }
+            Err(error) => {
+                tracing::warn!(%error, %key, "failed to delete orphaned R2 object");
+                report.failed += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +331,24 @@ mod tests {
         assert_eq!(kind_for("video/mp4"), Some("video"));
         assert_eq!(kind_for("audio/mpeg"), Some("audio"));
         assert_eq!(kind_for("application/pdf"), None);
+    }
+
+    #[test]
+    fn delete_urls_are_signed_for_delete() {
+        let r2 = R2 {
+            bucket: "bucket".into(),
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            region: "auto".into(),
+            host: "example.r2.cloudflarestorage.com".into(),
+        };
+        let get = r2.presign_get("u/a/file.webp", GET_TTL_SECONDS);
+        let delete = r2.presign_delete("u/a/file.webp", PUT_TTL_SECONDS);
+        assert!(
+            delete.starts_with("https://example.r2.cloudflarestorage.com/bucket/u/a/file.webp?")
+        );
+        assert!(delete.contains("X-Amz-Signature="));
+        assert_ne!(get, delete);
     }
 
     #[test]

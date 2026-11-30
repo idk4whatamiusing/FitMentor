@@ -6,6 +6,17 @@ use lambda_runtime::{service_fn, Error, LambdaEvent};
 use serde_json::{json, Value};
 
 async fn handler(state: AppState, _event: LambdaEvent<Value>) -> Result<Value, Error> {
+    // Piggyback daily maintenance on the existing schedule. A cleanup failure
+    // must not stop plan generation, so it is logged and retried tomorrow.
+    match fitmentor_api::media::cleanup(&state.pool, &state.config).await {
+        Ok(report) => tracing::info!(
+            purged = report.purged,
+            failed = report.failed,
+            skipped = report.skipped,
+            "media cleanup finished"
+        ),
+        Err(error) => tracing::error!(%error, "media cleanup failed"),
+    }
     planner::run_batch(&state).await;
     Ok(json!({ "ok": true }))
 }

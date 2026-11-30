@@ -4,6 +4,7 @@ pub mod auth_api;
 pub mod coach;
 pub mod community;
 pub mod logs;
+pub mod media;
 pub mod milestones;
 pub mod payments;
 pub mod planner;

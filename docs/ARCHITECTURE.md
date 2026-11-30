@@ -269,10 +269,13 @@ post is serialized, so stored bodies contain keys only.
 | Signed GET lifetime | 1 hour (refreshed on feed reload) |
 
 `media_uploads` in CockroachDB records ownership, quota usage, and lifecycle:
-`pending` when the URL is issued, `claimed` when a post references the key.
-A daily cleanup should delete `pending` rows and their R2 objects after 24
-hours. The API refuses keys that do not belong to the caller, and the bucket
-is never public.
+`pending` when the URL is issued, `claimed` when a post references the key,
+and `deleted` when the post is removed. The daily planner invocation runs
+`media::cleanup`, which deletes R2 objects for uploads still `pending` after
+24 hours and for `deleted` rows older than an hour (so already-issued signed
+GETs keep working). A row is removed only after R2 confirms the delete, so
+failures retry the next day. The API refuses keys that do not belong to the
+caller, and the bucket is never public.
 
 #### Coach conversations
 

@@ -11,3 +11,6 @@ CREATE TABLE IF NOT EXISTS milestones (
 );
 CREATE INDEX IF NOT EXISTS idx_milestones_user_awarded
     ON milestones(user_id, awarded_at DESC);
+
+INSERT INTO schema_migrations (version) VALUES ('0009_milestones')
+ON CONFLICT (version) DO NOTHING;
