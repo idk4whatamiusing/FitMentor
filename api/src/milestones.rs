@@ -38,17 +38,35 @@ pub struct MilestoneStats {
 struct StatRow {
     date: String,
     water: i64,
-    sleep: i64,
-    steps: i64,
     protein_g: i64,
     workout_done: i64,
-    weight_kg: Option<f64>,
 }
 
 /// Compute the same streak the API exposes, plus all-time totals.
+///
+/// Totals come from SQL rather than the streak scan so a user with more than
+/// 400 days of logs still reaches the long workout thresholds. The streak
+/// needs only the recent consecutive window.
 pub async fn stats(pool: &PgPool, user_id: &str) -> Result<MilestoneStats, sqlx::Error> {
+    let (workouts, logged_days) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT
+           COALESCE(SUM(CASE WHEN workout_done <> 0 THEN 1 ELSE 0 END), 0)::BIGINT,
+           COALESCE(SUM(CASE WHEN water > 0
+                              OR sleep > 0
+                              OR steps > 0
+                              OR protein_g > 0
+                              OR workout_done <> 0
+                              OR weight_kg IS NOT NULL
+                         THEN 1 ELSE 0 END), 0)::BIGINT
+         FROM daily_logs
+         WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
+
     let rows = sqlx::query_as::<_, StatRow>(
-        "SELECT date, water, sleep, steps, protein_g, workout_done, weight_kg
+        "SELECT date, water, protein_g, workout_done
          FROM daily_logs
          WHERE user_id = $1
          ORDER BY date DESC
@@ -58,22 +76,11 @@ pub async fn stats(pool: &PgPool, user_id: &str) -> Result<MilestoneStats, sqlx:
     .fetch_all(pool)
     .await?;
 
-    let mut out = MilestoneStats::default();
-    for row in &rows {
-        if row.workout_done != 0 {
-            out.workouts += 1;
-        }
-        if row.water > 0
-            || row.sleep > 0
-            || row.steps > 0
-            || row.protein_g > 0
-            || row.workout_done != 0
-            || row.weight_kg.is_some()
-        {
-            out.logged_days += 1;
-        }
-    }
-
+    let mut out = MilestoneStats {
+        workouts,
+        logged_days,
+        ..MilestoneStats::default()
+    };
     let mut expected = Utc::now().format("%Y-%m-%d").to_string();
     for row in &rows {
         if row.date != expected {
