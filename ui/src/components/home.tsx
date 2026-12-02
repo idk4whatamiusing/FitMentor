@@ -536,23 +536,3 @@ export function CoachPromptCard() {
     </BentoCard>
   );
 }
-
-export function ProgressLink() {
-  return (
-    <Link
-      to="/home"
-      hash="progress"
-      className="flex items-center justify-between rounded-[1.5rem] bg-card px-5 py-4 shadow-card ring-1 ring-black/[0.02] transition-colors hover:bg-secondary dark:ring-white/[0.04]"
-    >
-      <div>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-          Progress
-        </p>
-        <p className="mt-1 text-sm font-medium">Last 7 days</p>
-      </div>
-      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-secondary text-muted-foreground">
-        <ArrowUpRight className="h-4 w-4" />
-      </span>
-    </Link>
-  );
-}

@@ -5,6 +5,7 @@ import { cn } from "@/utils/cn";
 const DAY_MS = 86_400_000;
 const WEEKS = 13;
 const dateLabel = new Intl.DateTimeFormat("en-IN", { dateStyle: "full", timeZone: "UTC" });
+const calendarNumber = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const levels = [
   "bg-muted",
   "bg-orange/20",
@@ -31,7 +32,20 @@ export function HabitCalendar({ logs }: { logs: Record<string, DailyLog> }) {
   const days = Array.from({ length: (today - start) / DAY_MS + 1 }, (_, index) => {
     const date = new Date(start + index * DAY_MS);
     const key = date.toISOString().slice(0, 10);
-    return { key, label: dateLabel.format(date), score: completedHabits(logs[key]) };
+    const log = logs[key];
+    return {
+      key,
+      label: dateLabel.format(date),
+      score: completedHabits(log),
+      weight:
+        log?.weightKg && log.weightKg > 0
+          ? `${calendarNumber.format(log.weightKg)} kg`
+          : "Not logged",
+      protein:
+        log?.proteinG && log.proteinG > 0
+          ? `${calendarNumber.format(log.proteinG)} g`
+          : "Not logged",
+    };
   });
   const [selected, setSelected] = useState<string>();
   const [hovered, setHovered] = useState<string>();
@@ -41,9 +55,21 @@ export function HabitCalendar({ logs }: { logs: Record<string, DailyLog> }) {
 
   return (
     <div className="mt-5">
-      <p className="mb-3 text-sm tabular-nums" aria-live="polite">
-        {detail.label} <span className="font-semibold">{detail.score * 20}% complete</span>
-      </p>
+      <div className="mb-3 space-y-1 text-sm tabular-nums" aria-live="polite" aria-atomic="true">
+        <p>
+          {detail.label} <span className="font-semibold">{detail.score * 20}% complete</span>
+        </p>
+        <dl className="flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
+          <div className="flex gap-1">
+            <dt>Weight</dt>
+            <dd>{detail.weight}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt>Protein</dt>
+            <dd>{detail.protein}</dd>
+          </div>
+        </dl>
+      </div>
       <div role="group" aria-label="Daily completion over the last 13 weeks">
         <div className="grid w-full max-w-[32rem] grid-flow-col grid-cols-[repeat(13,minmax(0,1fr))] grid-rows-7 gap-1">
           {days.map((day, index) => (
