@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { MobileShell } from "@/components/MobileShell";
 import { useProfile } from "@/utils/profile";
-import { EXERCISE_LIBRARY, type WorkoutDay } from "@/utils/workouts";
+import { EXERCISE_LIBRARY, generateWorkoutPlan, type WorkoutDay } from "@/utils/workouts";
+import { readWorkoutPlan, todayWorkoutIndex } from "@/utils/workout-plan";
 import { saveLog, ensureToday } from "@/utils/habits";
 import { syncWorkoutDone } from "@/services/sync";
 import { Check, ChevronDown, Clock, Play, Share2 } from "lucide-react";
@@ -21,31 +22,32 @@ export const Route = createFileRoute("/workouts")({
 
 function Workouts() {
   const [tab, setTab] = useState<"plan" | "library">("plan");
-  const [plan, setPlan] = useState<WorkoutDay[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(false);
-  const [openIdx, setOpenIdx] = useState<number | null>(0);
+  const [remotePlan, setRemotePlan] = useState<WorkoutDay[]>([]);
+  const [openIdx, setOpenIdx] = useState<number | null>();
   const [workoutDone, setWorkoutDone] = useState(() => ensureToday().workoutDone);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
-  const { profile } = useProfile();
+  const { profile, loading } = useProfile();
   const sync = useServerFn(syncWorkoutDone);
+  const getWorkoutPlan = useServerFn(proxyWorkoutPlan);
+  const plan = profile ? (remotePlan.length ? remotePlan : generateWorkoutPlan(profile)) : [];
+  const todayIdx = todayWorkoutIndex(plan.length);
 
   useEffect(() => {
-    setFetchError(false);
-    if (!profile) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    proxyWorkoutPlan()
-      .then((data) => {
-        const body = data as { data?: { plan?: WorkoutDay[] }; plan?: WorkoutDay[] };
-        const plan = body?.data?.plan ?? body?.plan;
-        setPlan(Array.isArray(plan) ? plan : []);
+    setRemotePlan([]);
+    if (!profile) return;
+
+    let active = true;
+    getWorkoutPlan()
+      .then((response) => {
+        if (active) setRemotePlan(readWorkoutPlan(response));
       })
-      .catch(() => setFetchError(true))
-      .finally(() => setLoading(false));
-  }, [profile]);
+      .catch(() => {
+        // The profile routine stays available when the planner request fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile, getWorkoutPlan]);
 
   const shareDay = (day: WorkoutDay, index: number) => {
     const exercises = day.exercises
@@ -122,16 +124,21 @@ function Workouts() {
             {!loading && plan.length === 0 ? (
               <div className="rounded-[1.75rem] border border-border bg-card p-8 text-center">
                 <p className="text-sm text-muted-foreground">
-                  {fetchError
-                    ? "Couldn't load your plan. Pull to retry in a moment."
-                    : "Your plan will appear here once your profile is saved."}
+                  Your plan will appear here once your profile is saved.
                 </p>
               </div>
             ) : null}
 
+            {!loading && plan.length > 0 && remotePlan.length === 0 ? (
+              <p className="px-1 text-sm text-muted-foreground">
+                Starter routine based on your profile.
+              </p>
+            ) : null}
+
             {!loading &&
               plan.map((day, i) => {
-                const open = openIdx === i;
+                const isToday = i === todayIdx;
+                const open = (openIdx === undefined ? todayIdx : openIdx) === i;
                 return (
                   <div
                     key={i}
@@ -143,6 +150,7 @@ function Workouts() {
                     <div className="flex items-stretch">
                       <button
                         onClick={() => setOpenIdx(open ? null : i)}
+                        aria-expanded={open}
                         className="flex min-w-0 flex-1 items-center gap-5 p-5 text-left sm:p-6"
                       >
                         <span
@@ -154,7 +162,9 @@ function Workouts() {
                           {String(i + 1).padStart(2, "0")}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="label-micro text-muted-foreground">Day {i + 1}</p>
+                          <p className="label-micro text-muted-foreground">
+                            Day {i + 1}{isToday ? " · Today" : ""}
+                          </p>
                           <p className="mt-1 truncate text-lg font-semibold">{day.title}</p>
                           <p className="truncate text-xs text-muted-foreground">{day.focus}</p>
                         </div>

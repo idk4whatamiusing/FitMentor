@@ -75,7 +75,9 @@ const HOME_FULL: WorkoutDay[] = [
 
 export function generateWorkoutPlan(p: Profile): WorkoutDay[] {
   const base = p.place === "gym" ? GYM_PPL : HOME_FULL;
-  const days = Math.max(3, Math.min(6, p.daysPerWeek));
+  const days = Number.isFinite(p.daysPerWeek)
+    ? Math.max(2, Math.min(6, Math.trunc(p.daysPerWeek)))
+    : 3;
   const plan: WorkoutDay[] = [];
   for (let i = 0; i < days; i++) plan.push(base[i % base.length]);
   return plan;

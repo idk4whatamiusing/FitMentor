@@ -19,6 +19,7 @@ import { Route as ProgressRouteImport } from './routes/progress'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ToolsRouteImport } from './routes/tools'
+import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
 import { Route as ExerciseNameRouteImport } from './routes/exercise.$name'
 import { Route as AuthGoogleCallbackRouteImport } from './routes/auth.google.callback'
@@ -73,6 +74,11 @@ const ToolsRoute = ToolsRouteImport.update({
   path: '/tools',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TrainRoute = TrainRouteImport.update({
+  id: '/train',
+  path: '/train',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkoutsRoute = WorkoutsRouteImport.update({
   id: '/workouts',
   path: '/workouts',
@@ -100,6 +106,7 @@ export interface FileRoutesByFullPath {
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
   '/tools': typeof ToolsRoute
+  '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
   '/tools': typeof ToolsRoute
+  '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -131,6 +139,7 @@ export interface FileRoutesById {
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
   '/tools': typeof ToolsRoute
+  '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -148,6 +157,7 @@ export interface FileRouteTypes {
     | '/signin'
     | '/signup'
     | '/tools'
+    | '/train'
     | '/workouts'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -163,6 +173,7 @@ export interface FileRouteTypes {
     | '/signin'
     | '/signup'
     | '/tools'
+    | '/train'
     | '/workouts'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -178,6 +189,7 @@ export interface FileRouteTypes {
     | '/signin'
     | '/signup'
     | '/tools'
+    | '/train'
     | '/workouts'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -194,6 +206,7 @@ export interface RootRouteChildren {
   SigninRoute: typeof SigninRoute
   SignupRoute: typeof SignupRoute
   ToolsRoute: typeof ToolsRoute
+  TrainRoute: typeof TrainRoute
   WorkoutsRoute: typeof WorkoutsRoute
   ExerciseNameRoute: typeof ExerciseNameRoute
   AuthGoogleCallbackRoute: typeof AuthGoogleCallbackRoute
@@ -271,6 +284,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ToolsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/train': {
+      id: '/train'
+      path: '/train'
+      fullPath: '/train'
+      preLoaderRoute: typeof TrainRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workouts': {
       id: '/workouts'
       path: '/workouts'
@@ -306,6 +326,7 @@ const rootRouteChildren: RootRouteChildren = {
   SigninRoute: SigninRoute,
   SignupRoute: SignupRoute,
   ToolsRoute: ToolsRoute,
+  TrainRoute: TrainRoute,
   WorkoutsRoute: WorkoutsRoute,
   ExerciseNameRoute: ExerciseNameRoute,
   AuthGoogleCallbackRoute: AuthGoogleCallbackRoute,

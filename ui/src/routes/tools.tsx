@@ -230,7 +230,7 @@ function BMIAnalyzer() {
       const data = await proxyToolAdvice({ data: { path: "/v1/tools/bmi-advice" } });
       const tips = data.tips;
       setAiTips(
-        tips && tips.length > 0 ? tips.join("\n") : "No advice available yet. Generate a plan first.",
+        tips && tips.length > 0 ? tips.join("\n") : "Your daily AI tips aren’t available yet. Check again later.",
       );
     } catch {
       setAiTips("Failed to get AI recommendations. Try again.");
@@ -337,7 +337,7 @@ function SleepTracker() {
       const data = await proxyToolAdvice({ data: { path: "/v1/tools/sleep-advice" } });
       const tips = data.tips;
       setAiTips(
-        tips && tips.length > 0 ? tips.join("\n") : "No advice available yet. Generate a plan first.",
+        tips && tips.length > 0 ? tips.join("\n") : "Your daily AI tips aren’t available yet. Check again later.",
       );
     } catch {
       setAiTips("Failed to get AI advice. Try again.");
@@ -492,7 +492,7 @@ function InjuryAssessment() {
       const data = await proxyToolAdvice({ data: { path: "/v1/tools/injury-advice" } });
       const tips = data.tips;
       setAdvice(
-        tips && tips.length > 0 ? tips.join("\n") : "No advice available yet. Generate a plan first.",
+        tips && tips.length > 0 ? tips.join("\n") : "Your daily AI tips aren’t available yet. Check again later.",
       );
     } catch {
       setAdvice("Failed to get AI advice. Try again.");
@@ -769,7 +769,7 @@ function FormAnalyzer() {
       const data = await proxyToolAdvice({ data: { path: "/v1/tools/form-advice" } });
       const tips = data.tips;
       setAnalysis(
-        tips && tips.length > 0 ? tips.join("\n") : "No analysis available yet. Generate a plan first.",
+        tips && tips.length > 0 ? tips.join("\n") : "Your daily AI form tips aren’t available yet. Check again later.",
       );
     } catch {
       setAnalysis("Failed to analyze. Try again.");

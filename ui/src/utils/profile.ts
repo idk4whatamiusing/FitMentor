@@ -31,11 +31,13 @@ export function useProfile() {
       setLoading(false);
       return;
     }
-    fetchProfile().then((sp) => {
-      if (sp) saveProfile(sp);
-      setProfile(sp || null);
-      setLoading(false);
-    });
+    fetchProfile()
+      .then((sp) => {
+        if (sp) saveProfile(sp);
+        setProfile(sp || null);
+      })
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {

@@ -9,6 +9,7 @@ import {
   type DailyLog,
 } from "@/utils/habits";
 import { generateWorkoutPlan } from "@/utils/workouts";
+import { readWorkoutPlan, todayWorkoutIndex } from "@/utils/workout-plan";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyMe, proxyWorkoutPlan } from "@/services/api-proxy";
 import { MobileShell } from "@/components/MobileShell";
@@ -44,14 +45,7 @@ function DashboardPage() {
 
   useEffect(() => {
     workoutFn()
-      .then((data) => {
-        const body = data as {
-          data?: { plan?: ReturnType<typeof generateWorkoutPlan> };
-          plan?: ReturnType<typeof generateWorkoutPlan>;
-        };
-        const plan = body?.data?.plan ?? body?.plan;
-        if (Array.isArray(plan) && plan.length > 0) setApiPlan(plan);
-      })
+      .then((data) => setApiPlan(readWorkoutPlan(data)))
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -111,7 +105,7 @@ function DashboardPage() {
 
   const t = calcTargets(profile);
   const plan = apiPlan.length > 0 ? apiPlan : generateWorkoutPlan(profile);
-  const todayIdx = new Date().getDay() % plan.length;
+  const todayIdx = todayWorkoutIndex(plan.length);
   const todays = plan[todayIdx];
   const firstName = profile.name.trim().split(/\s+/)[0];
   const initial = firstName.charAt(0).toUpperCase();
