@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { HabitCalendar } from "@/components/HabitCalendar";
-import { loadLogs, last7, ensureToday, saveLog, computeStreak, type DailyLog } from "@/utils/habits";
-import { loadProfile, useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
+import {
+  loadLogs,
+  last7,
+  ensureToday,
+  saveLog,
+  computeStreak,
+  type DailyLog,
+} from "@/utils/habits";
+import { loadProfile, useProfile, GOAL_LABEL } from "@/utils/profile";
 import { fetchMilestones } from "@/services/sync";
 import {
   emptyMilestones,
@@ -11,16 +18,6 @@ import {
   type MilestoneAward,
   type MilestonesResponse,
 } from "@/utils/milestones";
-import {
-  LineChart,
-  Line,
-  ResponsiveContainer,
-  XAxis,
-  YAxis,
-  Tooltip,
-  BarChart,
-  Bar,
-} from "recharts";
 import { FileText, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { jsPDF } from "jspdf";
@@ -206,9 +203,6 @@ export default function ProgressPanel() {
     };
   }, [loadMilestones]);
 
-  const targets = profile ? calcTargets(profile) : null;
-  const weightSeries = logs.map((l) => ({ d: l.date.slice(5), w: l.weightKg ?? null }));
-  const proteinSeries = logs.map((l) => ({ d: l.date.slice(5), p: l.proteinG }));
   const workouts = logs.filter((l) => l.workoutDone).length;
   const avgProtein = Math.round(
     logs.reduce((s, l) => s + l.proteinG, 0) / Math.max(1, logs.filter((l) => l.proteinG).length) ||
@@ -306,7 +300,7 @@ export default function ProgressPanel() {
               See your <span className="text-orange">progress.</span>
             </>
           }
-          description="Daily completion, training streaks, and changes in weight and protein."
+          description="Daily completion, training streaks, weight, and protein."
           action={
             <div className="flex flex-wrap items-center gap-2">
               {streak >= 3 ? (
@@ -333,10 +327,9 @@ export default function ProgressPanel() {
           }
         />
 
-        <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-3">
           <StatBlock label="Streak" value={streak} unit="days" invert />
           <StatBlock label="Workouts" value={workouts} unit="this week" />
-          <StatBlock label="Avg protein" value={avgProtein} unit="g / day" />
           <StatBlock label="Avg sleep" value={avgSleep} unit="h / night" />
         </div>
 
@@ -378,110 +371,13 @@ export default function ProgressPanel() {
           )}
         </section>
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <section className="rounded-[2rem] border border-border bg-card p-6 lg:p-8">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-              <div>
-                <SectionLabel index="01">Weight</SectionLabel>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Log it daily, same time, same conditions.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  aria-label="Weight in kilograms"
-                  inputMode="decimal"
-                  placeholder={profile ? `${profile.weightKg}` : "kg"}
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                  className="h-10 w-24 rounded-full border border-border bg-background px-4 text-sm tabular-nums outline-none focus:border-orange"
-                />
-                <button
-                  onClick={logToday}
-                  disabled={!weight}
-                  className="rounded-full bg-foreground px-5 text-xs font-semibold text-background disabled:opacity-40"
-                >
-                  Log
-                </button>
-              </div>
-            </div>
-            <div className="mt-6 h-48">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={weightSeries}>
-                  <XAxis
-                    dataKey="d"
-                    fontSize={10}
-                    stroke="var(--muted-foreground)"
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis hide domain={["dataMin - 1", "dataMax + 1"]} />
-                  <Tooltip
-                    contentStyle={{
-                      background: "var(--card)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 12,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="w"
-                    stroke="oklch(0.704 0.199 45.2)"
-                    strokeWidth={2.5}
-                    dot={{ r: 3, fill: "oklch(0.704 0.199 45.2)" }}
-                    connectNulls
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-
-          <section className="rounded-[2rem] border border-border bg-card p-6 lg:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <SectionLabel index="02">Protein</SectionLabel>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {targets
-                    ? `Target: ${targets.protein} g per day`
-                    : "Complete onboarding for a target."}
-                </p>
-              </div>
-              <span className="label-micro text-orange">{avgProtein} g avg</span>
-            </div>
-            <div className="mt-6 h-48">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={proteinSeries}>
-                  <XAxis
-                    dataKey="d"
-                    fontSize={10}
-                    stroke="var(--muted-foreground)"
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis hide />
-                  <Tooltip
-                    contentStyle={{
-                      background: "var(--card)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 12,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Bar dataKey="p" fill="oklch(0.704 0.199 45.2)" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-        </div>
-
         <div className="mt-4 rounded-[2rem] border border-border bg-card p-6 lg:p-8">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <SectionLabel index="03">Daily completion</SectionLabel>
               <p className="mt-2 text-sm text-muted-foreground">
-                Each day counts your workout, protein log, eight glasses of water, seven hours of sleep, and 8,000 steps.
+                Each day counts your workout, protein log, eight glasses of water, seven hours of
+                sleep, and 8,000 steps.
               </p>
             </div>
             <PrimaryButton
@@ -493,6 +389,30 @@ export default function ProgressPanel() {
             </PrimaryButton>
           </div>
           <HabitCalendar logs={calendarLogs} />
+          <label htmlFor="progress-weight" className="mt-5 block text-sm">
+            Log today’s weight
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="progress-weight"
+              type="number"
+              min="1"
+              step="any"
+              aria-label="Weight in kilograms"
+              inputMode="decimal"
+              placeholder={profile ? `${profile.weightKg}` : "kg"}
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              className="h-10 w-24 rounded-full border border-border bg-background px-4 text-sm tabular-nums outline-none focus:border-orange"
+            />
+            <button
+              onClick={logToday}
+              disabled={!(Number(weight) > 0 && Number.isFinite(Number(weight)))}
+              className="rounded-full bg-foreground px-5 text-xs font-semibold text-background disabled:opacity-40"
+            >
+              Log
+            </button>
+          </div>
         </div>
       </div>
 

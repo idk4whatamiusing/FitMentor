@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
+import { DailyTimetable } from "@/components/DailyTimetable";
 import { MobileShell } from "@/components/MobileShell";
 import { TrainTools } from "@/components/tools/TrainTools";
 import { useProfile } from "@/utils/profile";
@@ -22,7 +23,7 @@ export const Route = createFileRoute("/train")({
 });
 
 function Workouts() {
-  const [tab, setTab] = useState<"plan" | "library" | "recovery">("plan");
+  const [tab, setTab] = useState<"plan" | "library" | "recovery" | "schedule">("plan");
   const [remotePlan, setRemotePlan] = useState<WorkoutDay[]>([]);
   const [openIdx, setOpenIdx] = useState<number | null>();
   const [workoutDone, setWorkoutDone] = useState(() => ensureToday().workoutDone);
@@ -90,6 +91,7 @@ function Workouts() {
           {(
             [
               ["plan", "This week"],
+              ["schedule", "Timetable"],
               ["library", "Exercise library"],
               ["recovery", "Injury & form"],
             ] as const
@@ -255,6 +257,8 @@ function Workouts() {
                 );
               })}
           </div>
+        ) : tab === "schedule" ? (
+          <DailyTimetable workout={plan[todayIdx]} />
         ) : tab === "library" ? (
           <div className="mt-6 grid grid-cols-2 gap-3 pb-4 sm:grid-cols-3 lg:grid-cols-4">
             {EXERCISE_LIBRARY.map((ex, i) => (

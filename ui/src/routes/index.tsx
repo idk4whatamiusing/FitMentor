@@ -15,6 +15,8 @@ import {
 } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { cn } from "@/utils/cn";
+import gymImg from "@/assets/photos/gym-rack.jpg";
+import communityImg from "@/assets/photos/community-class.jpg";
 import heroImg from "@/assets/photos/hero-athlete.jpg";
 import trainImg from "@/assets/photos/train-ropes.jpg";
 import fuelImg from "@/assets/photos/fuel-thali.jpg";
@@ -229,6 +231,19 @@ function Landing() {
       </div>
 
       {/* Train */}
+      <section aria-label="Training, food, and community" className="mx-auto grid max-w-7xl gap-4 px-5 pt-12 sm:grid-cols-3 lg:px-8">
+        {[
+          { image: gymImg, alt: "Strength training equipment", label: "Strength training", href: "#train" },
+          { image: fuelImg, alt: "An Indian meal plate", label: "Plan your meals", href: "#fuel" },
+          { image: communityImg, alt: "A group training together", label: "Train together", href: loggedIn ? "/community" : "/signup" },
+        ].map(({ image, alt, label, href }) => (
+          <a key={href} href={href} className="group relative block aspect-[4/3] overflow-hidden rounded-[2rem] bg-ink">
+            <img src={image} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-105" />
+            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-5 pt-12 text-lg font-semibold text-white">{label}</span>
+          </a>
+        ))}
+      </section>
+
       <section id="train" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-20 lg:px-8 lg:py-28">
         <div className="grid items-start gap-12 lg:grid-cols-2 lg:gap-16">
           <motion.div {...fadeUp}>
@@ -386,6 +401,36 @@ function Landing() {
       </section>
 
       {/* Progress */}
+      <section className="mx-auto grid max-w-7xl items-center gap-8 px-5 py-16 lg:grid-cols-2 lg:px-8">
+        <div>
+          <h2 className="max-w-lg text-balance text-4xl font-semibold tracking-tight sm:text-5xl">
+            Give your training day a plan.
+          </h2>
+          <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
+            See your workout and meal plan on one timetable, with suggested times for each.
+          </p>
+          <PrimaryLink to={loggedIn ? "/train" : "/signup"} className="mt-6">
+            {loggedIn ? "Open Train" : "Start free"}
+          </PrimaryLink>
+        </div>
+        <div className="overflow-hidden rounded-[2rem] border border-border bg-card">
+          <img src={trainImg} alt="Athlete training with battle ropes" loading="lazy" decoding="async" className="aspect-[3/1] w-full object-cover" />
+          <div className="space-y-2 p-5">
+            <p className="text-sm font-medium text-muted-foreground">Sample timetable</p>
+            {[
+              ["08:00", "Breakfast", "bg-secondary"],
+              ["18:00", "Full-body strength", "bg-orange/15"],
+              ["20:00", "Dinner", "bg-secondary"],
+            ].map(([time, label, tone]) => (
+              <div key={time} className="flex items-center gap-4 text-sm">
+                <time dateTime={time} className="tabular-nums text-muted-foreground">{time}</time>
+                <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium", tone)}>{label}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       <section id="progress" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-20 lg:px-8 lg:py-28">
         <div className="grid items-center gap-12 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
           <motion.div {...fadeUp} className="grid grid-cols-2 gap-3">
