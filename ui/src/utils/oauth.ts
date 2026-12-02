@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
-import { getSession, createSession, deleteSession, renewSession, deleteRememberToken, extractSessionId, resolveSessionFromToken } from "@/utils/session";
+import { getSession, createSession, deleteSession, deleteRememberToken, extractSessionId, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { useState, useEffect } from "react";
 
@@ -238,39 +238,16 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
   } as const;
 }
 
-export const checkSession = createServerFn({ method: "GET" }).handler(async () => {
+function currentSession() {
   const raw = getCookie(SESSION_COOKIE);
-  if (raw) {
-    const ip = getClientIp();
-    const session = await resolveSessionFromToken(raw, ip);
-    if (session) return { ok: true } as const;
-    const sid = await extractSessionId(raw);
-    if (sid) {
-      const kvSession = await getSession(sid);
-      if (kvSession) return { ok: true } as const;
-      const newSid = await renewSession(sid);
-      if (newSid) {
-        setSessionCookie(newSid);
-        return { ok: true } as const;
-      }
-    }
-  }
+  return raw ? resolveSessionFromToken(raw, getClientIp()) : Promise.resolve(null);
+}
 
-  return { ok: false } as const;
-});
+export const checkSession = createServerFn({ method: "GET" }).handler(async () => ({
+  ok: Boolean(await currentSession()),
+}));
 
-export const getCurrentUser = createServerFn({ method: "GET" }).handler(async () => {
-  const raw = getCookie(SESSION_COOKIE);
-  if (!raw) return null;
-  const ip = getClientIp();
-  const session = await resolveSessionFromToken(raw, ip);
-  if (session) return session;
-  const sid = await extractSessionId(raw);
-  if (!sid) return null;
-  const kvSession = await getSession(sid);
-  if (!kvSession) return null;
-  return { sub: kvSession.sub, email: kvSession.email };
-});
+export const getCurrentUser = createServerFn({ method: "GET" }).handler(currentSession);
 
 export function useAuth() {
   const [user, setUser] = useState<{ sub: string; email: string } | null>(null);

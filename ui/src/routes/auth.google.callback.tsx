@@ -33,7 +33,7 @@ function GoogleCallback() {
         if (result.userExists === false) {
           window.location.replace("/onboarding");
         } else {
-          window.location.replace("/dashboard");
+          window.location.replace("/home");
         }
       } else if (result.error === "user_exists") {
         setError("An account already exists with this Google account. Please sign in instead.");

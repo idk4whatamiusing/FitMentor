@@ -1,6 +1,5 @@
-// Capacitor always opens index.html at `/`, but the native app starts on Home
-// (the marketing page is web-only). Rewriting the path in the shell before the
-// router boots avoids a redirect during hydration.
+// Open the native entry point before the router hydrates. The sign-in screen
+// checks the stored session and forwards signed-in users to Home.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const dir = new URL("../dist-mobile/client/", import.meta.url);
@@ -12,7 +11,7 @@ if (!existsSync(shell)) {
   process.exit(1);
 }
 
-const boot = `<script>(function(){var p=location.pathname;if(p==="/"||p==="/index.html"){history.replaceState(null,"","/dashboard")}})()</script>`;
+const boot = `<script>(function(){var p=location.pathname;if(p==="/"||p==="/index.html"){history.replaceState(null,"","/signin")}})()</script>`;
 
 let html = readFileSync(shell, "utf8");
 if (html.includes("</head>")) {

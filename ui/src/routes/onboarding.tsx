@@ -113,7 +113,7 @@ function Onboarding() {
     } catch (e) {
       console.error("syncProfile failed:", e);
     }
-    navigate({ to: "/dashboard" });
+    navigate({ to: "/home" });
   };
 
   return (

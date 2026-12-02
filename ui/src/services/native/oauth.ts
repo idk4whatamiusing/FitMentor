@@ -108,7 +108,7 @@ export async function getGoogleAuthUrl(_opts?: {
 
   const token = await pollForToken(start.state);
   await setToken(token);
-  return "/dashboard";
+  return "/home";
 }
 
 /** Verifies the token once per app run; used by route guards. */

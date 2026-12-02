@@ -35,10 +35,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const isSignup = mode === "signup";
 
   useEffect(() => {
-    checkSession().then((s) => {
-      if (s.ok) window.location.href = "/dashboard";
-      else setChecking(false);
-    });
+    checkSession()
+      .then((s) => {
+        if (s.ok) window.location.href = "/home";
+        else setChecking(false);
+      })
+      .catch(() => setChecking(false));
   }, []);
 
   const continueWithGoogle = async () => {

@@ -29,7 +29,9 @@ export function ensureToday(): DailyLog {
   const k = todayKey();
   if (!all[k]) {
     all[k] = { date: k, water: 0, sleep: 0, steps: 0, proteinG: 0, workoutDone: false };
-    localStorage.setItem(KEY, JSON.stringify(all));
+    if (typeof window !== "undefined") {
+      localStorage.setItem(KEY, JSON.stringify(all));
+    }
   }
   return all[k];
 }

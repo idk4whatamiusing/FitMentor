@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Home, Dumbbell, Sparkles, Apple, User, Wrench } from "lucide-react";
+import { Home, Dumbbell, Sparkles, Apple, User, Users } from "lucide-react";
 import { type ReactNode, useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { cn } from "@/utils/cn";
@@ -11,16 +11,16 @@ import { allLogs, ensureToday, mergeServerLogs, todayKey } from "@/utils/habits"
 import { milestoneLabel, type MilestoneAward } from "@/utils/milestones";
 
 const TABS = [
-  { to: "/dashboard", label: "Home", icon: Home },
-  { to: "/workouts", label: "Train", icon: Dumbbell },
-  { to: "/nutrition", label: "Food", icon: Apple },
+  { to: "/home", label: "Home", icon: Home },
+  { to: "/train", label: "Train", icon: Dumbbell },
+  { to: "/food", label: "Food", icon: Apple },
   { to: "/coach", label: "Coach", icon: Sparkles, accent: true },
-  { to: "/tools", label: "Tools", icon: Wrench },
+  { to: "/community", label: "Community", icon: Users },
   { to: "/profile", label: "You", icon: User },
 ] as const;
 
 function isActive(pathname: string, to: string) {
-  return to === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(to);
+  return pathname === to || pathname.startsWith(`${to}/`);
 }
 
 let logsHydrated = false;
@@ -46,7 +46,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
           awarded.length > 1
             ? `${awarded.length} new awards. Share them from Progress.`
             : "Share it from Progress whenever you're ready.",
-        action: { label: "View", onClick: () => navigate({ to: "/progress" }) },
+        action: { label: "View", onClick: () => navigate({ to: "/home", search: { view: "progress" } }) },
       });
     },
     [navigate],
@@ -80,7 +80,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
     <div className="relative min-h-screen bg-background text-foreground">
       <header className="sticky top-[env(safe-area-inset-top,0px)] z-40 bg-background/80 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-6 px-5 lg:h-16 lg:px-8">
-          <Wordmark href="/dashboard" />
+          <Wordmark href="/home" />
 
           <nav className="hidden items-center gap-7 md:flex" aria-label="Primary">
             {TABS.map((tab) => {
@@ -131,7 +131,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
                 key={tab.to}
                 to={tab.to}
                 aria-current={active ? "page" : undefined}
-                className="flex flex-1 flex-col items-center gap-1 py-0.5"
+                className="flex min-w-0 flex-1 flex-col items-center gap-1 py-0.5"
               >
                 <span
                   className={cn(
@@ -147,7 +147,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
                 </span>
                 <span
                   className={cn(
-                    "text-[9px] font-semibold uppercase tracking-[0.12em]",
+                    "text-[9px] font-semibold uppercase tracking-[0.04em] min-[360px]:tracking-[0.09em]",
                     active ? "text-foreground" : "text-muted-foreground/70",
                   )}
                 >

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation } from "@tanstack/react-router";
 import { isNative, platformName } from "@/utils/platform";
+import { isPublicPage } from "@/utils/app-paths";
 import { ensureSession } from "@/services/native/oauth";
 
 /**
@@ -29,9 +30,7 @@ export function NativeApp() {
 
       const applyTheme = () => {
         const dark = document.documentElement.classList.contains("dark");
-        void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(
-          () => undefined,
-        );
+        void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => undefined);
       };
       applyTheme();
 
@@ -58,41 +57,43 @@ export function NativeApp() {
   return null;
 }
 
-const PUBLIC_PATHS = new Set(["/", "/signin", "/signup"]);
-
-/**
- * Keeps private routes from mounting until the stored token is verified.
- *
- * This has to wrap <Outlet />: a guard inside a page shell lets that page's
- * own effects run first, which sent signed-out users to onboarding instead of
- * sign-in.
- */
-export function NativeAuthGate({ children }: { children: ReactNode }) {
+// The packaged SPA can hydrate a prebuilt shell before route loaders run.
+export function NativeAuthGate({
+  children,
+  notFound,
+}: {
+  children: ReactNode;
+  notFound: ReactNode;
+}) {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
-  const guarded = isNative() && !PUBLIC_PATHS.has(pathname);
-  const [verified, setVerified] = useState(false);
+  const guarded =
+    (import.meta.env.VITE_FITMENTOR_PACKAGED || isNative()) && !isPublicPage(pathname);
+  const [result, setResult] = useState<{ path: string; allowed: boolean } | null>(null);
 
   useEffect(() => {
-    if (!guarded) return;
-    let alive = true;
-    ensureSession().then((ok) => {
-      if (!alive) return;
-      if (ok) setVerified(true);
-      else navigate({ to: "/signin", replace: true });
-    });
+    if (!guarded) {
+      setResult(null);
+      return;
+    }
+    let active = true;
+    void ensureSession()
+      .catch(() => false)
+      .then((allowed) => {
+        if (active) setResult({ path: pathname, allowed });
+      });
     return () => {
-      alive = false;
+      active = false;
     };
-  }, [guarded, navigate]);
+  }, [guarded, pathname]);
 
-  if (guarded && !verified) {
+  if (!guarded) return <>{children}</>;
+  if (result?.path !== pathname) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex min-h-screen items-center justify-center bg-background" role="status">
+        <span className="sr-only">Checking your session</span>
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
       </div>
     );
   }
-
-  return <>{children}</>;
+  return <>{result.allowed ? children : notFound}</>;
 }

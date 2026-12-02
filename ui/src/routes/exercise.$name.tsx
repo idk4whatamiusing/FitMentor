@@ -20,7 +20,7 @@ function ExerciseDetail() {
         <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4">
           <p className="text-sm text-muted-foreground">Exercise not found.</p>
           <Link
-            to="/workouts"
+            to="/train"
             className="inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-sm font-semibold text-background"
           >
             Back to library <ArrowUpRight className="h-4 w-4 text-orange" />
@@ -34,7 +34,7 @@ function ExerciseDetail() {
     <MobileShell>
       <div className="px-5 pt-8 lg:px-8 lg:pt-12">
         <Link
-          to="/workouts"
+          to="/train"
           className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Library
@@ -66,7 +66,7 @@ function ExerciseDetail() {
         </div>
 
         <Link
-          to="/workouts"
+          to="/train"
           className="group mb-4 inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background"
         >
           Back to the week

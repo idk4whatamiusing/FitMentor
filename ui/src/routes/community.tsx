@@ -1,0 +1,715 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Ban,
+  Bell,
+  Flag,
+  Heart,
+  Loader,
+  MessageCircle,
+  MoreHorizontal,
+  Paperclip,
+  Repeat2,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { MobileShell } from "@/components/MobileShell";
+import { PageHeader } from "@/components/editorial";
+import { ShareCardView } from "@/components/ShareCard";
+import { cn } from "@/utils/cn";
+import type {
+  CommunityMedia,
+  CommunityNotification,
+  CommunityPost,
+  ShareCard,
+  UploadedMedia,
+} from "@/utils/community";
+import { useAuth } from "@/utils/oauth";
+
+export const Route = createFileRoute("/community")({
+  head: () => ({ meta: [{ title: "Community — FitMentor" }] }),
+  component: CommunityPage,
+});
+
+type CommunityPostView = {
+  id: string;
+  author: string;
+  userId: string;
+  text: string;
+  media: CommunityMedia[];
+  card?: ShareCard;
+  timestamp: number;
+  likedByMe: boolean;
+  likes: number;
+  replyCount: number;
+  reshareCount: number;
+  reshareId: string | null;
+  parentId: string | null;
+};
+
+function toCommunityView(p: CommunityPost): CommunityPostView {
+  const raw = String(p.created_at ?? "");
+  const normalized = raw.replace(" ", "T").replace(/\+00$/, "+00:00");
+  const parsed = new Date(normalized).getTime();
+  return {
+    id: p.id,
+    author: p.author_name || "User",
+    userId: p.user_id,
+    text: p.body?.text ?? "",
+    media: Array.isArray(p.body?.media) ? p.body.media : [],
+    card: p.body?.card ?? undefined,
+    timestamp: Number.isNaN(parsed) ? Date.now() : parsed,
+    likedByMe: !!p.liked_by_me,
+    likes: p.like_count ?? 0,
+    replyCount: p.reply_count ?? 0,
+    reshareCount: p.reshare_count ?? 0,
+    reshareId: p.reshare_id ?? null,
+    parentId: p.parent_id ?? null,
+  };
+}
+
+function CommunityPage() {
+  const user = useAuth();
+  const userId = user?.sub ?? "";
+  const [posts, setPosts] = useState<CommunityPostView[]>([]);
+  const [newPost, setNewPost] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [posting, setPosting] = useState(false);
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<CommunityPostView[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notifications, setNotifications] = useState<CommunityNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState<string | null>(null);
+  const [resharing, setResharing] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<UploadedMedia[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadFeed = useCallback(async () => {
+    try {
+      setLoading(true);
+      const { community } = await import("@/utils/community");
+      const data = await community.feed(undefined, 30);
+      setPosts(data.feed.map(toCommunityView));
+    } catch {
+      // Silently keep the previous feed on transient errors.
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFeed();
+  }, [loadFeed]);
+
+  const mediaRefreshAt = useRef(0);
+  const refreshMedia = useCallback(() => {
+    const now = Date.now();
+    if (now - mediaRefreshAt.current < 60_000) return;
+    mediaRefreshAt.current = now;
+    loadFeed();
+  }, [loadFeed]);
+
+  const loadNotifications = async () => {
+    try {
+      const { community } = await import("@/utils/community");
+      const [notifData, countData] = await Promise.all([
+        community.notifications(20),
+        community.unreadNotificationCount(),
+      ]);
+      setNotifications(notifData.notifications);
+      setUnreadCount(countData.unreadNotificationCount);
+    } catch {
+      // ignore
+    }
+  };
+
+  const attachFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const remaining = 4 - attachments.length;
+    if (remaining <= 0) {
+      toast.error("You can attach up to 4 files.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const { uploadToR2 } = await import("@/utils/community");
+      const uploaded: UploadedMedia[] = [];
+      for (const file of Array.from(files).slice(0, remaining)) {
+        uploaded.push(await uploadToR2(file));
+      }
+      acceptAttachments(uploaded);
+    } catch (error) {
+      showUploadError(error);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const acceptAttachments = (uploaded: UploadedMedia[]) => {
+    setAttachments((prev) => [...prev, ...uploaded].slice(0, 4));
+    toast.success(uploaded.length === 1 ? "Media attached" : `${uploaded.length} files attached`);
+  };
+
+  const showUploadError = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "Upload failed";
+    toast.error(
+      message === "media_not_configured" ? "Media uploads are not configured yet." : message,
+    );
+  };
+
+  const attachNative = async () => {
+    const remaining = 4 - attachments.length;
+    if (remaining <= 0) {
+      toast.error("You can attach up to 4 files.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const { pickNativeMedia, uploadNativeToR2 } = await import("@/utils/community");
+      const picked = await pickNativeMedia();
+      if (picked.length === 0) return;
+      if (picked.length > remaining) {
+        toast.error(`You can attach ${remaining} more ${remaining === 1 ? "file" : "files"}.`);
+      }
+      const uploaded: UploadedMedia[] = [];
+      for (const file of picked.slice(0, remaining)) {
+        uploaded.push(await uploadNativeToR2(file));
+      }
+      if (uploaded.length > 0) acceptAttachments(uploaded);
+    } catch (error) {
+      if (error instanceof Error && /cancel/i.test(error.message)) return;
+      showUploadError(error);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const openMediaPicker = async () => {
+    const { isNativePlatform } = await import("@/utils/community");
+    if (isNativePlatform()) {
+      await attachNative();
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const addPost = async () => {
+    if (!newPost.trim() && attachments.length === 0) return;
+    setPosting(true);
+    try {
+      const { community } = await import("@/utils/community");
+      const result = await community.createPost(newPost.trim(), attachments);
+      setPosts((prev) => [toCommunityView(result.createPost), ...prev]);
+      setNewPost("");
+      setAttachments([]);
+      toast.success("Posted");
+    } catch {
+      toast.error("Failed to post");
+    }
+    setPosting(false);
+  };
+
+  const toggleLike = async (postId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      const result = await community.toggleLike(postId);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? { ...p, likedByMe: result.toggleLike.liked, likes: result.toggleLike.count }
+            : p,
+        ),
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const addReply = async (postId: string) => {
+    if (!replyText.trim()) return;
+    try {
+      const { community } = await import("@/utils/community");
+      await community.replyToPost(postId, replyText.trim(), []);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, replyCount: p.replyCount + 1 } : p)),
+      );
+      setReplyText("");
+      setReplyTo(null);
+      toast.success("Replied");
+    } catch {
+      toast.error("Failed to reply");
+    }
+  };
+
+  const reshare = async (postId: string) => {
+    setResharing(postId);
+    try {
+      const { community } = await import("@/utils/community");
+      const result = await community.resharePost(postId);
+      setPosts((prev) => [toCommunityView(result.resharePost), ...prev]);
+      toast.success("Reshared");
+    } catch {
+      toast.error("Failed to reshare");
+    }
+    setResharing(null);
+  };
+
+  const handleSearch = async () => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+      setIsSearching(false);
+      return;
+    }
+    setIsSearching(true);
+    try {
+      const { community } = await import("@/utils/community");
+      const data = await community.search(searchQuery.trim());
+      setSearchResults(data.search.map(toCommunityView));
+    } catch {
+      setSearchResults([]);
+    }
+  };
+
+  const deletePost = async (postId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.deletePost(postId);
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      toast.success("Deleted");
+    } catch {
+      toast.error("Failed to delete");
+    }
+    setMenuOpen(null);
+  };
+
+  const reportPost = async (postId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.reportPost(postId, "Reported by user");
+      toast.success("Reported");
+    } catch {
+      toast.error("Failed to report");
+    }
+    setMenuOpen(null);
+  };
+
+  const blockUser = async (blockedId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.blockUser(blockedId);
+      setPosts((prev) => prev.filter((p) => p.userId !== blockedId));
+      toast.success("User blocked");
+    } catch {
+      toast.error("Failed to block");
+    }
+    setMenuOpen(null);
+  };
+
+  const markAllRead = async () => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setUnreadCount(0);
+    } catch {
+      // ignore
+    }
+  };
+
+  const displayPosts = isSearching ? searchResults : posts;
+
+  return (
+    <MobileShell wide>
+      <div className="mx-auto max-w-4xl px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
+        <PageHeader
+          title="Community"
+          description="Share your workouts, meals, and milestones."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifications(!showNotifications);
+                if (!showNotifications) loadNotifications();
+              }}
+              className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              aria-label="Notifications"
+              aria-expanded={showNotifications}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 ? (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange px-1 text-[9px] font-bold text-ink">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              ) : null}
+            </button>
+          }
+        />
+        <section
+          className="mt-6 rounded-[2rem] border border-border bg-card p-5 sm:p-6 lg:p-8"
+          aria-label="Community feed"
+        >
+          {showNotifications ? (
+            <div className="mt-5 rounded-2xl border border-border bg-background p-4">
+              <div className="flex items-center justify-between">
+                <p className="label-micro text-muted-foreground">Notifications</p>
+                {unreadCount > 0 ? (
+                  <button onClick={markAllRead} className="text-[10px] text-orange hover:underline">
+                    Mark all read
+                  </button>
+                ) : null}
+              </div>
+              {notifications.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted-foreground">Nothing yet.</p>
+              ) : null}
+              <div className="mt-2 space-y-1">
+                {notifications.slice(0, 10).map((n) => (
+                  <div
+                    key={n.id}
+                    className={cn(
+                      "flex items-center gap-2 rounded-xl px-3 py-2 text-xs",
+                      !n.read && "bg-orange/5",
+                    )}
+                  >
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary">
+                      {n.type === "like" ? (
+                        <Heart className="h-3 w-3 text-orange" />
+                      ) : n.type === "reply" ? (
+                        <MessageCircle className="h-3 w-3 text-orange" />
+                      ) : (
+                        <Repeat2 className="h-3 w-3 text-orange" />
+                      )}
+                    </span>
+                    <span className="text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        {String(n.actor_id ?? "")
+                          .split(":")
+                          .pop()}
+                      </span>{" "}
+                      {n.type === "like"
+                        ? "liked your post"
+                        : n.type === "reply"
+                          ? "replied to your post"
+                          : "reshared your post"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex gap-2">
+            <div className="flex flex-1 items-center gap-2 rounded-full border border-border bg-background px-4">
+              <Search className="h-3.5 w-3.5 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder="Search the community…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSearch();
+                  if (e.key === "Escape") {
+                    setSearchQuery("");
+                    setSearchResults([]);
+                    setIsSearching(false);
+                  }
+                }}
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              />
+            </div>
+            <button
+              onClick={handleSearch}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground text-background"
+              aria-label="Search"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-border bg-background p-4">
+            <p className="label-micro text-muted-foreground">New post</p>
+            <textarea
+              placeholder="What happened today?"
+              value={newPost}
+              onChange={(e) => setNewPost(e.target.value)}
+              className="mt-2 w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
+              rows={3}
+            />
+            {attachments.length > 0 ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {attachments.map((item) => (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[10px] capitalize text-muted-foreground"
+                  >
+                    {item.kind}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((entry) => entry.key !== item.key))
+                      }
+                      aria-label={`Remove ${item.kind}`}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openMediaPicker}
+                  disabled={uploading || attachments.length >= 4}
+                  aria-label="Attach media"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-40"
+                >
+                  {uploading ? (
+                    <Loader className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Paperclip className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*,audio/*"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => attachFiles(event.target.files)}
+                />
+                <span className="text-[10px] text-muted-foreground">
+                  {uploading
+                    ? "Uploading…"
+                    : attachments.length > 0
+                      ? `${attachments.length} attached`
+                      : "Photo, audio, or video"}
+                </span>
+              </div>
+              <button
+                onClick={addPost}
+                disabled={posting || uploading || (!newPost.trim() && attachments.length === 0)}
+                className="inline-flex items-center gap-2 rounded-full bg-foreground py-1.5 pl-4 pr-2 text-xs font-semibold text-background disabled:opacity-40"
+              >
+                {posting ? <Loader className="h-3.5 w-3.5 animate-spin" /> : "Post"}
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
+                  <Send className="h-3 w-3" />
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {isSearching ? (
+            <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+              <span>Results for "{searchQuery}"</span>
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setSearchResults([]);
+                  setIsSearching(false);
+                }}
+                className="text-orange hover:underline"
+              >
+                Clear
+              </button>
+            </div>
+          ) : null}
+
+          <div className="mt-5 space-y-3">
+            {loading ? (
+              <div className="py-10 text-center">
+                <Loader className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : null}
+            {!loading && displayPosts.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                {isSearching ? "No results." : "No posts yet. Be the first."}
+              </p>
+            ) : null}
+
+            {displayPosts.map((post) => (
+              <article key={post.id} className="rounded-2xl border border-border bg-background p-5">
+                {post.reshareId ? (
+                  <div className="mb-3 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                    <Repeat2 className="h-3 w-3" /> Reshared
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink">
+                      {(post.author[0] ?? "U").toUpperCase()}
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold">{post.author}</p>
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                        {new Date(post.timestamp).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <button
+                      onClick={() => setMenuOpen(menuOpen === post.id ? null : post.id)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary"
+                      aria-label="Post menu"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                    {menuOpen === post.id ? (
+                      <div className="absolute right-0 top-9 z-20 w-40 rounded-2xl border border-border bg-card p-1 shadow-card">
+                        {post.userId === userId ? (
+                          <button
+                            onClick={() => deletePost(post.id)}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => reportPost(post.id)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Flag className="h-3 w-3" /> Report
+                            </button>
+                            <button
+                              onClick={() => blockUser(post.userId)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Ban className="h-3 w-3" /> Block user
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {post.card ? <ShareCardView card={post.card} className="mt-4" /> : null}
+
+                {post.text ? (
+                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">
+                    {post.text}
+                  </p>
+                ) : null}
+
+                {post.media.length > 0 ? (
+                  <div className="mt-4 space-y-2">
+                    {post.media.map((item) => {
+                      if (!item.url) return null;
+                      if (item.kind === "image") {
+                        return (
+                          <img
+                            key={item.key}
+                            src={item.url}
+                            alt=""
+                            loading="lazy"
+                            onError={refreshMedia}
+                            className="max-h-96 w-full rounded-xl border border-border object-cover"
+                          />
+                        );
+                      }
+                      if (item.kind === "video") {
+                        return (
+                          <video
+                            key={item.key}
+                            src={item.url}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            onError={refreshMedia}
+                            className="max-h-96 w-full rounded-xl bg-black"
+                          />
+                        );
+                      }
+                      if (item.kind === "audio") {
+                        return (
+                          <audio
+                            key={item.key}
+                            src={item.url}
+                            controls
+                            preload="metadata"
+                            onError={refreshMedia}
+                            className="w-full"
+                          />
+                        );
+                      }
+                      return null;
+                    })}
+                  </div>
+                ) : null}
+
+                <div className="mt-5 flex items-center gap-5 border-t border-border pt-4">
+                  <button
+                    onClick={() => toggleLike(post.id)}
+                    className={cn(
+                      "flex items-center gap-1.5 text-xs transition-colors",
+                      post.likedByMe
+                        ? "text-orange"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Heart className={cn("h-4 w-4", post.likedByMe && "fill-orange")} />
+                    {post.likes}
+                  </button>
+                  <button
+                    onClick={() => setReplyTo(replyTo === post.id ? null : post.id)}
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {post.replyCount}
+                  </button>
+                  <button
+                    onClick={() => reshare(post.id)}
+                    disabled={resharing === post.id}
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {resharing === post.id ? (
+                      <Loader className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Repeat2 className="h-4 w-4" />
+                    )}
+                    {post.reshareCount}
+                  </button>
+                </div>
+
+                {replyTo === post.id ? (
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      placeholder="Write a reply…"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-xs outline-none focus:border-orange"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") addReply(post.id);
+                      }}
+                    />
+                    <button
+                      onClick={() => addReply(post.id)}
+                      disabled={!replyText.trim()}
+                      className="rounded-full bg-foreground px-4 text-xs font-semibold text-background disabled:opacity-40"
+                    >
+                      Reply
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        </section>
+      </div>
+    </MobileShell>
+  );
+}

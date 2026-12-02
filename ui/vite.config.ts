@@ -61,6 +61,7 @@ export default defineConfig({
         server: { entry: "server" },
       },
   vite: {
+    define: { "import.meta.env.VITE_FITMENTOR_PACKAGED": JSON.stringify(mobile) },
     server: { allowedHosts: true },
     ...(mobile
       ? {

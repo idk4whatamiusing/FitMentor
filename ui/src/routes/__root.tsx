@@ -3,7 +3,7 @@ import {
   Outlet,
   Link,
   createRootRouteWithContext,
-  redirect,
+  notFound,
   useRouter,
   HeadContent,
   Scripts,
@@ -15,8 +15,8 @@ import { Toaster } from "../components/ui/sonner";
 import { loadTheme } from "../utils/theme";
 import { isNative } from "../utils/platform";
 import { ensureSession } from "../services/native/oauth";
-
-const PUBLIC_PATHS = new Set(["/", "/signin", "/signup"]);
+import { checkSession } from "@/utils/oauth";
+import { isPublicPage } from "@/utils/app-paths";
 import { NativeApp, NativeAuthGate } from "../components/NativeApp";
 import appCss from "../styles.css?url";
 
@@ -91,12 +91,13 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  // Native builds have no cookie check on a server, so verify the stored token
-  // before any private route loads. Cached for the app run.
   beforeLoad: async ({ location }) => {
-    if (!isNative() || PUBLIC_PATHS.has(location.pathname)) return undefined;
-    if (await ensureSession()) return undefined;
-    throw redirect({ to: "/signin", replace: true });
+    if (isPublicPage(location.pathname)) return undefined;
+    const allowed = await (
+      isNative() ? ensureSession() : checkSession().then((session) => session.ok)
+    ).catch(() => false);
+    if (!allowed) throw notFound({ routeId: "__root__" });
+    return undefined;
   },
   head: () => ({
     meta: [
@@ -159,8 +160,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <NativeApp />
-      <NativeAuthGate>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+      <NativeAuthGate notFound={<NotFoundComponent />}>
         <Outlet />
       </NativeAuthGate>
       <ClientOnlyToaster />

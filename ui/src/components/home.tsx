@@ -178,7 +178,7 @@ export function VerdictHero({
             </p>
           </div>
           <Link
-            to="/workouts"
+            to="/train"
             className="inline-flex shrink-0 items-center gap-2 rounded-full bg-lime py-2 pl-4 pr-3 text-[11px] font-semibold text-lime-ink min-[380px]:pr-2 min-[380px]:text-xs"
           >
             {done ? "View" : "Start"}
@@ -432,7 +432,7 @@ export function FuelCard({
           <Plus className="h-3.5 w-3.5" /> 20 g protein
         </button>
         <Link
-          to="/nutrition"
+          to="/food"
           className="ml-auto inline-flex items-center gap-1 px-1 py-2 text-[11px] font-semibold text-muted-foreground"
         >
           Food <ChevronRight className="h-3.5 w-3.5" />
@@ -540,7 +540,8 @@ export function CoachPromptCard() {
 export function ProgressLink() {
   return (
     <Link
-      to="/progress"
+      to="/home"
+      search={{ view: "progress" }}
       className="flex items-center justify-between rounded-[1.5rem] bg-card px-5 py-4 shadow-card ring-1 ring-black/[0.02] transition-colors hover:bg-secondary dark:ring-white/[0.04]"
     >
       <div>

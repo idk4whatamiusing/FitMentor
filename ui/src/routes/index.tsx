@@ -25,7 +25,7 @@ import runImg from "@/assets/photos/run-dusk.jpg";
 export const Route = createFileRoute("/")({
   // The native shell opens the app, not the marketing page.
   beforeLoad: () => {
-    if (isNative()) throw redirect({ to: "/dashboard" });
+    if (isNative()) throw redirect({ to: "/signin", replace: true });
   },
   head: () => ({
     meta: [
@@ -55,7 +55,7 @@ const PLANS = [
     price: "₹0",
     period: "forever",
     description: "Start today. No card, no trial timer.",
-    features: ["Today dashboard", "Workout plan", "Meal targets", "Community feed"],
+    features: ["Daily home", "Workout plan", "Meal targets", "Community feed"],
     cta: "Start free",
     tier: "free" as const,
   },
@@ -102,7 +102,7 @@ function Landing() {
     };
   }, []);
 
-  const startTo = loggedIn ? "/dashboard" : "/signup";
+  const startTo = loggedIn ? "/home" : "/signup";
   const paidTo = loggedIn ? "/profile" : "/signup";
 
   return (
@@ -347,7 +347,7 @@ function Landing() {
             </ul>
             <div className="mt-9">
               <Link
-                to="/coach"
+                to={loggedIn ? "/coach" : "/signin"}
                 className="group inline-flex items-center gap-3 rounded-full bg-cream py-2 pl-6 pr-2 text-sm font-semibold text-ink"
               >
                 Ask the coach
@@ -565,7 +565,7 @@ function Landing() {
                     </Link>
                   </li>
                   <li>
-                    <Link to="/profile" className="hover:text-cream">
+                    <Link to={paidTo} className="hover:text-cream">
                       Profile
                     </Link>
                   </li>
