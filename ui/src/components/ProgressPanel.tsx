@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { last7, ensureToday, saveLog, computeStreak, type DailyLog } from "@/utils/habits";
+import { HabitCalendar } from "@/components/HabitCalendar";
+import { loadLogs, last7, ensureToday, saveLog, computeStreak, type DailyLog } from "@/utils/habits";
 import { loadProfile, useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
 import { fetchMilestones } from "@/services/sync";
 import {
@@ -166,6 +167,7 @@ function exportPDF(logs: DailyLog[], streak: number, profile: ReturnType<typeof 
 
 export default function ProgressPanel() {
   const [logs, setLogs] = useState<DailyLog[]>([]);
+  const [calendarLogs, setCalendarLogs] = useState<Record<string, DailyLog>>({});
   const [streak, setStreak] = useState(0);
   const [weight, setWeight] = useState("");
   const [share, setShare] = useState<{
@@ -187,12 +189,14 @@ export default function ProgressPanel() {
     let timer: number | undefined;
     const onLogs = () => {
       setLogs(last7());
+      setCalendarLogs(loadLogs());
       setStreak(computeStreak());
       // The server awards after the log write; give it a moment to land.
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(loadMilestones, 1500);
     };
     setLogs(last7());
+    setCalendarLogs(loadLogs());
     setStreak(computeStreak());
     loadMilestones();
     window.addEventListener("fitmentor:logs", onLogs);
@@ -299,10 +303,10 @@ export default function ProgressPanel() {
           label="Progress"
           title={
             <>
-              See the <span className="text-orange">line.</span>
+              See your <span className="text-orange">progress.</span>
             </>
           }
-          description="Seven days at a glance. Log the same things at the same time and the trend does the talking."
+          description="Daily completion, training streaks, and changes in weight and protein."
           action={
             <div className="flex flex-wrap items-center gap-2">
               {streak >= 3 ? (
@@ -475,9 +479,9 @@ export default function ProgressPanel() {
         <div className="mt-4 rounded-[2rem] border border-border bg-card p-6 lg:p-8">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
-              <SectionLabel index="03">The week</SectionLabel>
+              <SectionLabel index="03">Daily completion</SectionLabel>
               <p className="mt-2 text-sm text-muted-foreground">
-                Consistency compounds. One missed day is data, not failure.
+                Each day counts your workout, protein log, eight glasses of water, seven hours of sleep, and 8,000 steps.
               </p>
             </div>
             <PrimaryButton
@@ -488,29 +492,7 @@ export default function ProgressPanel() {
               Download report
             </PrimaryButton>
           </div>
-          <div className="mt-6 grid grid-cols-7 gap-2">
-            {logs.map((l) => {
-              const score =
-                (l.workoutDone ? 1 : 0) +
-                (l.proteinG > 0 ? 1 : 0) +
-                (l.water >= 8 ? 1 : 0) +
-                (l.sleep >= 7 ? 1 : 0) +
-                (l.steps >= 8000 ? 1 : 0);
-              return (
-                <div key={l.date} className="text-center">
-                  <div className="flex h-24 items-end justify-center">
-                    <div
-                      className="w-full rounded-t-md bg-orange/70"
-                      style={{ height: `${Math.max(8, (score / 5) * 100)}%` }}
-                    />
-                  </div>
-                  <p className="mt-2 text-[10px] text-muted-foreground">
-                    {new Date(l.date).toLocaleDateString("en-IN", { weekday: "narrow" })}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
+          <HabitCalendar logs={calendarLogs} />
         </div>
       </div>
 
