@@ -46,7 +46,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
           awarded.length > 1
             ? `${awarded.length} new awards. Share them from Progress.`
             : "Share it from Progress whenever you're ready.",
-        action: { label: "View", onClick: () => navigate({ to: "/home", search: { view: "progress" } }) },
+        action: { label: "View", onClick: () => navigate({ to: "/home", hash: "progress" }) },
       });
     },
     [navigate],

@@ -541,7 +541,7 @@ export function ProgressLink() {
   return (
     <Link
       to="/home"
-      search={{ view: "progress" }}
+      hash="progress"
       className="flex items-center justify-between rounded-[1.5rem] bg-card px-5 py-4 shadow-card ring-1 ring-black/[0.02] transition-colors hover:bg-secondary dark:ring-white/[0.04]"
     >
       <div>

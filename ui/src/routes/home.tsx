@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { loadProfile, saveProfile, calcTargets, type Profile } from "@/utils/profile";
 import { ensureToday, computeStreak, last7, saveLog, type DailyLog } from "@/utils/habits";
@@ -21,67 +21,30 @@ import {
 import { computeReadiness } from "@/utils/readiness";
 import { SharePostDialog } from "@/components/SharePostDialog";
 import type { ShareCard } from "@/utils/community";
-import { cn } from "@/utils/cn";
-
-type HomeSearch = { view?: "progress" };
 
 const ProgressPanel = lazy(() => import("@/components/ProgressPanel"));
 
 export const Route = createFileRoute("/home")({
-  validateSearch: (search: Record<string, unknown>): HomeSearch =>
-    search.view === "progress" ? { view: "progress" } : {},
+  beforeLoad: ({ location }) => {
+    if (new URLSearchParams(location.searchStr).get("view") === "progress") {
+      throw redirect({ to: "/home", hash: "progress", replace: true, statusCode: 308 });
+    }
+  },
   head: () => ({ meta: [{ title: "Home — FitMentor" }] }),
   component: HomePage,
 });
 
 function HomePage() {
-  const { view } = Route.useSearch();
-  const progress = view === "progress";
-  const viewClass = (active: boolean) =>
-    cn(
-      "rounded-full px-4 py-2 text-sm font-semibold transition-colors",
-      active ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-    );
-
   return (
     <MobileShell wide>
-      <div className="px-5 pt-5 lg:px-8 lg:pt-8">
-        <nav
-          aria-label="Home views"
-          className={cn(
-            "mx-auto flex w-full items-center gap-1",
-            !progress && "max-w-md lg:max-w-4xl",
-          )}
-        >
-          <div className="inline-flex rounded-full border border-border bg-card p-1">
-            <Link
-              to="/home"
-              search={{}}
-              className={viewClass(!progress)}
-              aria-current={progress ? undefined : "page"}
-            >
-              Today
-            </Link>
-            <Link
-              to="/home"
-              search={{ view: "progress" }}
-              className={viewClass(progress)}
-              aria-current={progress ? "page" : undefined}
-            >
-              Progress
-            </Link>
-          </div>
-        </nav>
-      </div>
-      {progress ? (
+      <TodayPanel />
+      <section id="progress" aria-label="Progress" className="scroll-mt-20">
         <Suspense
           fallback={<p className="px-5 py-8 text-sm text-muted-foreground">Loading progress…</p>}
         >
           <ProgressPanel />
         </Suspense>
-      ) : (
-        <TodayPanel />
-      )}
+      </section>
     </MobileShell>
   );
 }
