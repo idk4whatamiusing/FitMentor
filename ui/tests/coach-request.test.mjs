@@ -17,6 +17,7 @@ function fixture(user) {
       getApiUrl: () => "https://api.example.test/",
       getApiKey: () => "test-only-key",
       async fetch(url, options) {
+        assert.equal(this, globalThis, "use the Workers fetch receiver");
         const sub = new Headers(options.headers).get("X-User-Id");
         const body = JSON.parse(options.body);
         calls.push({ url, sub, body, redirect: options.redirect });
@@ -59,7 +60,7 @@ test("the coach forwards only the authenticated identity and blocks cross-accoun
         url: "https://api.example.test/v1/coach/chat",
         sub: caller,
         body: { session_id: `${other}-chat`, message: message.content },
-        redirect: "error",
+        redirect: "manual",
       },
     ]);
 

@@ -38,11 +38,12 @@ export async function requestCoachReply(
 
   async function post(path: string, body: object) {
     try {
-      return await dependencies.fetch(`${apiUrl}${path}`, {
+      // Workers fetch requires the global receiver.
+      return await dependencies.fetch.call(globalThis, `${apiUrl}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(120_000),
       });
     } catch {

@@ -63,7 +63,7 @@ export const proxyToolAdvice = createServerFn({ method: "GET" })
     if (!session || !TOOL_ADVICE_PATHS.has(data?.path)) return { tips: [] };
     const res = await fetch(`${apiUrl()}${data.path}`, {
       headers: authHeaders(session.sub),
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) return { tips: [] };
     const json = await res.json();
