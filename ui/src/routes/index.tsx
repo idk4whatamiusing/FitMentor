@@ -13,7 +13,6 @@ import {
   StatBlock,
   Wordmark,
 } from "@/components/editorial";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.jpg";
 import communityImg from "@/assets/photos/community-class.jpg";
@@ -105,7 +104,7 @@ function Landing() {
   }, []);
 
   const startTo = loggedIn ? "/home" : "/signup";
-  const paidTo = loggedIn ? "/profile" : "/signup";
+  const paidTo = loggedIn ? "/home" : "/signup";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -129,7 +128,6 @@ function Landing() {
             ))}
           </nav>
           <div className="flex items-center gap-2">
-            <ThemeToggle />
             <PrimaryLink to={startTo} className="hidden sm:inline-flex">
               {loggedIn ? "Open app" : "Start free"}
             </PrimaryLink>
@@ -607,11 +605,6 @@ function Landing() {
                   <li>
                     <Link to="/signin" className="hover:text-cream">
                       Sign in
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to={paidTo} className="hover:text-cream">
-                      Profile
                     </Link>
                   </li>
                 </ul>

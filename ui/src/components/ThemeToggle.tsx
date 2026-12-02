@@ -1,7 +1,7 @@
 import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/utils/cn";
-import { loadTheme, saveTheme } from "@/utils/theme";
+import { saveTheme } from "@/utils/theme";
 
 export function ThemeToggle({ className }: { className?: string }) {
   const [isDark, setIsDark] = useState(false);
@@ -11,7 +11,7 @@ export function ThemeToggle({ className }: { className?: string }) {
   }, []);
 
   const toggle = () => {
-    const next = loadTheme() === "dark" ? "light" : "dark";
+    const next = document.documentElement.classList.contains("dark") ? "light" : "dark";
     saveTheme(next);
     setIsDark(next === "dark");
   };

@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { checkSession, getGoogleAuthUrl } from "@/utils/oauth";
 import { SectionLabel, Wordmark } from "@/components/editorial";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import authImg from "@/assets/photos/auth-gym.jpg";
 
 function GoogleIcon({ className }: { className?: string }) {
@@ -70,7 +69,6 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         <div className="flex items-center justify-between">
           <Wordmark href="/" />
           <div className="flex items-center gap-4">
-            <ThemeToggle />
             <Link
               to={isSignup ? "/signin" : "/signup"}
               className="hidden text-xs font-medium text-muted-foreground transition-colors hover:text-foreground sm:block"

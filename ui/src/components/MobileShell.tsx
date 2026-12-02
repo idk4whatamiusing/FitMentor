@@ -1,11 +1,10 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Home, Dumbbell, Sparkles, Apple, User, Users } from "lucide-react";
+import { Home, Dumbbell, Sparkles, Apple, Users } from "lucide-react";
 import { type ReactNode, useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { cn } from "@/utils/cn";
 import { Wordmark } from "@/components/editorial";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { fetchLogRange, syncLocalLogs, upsertTodayLog } from "@/services/sync";
 import { allLogs, ensureToday, mergeServerLogs, todayKey } from "@/utils/habits";
 import { milestoneLabel, type MilestoneAward } from "@/utils/milestones";
@@ -16,7 +15,6 @@ const TABS = [
   { to: "/food", label: "Food", icon: Apple },
   { to: "/coach", label: "Coach", icon: Sparkles, accent: true },
   { to: "/community", label: "Community", icon: Users },
-  { to: "/profile", label: "You", icon: User },
 ] as const;
 
 function isActive(pathname: string, to: string) {
@@ -107,9 +105,6 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
-            <ThemeToggle />
-          </div>
         </div>
       </header>
 

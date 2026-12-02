@@ -64,11 +64,13 @@ export function HomeHeader({
   name,
   initial,
   streak,
+  onSettings,
 }: {
   date: string;
   name: string;
   initial: string;
   streak: number;
+  onSettings: () => void;
 }) {
   return (
     <header className="flex min-w-0 items-start justify-between gap-4">
@@ -80,9 +82,9 @@ export function HomeHeader({
         <p className="mt-2 truncate text-sm text-muted-foreground">Good morning, {name}.</p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink font-wordmark text-[11px] text-cream dark:bg-cream dark:text-ink">
+        <button type="button" id="home-settings" onClick={onSettings} aria-label="Open settings" aria-haspopup="dialog" className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink font-wordmark text-[11px] text-cream dark:bg-cream dark:text-ink">
           {initial}
-        </div>
+        </button>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] shadow-card">
           <Flame className="h-3 w-3 text-orange" />
           {streak} day{streak === 1 ? "" : "s"}

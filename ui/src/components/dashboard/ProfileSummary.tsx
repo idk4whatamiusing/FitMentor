@@ -1,5 +1,3 @@
-import { Link } from "@tanstack/react-router";
-import { ArrowUpRight } from "lucide-react";
 import { calcTargets, GOAL_LABEL } from "@/utils/profile";
 import type { Profile } from "@/utils/profile";
 
@@ -20,13 +18,6 @@ export function ProfileSummary({ profile }: { profile: Profile }) {
             </p>
           </div>
         </div>
-        <Link
-          to="/profile"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-          aria-label="Edit profile"
-        >
-          <ArrowUpRight className="h-3.5 w-3.5" />
-        </Link>
       </div>
 
       <div className="mt-6 grid grid-cols-4 gap-2 border-t border-border pt-5">
