@@ -141,38 +141,45 @@ function getApiKey(): string {
   return getEnv("API_SHARED_SECRET");
 }
 
-async function checkUserExists(sub: string): Promise<boolean> {
+async function checkUserExists(sub: string): Promise<boolean | null> {
   const apiUrl = getEnv("API_URL");
   const apiKey = getApiKey();
-  if (!apiKey) return false;
+  if (!apiUrl || !apiKey) {
+    console.warn("Google sign-in account lookup is missing API configuration");
+    return null;
+  }
   try {
-    const res = await fetch(`${apiUrl}/v1/user/exists`, {
-      headers: {
-        "X-Api-Key": apiKey,
-        "X-User-Id": sub,
-        "Content-Type": "application/json",
-      },
+    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/exists`, {
+      headers: { "X-Api-Key": apiKey, "X-User-Id": sub },
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      console.warn("Google sign-in account lookup failed", res.status);
+      return null;
+    }
     const data = await res.json();
-    return data.exists === true;
+    return typeof data?.exists === "boolean" ? data.exists : null;
   } catch {
-    return false;
+    console.warn("Google sign-in account lookup could not reach the API");
+    return null;
   }
 }
 
 async function syncUser(sub: string, email: string, name: string): Promise<boolean> {
   const apiUrl = getEnv("API_URL");
   const apiKey = getApiKey();
-  if (!apiKey) return false;
+  if (!apiUrl || !apiKey) return false;
   try {
-    const res = await fetch(`${apiUrl}/v1/user/sync`, {
+    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/sync`, {
       method: "POST",
       headers: {
         "X-Api-Key": apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ cf_sub: sub, email, name }),
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
     });
     return res.ok;
   } catch {
@@ -206,7 +213,8 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
   const name = user.name || email;
 
   const userExists = await checkUserExists(sub);
-  const mode = state || "signin";
+  const mode = state === "signup" ? "signup" : "signin";
+  if (userExists === null) return { ok: false, error: "account_lookup_unavailable" } as const;
 
   if (userExists && mode === "signup") {
     return { ok: false, error: "user_exists" } as const;
@@ -215,8 +223,8 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
     return { ok: false, error: "user_not_found" } as const;
   }
 
-  if (mode === "signup" && !userExists) {
-    await syncUser(sub, email, name);
+  if (mode === "signup" && !userExists && !(await syncUser(sub, email, name))) {
+    return { ok: false, error: "account_creation_unavailable" } as const;
   }
 
   const ip = getClientIp();

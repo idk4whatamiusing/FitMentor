@@ -9,6 +9,7 @@ export const Route = createFileRoute("/auth/google/callback")({
 
 function GoogleCallback() {
   const [error, setError] = useState("");
+  const [canSignUp, setCanSignUp] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -27,47 +28,52 @@ function GoogleCallback() {
       return;
     }
     const state = params.get("state") || "";
-    exchangeGoogleCode({ data: { code, state } }).then((result) => {
-      if (result.ok) {
-        // New user → go to onboarding; existing user → go to dashboard
-        if (result.userExists === false) {
-          window.location.replace("/onboarding");
+    exchangeGoogleCode({ data: { code, state } })
+      .then((result) => {
+        if (result.ok) {
+          // New user → go to onboarding; existing user → go to dashboard
+          if (result.userExists === false) {
+            window.location.replace("/onboarding");
+          } else {
+            window.location.replace("/home");
+          }
+        } else if (result.error === "user_exists") {
+          setError("An account already exists with this Google account. Please sign in instead.");
+        } else if (result.error === "user_not_found") {
+          setCanSignUp(true);
+          setError(
+            "FitMentor couldn’t find an account for the Google account you selected. If you already have a FitMentor account, try signing in with the original Google account.",
+          );
+        } else if (result.error === "account_lookup_unavailable") {
+          setError("FitMentor couldn’t check your account right now. Please try signing in again.");
+        } else if (result.error === "account_creation_unavailable") {
+          setError("FitMentor couldn’t create your account right now. Please try again.");
         } else {
-          window.location.replace("/home");
+          setError("FitMentor couldn’t complete Google sign-in. Please try again.");
         }
-      } else if (result.error === "user_exists") {
-        setError("An account already exists with this Google account. Please sign in instead.");
-      } else if (result.error === "user_not_found") {
-        setError("No account found with this Google account. Please sign up first.");
-      } else {
-        setError(result.error || "Authentication failed");
-      }
-    });
+      })
+      .catch(() => setError("FitMentor couldn’t complete Google sign-in. Please try again."));
   }, []);
 
   if (error) {
-    const isUserNotFound = error.includes("No account found");
-    const ctaHref = isUserNotFound ? "/signup" : "/signin";
-    const ctaLabel = isUserNotFound ? "Sign up" : "Sign in";
-
     return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <div className="text-center max-w-sm">
+        <div className="max-w-sm text-center">
           <h1 className="text-xl font-bold text-foreground">Sign in failed</h1>
-          <p className="mt-2 text-sm text-muted-foreground">{error}</p>
-          <p className="text-sm text-muted-foreground">
-            Please{" "}
-            <a href={ctaHref} className="underline font-medium hover:text-foreground">
-              {ctaLabel}
-            </a>{" "}
-            instead.
+          <p role="alert" className="mt-2 text-sm text-muted-foreground">
+            {error}
           </p>
           <a
-            href={ctaHref}
+            href="/signin"
             className="mt-4 inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
           >
-            {ctaLabel} with Google
+            Try signing in again
           </a>
+          {canSignUp && (
+            <a href="/signup" className="mt-4 block text-sm font-medium underline">
+              Create an account
+            </a>
+          )}
         </div>
       </div>
     );

@@ -87,8 +87,17 @@ pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 
 pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    let found = fetch_user(&state.pool, &auth_user.user_id).await;
-    Ok(Json(json!({ "exists": found.is_ok() })))
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE cf_access_sub = $1)",
+    )
+    .bind(&auth_user.user_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| {
+        tracing::warn!("account lookup failed");
+        ApiError::Internal("account lookup failed".into())
+    })?;
+    Ok(Json(json!({ "exists": exists })))
 }
 
 pub async fn update_profile(
