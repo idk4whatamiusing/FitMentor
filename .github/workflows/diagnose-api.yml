@@ -1,0 +1,51 @@
+name: Diagnose API startup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: fitmentor-diagnose
+          aws-region: ap-south-1
+      - name: Check API health and classify startup errors
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws lambda get-function-configuration --function-name fitmentor-api \
+            --query '{State:State,LastUpdateStatus:LastUpdateStatus,Runtime:Runtime,Memory:MemorySize}' --output json
+          aws lambda invoke --function-name fitmentor-api --log-type Tail \
+            --cli-binary-format raw-in-base64-out \
+            --payload '{"version":"2.0","rawPath":"/v1/health","rawQueryString":"","headers":{"host":"fitmentor"},"requestContext":{"accountId":"diagnostic","apiId":"diagnostic","domainName":"fitmentor","domainPrefix":"fitmentor","http":{"method":"GET","path":"/v1/health","protocol":"HTTP/1.1","sourceIp":"127.0.0.1","userAgent":"diagnostic"},"requestId":"diagnostic","routeKey":"$default","stage":"$default","time":"01/Jan/2026:00:00:00 +0000","timeEpoch":1767225600000},"isBase64Encoded":false}' \
+            "$RUNNER_TEMP/api-response.json" > "$RUNNER_TEMP/api-invoke.json"
+          python3 - <<'PY'
+          import base64, json, os, pathlib
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          invoke = json.loads((tmp / "api-invoke.json").read_text())
+          response = json.loads((tmp / "api-response.json").read_text())
+          diagnostics = (base64.b64decode(invoke.get("LogResult", "")).decode(errors="replace") + " " + json.dumps(response)).lower()
+          print("Invocation failed:", bool(invoke.get("FunctionError")))
+          print("HTTP status:", response.get("statusCode", "unavailable"))
+          for label, markers in {
+              "CockroachDB connection": ("database connect failed",),
+              "Aurora DSQL connection": ("dsql connect failed",),
+              "Aurora DSQL migration": ("dsql migration",),
+              "Missing database configuration": ("database_url is not set",),
+              "Authentication rejected": ("password authentication failed", "authentication failed", "accessdenied", "permission denied"),
+              "Database limit or capacity": ("resource limit", "too many connections", "quota", "compute units", "budget", "cluster is disabled", "disabled", "suspended", "spend limit"),
+              "Connection timeout": ("pool timed out", "timed out waiting", "connection timed out", "deadline exceeded", "status: timeout"),
+              "DNS resolution": ("dns error", "failed to lookup address", "name or service not known"),
+              "TLS certificate": ("certificate", "tls error"),
+              "Lambda runtime exited": ("runtime.exiterror", "runtime exited"),
+          }.items():
+              if any(marker in diagnostics for marker in markers):
+                  print("Detected:", label)
+          PY
