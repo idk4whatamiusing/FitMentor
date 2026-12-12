@@ -11,6 +11,7 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -48,4 +49,68 @@ jobs:
           }.items():
               if any(marker in diagnostics for marker in markers):
                   print("Detected:", label)
+          PY
+      - name: Check database reachability without changing data
+        env:
+          PROBE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, socket, subprocess
+          from urllib.parse import parse_qs, unquote, urlsplit
+
+          address = urlsplit(os.environ["PROBE_DATABASE_URL"])
+          if not address.hostname:
+              print("Database endpoint is missing from deployment configuration.")
+              raise SystemExit(1)
+          port = address.port or 5432
+          try:
+              socket.getaddrinfo(address.hostname, port, type=socket.SOCK_STREAM)
+              print("Database DNS resolved.")
+              with socket.create_connection((address.hostname, port), timeout=8):
+                  print("Database TCP connection opened.")
+          except socket.gaierror:
+              print("Database DNS resolution failed.")
+              raise SystemExit(1)
+          except OSError as error:
+              print("Database TCP connection failed:", type(error).__name__)
+              raise SystemExit(1)
+
+          env = {
+              **os.environ,
+              "PGHOST": address.hostname,
+              "PGPORT": str(port),
+              "PGUSER": unquote(address.username or ""),
+              "PGPASSWORD": unquote(address.password or ""),
+              "PGDATABASE": unquote(address.path.lstrip("/")),
+              "PGCONNECT_TIMEOUT": "8",
+              "PGSSLMODE": "verify-full",
+              "PGSSLROOTCERT": os.path.abspath("api/certs/root.crt"),
+          }
+          options = parse_qs(address.query).get("options")
+          if options:
+              env["PGOPTIONS"] = options[0]
+          try:
+              result = subprocess.run(["psql", "-XAt", "-c", "SELECT 1"], env=env, capture_output=True, text=True, timeout=12)
+          except subprocess.TimeoutExpired:
+              print("Database SQL connection timed out.")
+              raise SystemExit(1)
+          if result.returncode == 0 and result.stdout.strip() == "1":
+              print("Database accepted the connection and read-only query.")
+              raise SystemExit(0)
+          stderr = result.stderr.lower()
+          for label, markers in {
+              "Database is disabled or suspended": ("disabled", "suspended", "paused", "inactive"),
+              "Database budget or capacity exhausted": ("quota", "spend limit", "budget", "resource limit", "too many connections"),
+              "Network policy rejected connection": ("allowlist", "allow list", "ip address", "not allowed"),
+              "Database credentials rejected": ("authentication failed", "password", "does not exist"),
+              "Database certificate validation failed": ("certificate", "ssl"),
+              "Database connection timed out": ("timeout", "timed out"),
+          }.items():
+              if any(marker in stderr for marker in markers):
+                  print(label)
+                  break
+          else:
+              print("Database rejected the SQL connection for an unclassified reason.")
+          raise SystemExit(1)
           PY
