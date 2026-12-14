@@ -178,7 +178,7 @@ namespace.
 - Lambda uses `x86_64` + `provided.al2023`; the package is a single `bootstrap`
   binary (the CockroachDB CA cert is embedded).
 - No VPC/NAT: CockroachDB Serverless has a public TLS endpoint.
-- Planner runs daily at 00:30 UTC via EventBridge Scheduler; AI calls still go
+- Planner checks for missing daily plans hourly at :30 UTC via EventBridge Scheduler. AI calls go
   through the Pages Workers AI gateway.
 
 ## Mobile auth

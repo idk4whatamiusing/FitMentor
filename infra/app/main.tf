@@ -354,7 +354,7 @@ resource "aws_scheduler_schedule" "planner_daily" {
     mode = "OFF"
   }
 
-  schedule_expression = "cron(30 0 * * ? *)"
+  schedule_expression = "cron(30 * * * ? *)"
 
   target {
     arn      = aws_lambda_function.planner.arn
