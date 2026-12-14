@@ -1,4 +1,4 @@
-//! Milestones are earned from CockroachDB logs and stored once.
+//! Milestones are earned from daily logs and stored once.
 //!
 //! Community posts share a snapshot card, so nothing here is queried when a
 //! post is read. Awarding is idempotent: the unique key plus

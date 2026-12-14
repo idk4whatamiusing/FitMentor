@@ -1,7 +1,7 @@
 //! FitMentor API — Rust on AWS Lambda.
 //!
 //! Bindings:
-//! - CockroachDB (Postgres wire) for all application data
+//! - Neon Postgres for all application data
 //! - Cloudflare Pages `/api/ai/complete` for Workers AI generation
 //!
 //! The Cloudflare Pages front end authenticates users and calls this API

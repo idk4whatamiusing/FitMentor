@@ -69,32 +69,27 @@ FitMentor is a fitness app with a Discord-style multi-database architecture. Eac
                            ┌──────┴──────┐
                            ▼             ▼
                      ┌────────────┐  ┌────────────┐
-                     │ CockroachDB│  │ Workers AI │
+                     │ pgvector   │  │ Workers AI │
                      │ (vectors)  │  │ (LLM)      │
                      └────────────┘  └────────────┘
 ```
 
 ### 2.1 Current storage topology
 
-The shipped backend uses three stores with one writer per fact:
+The shipped backend uses two stores with one writer per fact:
 
 | Store | Owns | Does not hold |
 |-------|------|---------------|
-| **CockroachDB** (`fitmentor`) | identity, profiles, subscriptions, daily logs, workouts, plans, coach sessions/messages, coach facts/summaries (`VECTOR(1024)`), milestone awards, media-upload metadata | public posts, media bytes |
-| **Aurora DSQL** (`ap-south-1`) | community posts, replies, reshares, likes, notifications, reports, blocks | health logs, coach content, media bytes |
+| **Neon Postgres** (`neondb`) | identity, profiles, subscriptions, daily logs, workouts, plans, coach sessions/messages, coach facts/summaries (`VECTOR(1024)`), milestone awards, media-upload metadata, community posts/likes/notifications/reports/blocks | media bytes |
 | **Cloudflare R2** (private) | image/audio/video objects, addressed by keys | queryable rows |
 
 Rules that keep the split safe:
 
-- `user_id` is opaque across databases; there are no cross-database foreign keys.
+- `user_id` is opaque to the media store; R2 objects carry no user tables.
 - `author_name` is snapshotted into `community_posts` when a post is written.
 - Shared insight and milestone cards snapshot their values into the post body.
-- An empty `DSQL_URL` keeps community on CockroachDB (local development and
-  first deploy). Setting it moves community to DSQL with no client change.
-- The Lambda applies the DSQL schema at startup
-  (`api/src/db.rs::migrate_dsql`), one DDL statement per transaction.
-- `POST /v1/internal/community/backfill` (shared-key protected) copies existing
-  Cockroach community rows into DSQL and is idempotent.
+- The schema lives in `api/migrations/neon/0001_application.sql` and is applied
+  before deployment. The API opens a single `PgPool` for every table.
 
 ### Service Responsibilities
 
@@ -108,7 +103,7 @@ Rules that keep the split safe:
 | **MongoDB** | — | 27017 | Document data: community_posts, analytics_events |
 | **Cloudflare D1** | — | — | Auth tokens, session validation, rate limit counters |
 | **Cloudflare KV** | — | — | Feature flags, cached static data (meal plans, workout templates) |
-| **CockroachDB vectors** | — | — | Coach memory: messages, facts, summaries (`VECTOR(1024)`) |
+| **Neon pgvector** | — | — | Coach memory: messages, facts, summaries (`VECTOR(1024)`) |
 | **Polar.sh** | — | — | Checkout, subscriptions, billing, webhooks |
 
 ---
@@ -223,16 +218,15 @@ CREATE TABLE workout_completions (
 CREATE INDEX idx_workout_completions_user_date ON workout_completions(user_id, date DESC);
 ```
 
-### 3.2 Aurora DSQL — Community Data
+### 3.2 Neon Postgres — Community Data
 
-Community data is isolated from identity and health data. The schema is
-applied by the API at startup (`api/src/db.rs::migrate_dsql`) and lives in
-`api/migrations/dsql/0001_community.sql`.
+Community data lives beside identity and health data in the same Postgres
+database. The schema is part of `api/migrations/neon/0001_application.sql`.
 
 ```sql
 CREATE TABLE community_posts (
     id          TEXT PRIMARY KEY,              -- UUID string
-    user_id     TEXT NOT NULL,                 -- opaque CockroachDB identity
+    user_id     TEXT NOT NULL,                 -- opaque user identity
     author_name TEXT NOT NULL DEFAULT 'User',  -- snapshotted at write time
     body        TEXT NOT NULL DEFAULT '{}',    -- {"text": "...", "media": [...]}
     parent_id   TEXT REFERENCES community_posts(id) ON DELETE CASCADE,
@@ -240,15 +234,14 @@ CREATE TABLE community_posts (
     hidden      BIGINT NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL                  -- "YYYY-MM-DD HH:MM:SS.ffffff+00"
 );
-CREATE INDEX ASYNC idx_community_posts_created ON community_posts(created_at);
-CREATE INDEX ASYNC idx_community_posts_user ON community_posts(user_id);
-CREATE INDEX ASYNC idx_community_posts_parent ON community_posts(parent_id);
+CREATE INDEX idx_community_posts_created ON community_posts(created_at);
+CREATE INDEX idx_community_posts_user ON community_posts(user_id);
+CREATE INDEX idx_community_posts_parent ON community_posts(parent_id);
 ```
 
 Likes, notifications, reports, and blocks are separate tables in the same
-database. There are no foreign keys to CockroachDB: `user_id` is opaque,
-`author_name` is denormalised at publish time, and account deletion runs as a
-saga across CockroachDB, DSQL, and R2.
+database. `user_id` is opaque, `author_name` is denormalised at publish time,
+and account deletion runs as a saga across the application tables and R2.
 
 ### 3.3 Media (Cloudflare R2)
 
@@ -276,7 +269,7 @@ enforces the same limits.
 | Presigned PUT lifetime | 15 minutes |
 | Signed GET lifetime | 1 hour (refreshed on feed reload) |
 
-`media_uploads` in CockroachDB records ownership, quota usage, and lifecycle:
+`media_uploads` in Neon Postgres records ownership, quota usage, and lifecycle:
 `pending` when the URL is issued, `claimed` when a post references the key,
 and `deleted` when the post is removed. The daily planner invocation runs
 `media::cleanup`, which deletes R2 objects for uploads still `pending` after
@@ -287,7 +280,7 @@ caller, and the bucket is never public.
 
 #### Coach conversations
 
-Coach conversations are not stored in MongoDB. They live in CockroachDB as
+Coach conversations are not stored in MongoDB. They live in Neon Postgres as
 `chat_sessions` (session metadata plus a JSON mirror) and `chat_messages`
 (one row per message with a `VECTOR(1024)` embedding). See section 9.
 
@@ -638,8 +631,8 @@ Operations:
   requestUploadUrl
 ```
 
-Posts are stored in Aurora DSQL. `author_name` is resolved from CockroachDB
-once at publish time. Uploads use presigned R2 PUT URLs; the server stores
+Posts are stored in Neon Postgres. `author_name` is resolved from the users
+table once at publish time. Uploads use presigned R2 PUT URLs; the server stores
 object keys only and returns signed GET URLs with the feed.
 
 Share cards are snapshots, not live references. `createPost` and
@@ -917,7 +910,7 @@ they win against older summaries and retrieved lines.
 
 `POST /api/ai/embed` on Cloudflare Pages calls Workers AI
 `@cf/baai/bge-m3` (1,024 dimensions, multilingual). Vectors are
-unit-normalised so Cockroach's L2 vector index ranks like cosine similarity.
+unit-normalised so the pgvector L2 index ranks like cosine similarity.
 If the embed worker is down, chat still succeeds; the message is stored with
 a `NULL` embedding and is skipped by recall until re-embedded.
 
@@ -1081,7 +1074,6 @@ Managed Services
 ├── MongoDB: Atlas (M0 → M10)
 ├── Redis: Upstash (serverless)
 ├── Polar.sh: Payments
-├── CockroachDB: relational data + coach memory
 └── Cloudflare Workers AI: LLM + embeddings
 ```
 
@@ -1378,7 +1370,7 @@ impl IntoResponse for AppError {
 - [ ] Vector memory (facts, summaries, hybrid recall)
 - [ ] LLM API streaming
 - [ ] WebSocket streaming (Rust → Redis → Gleam → Client)
-- [ ] Conversation storage (CockroachDB)
+- [ ] Conversation storage (Neon Postgres)
 
 ### Phase 6: Payments (Weeks 6-7)
 - [ ] Polar.sh checkout flow
@@ -1505,22 +1497,21 @@ FitMentor/
 | Auth | Cloudflare Access | — | Zero Trust authentication |
 | API | Rust + Axum | 0.8.x | REST API server |
 | Realtime | Gleam + Mist | 1.x + 6.x | WebSocket server |
-| Relational DB | CockroachDB | 26.2 | Users, profiles, subscriptions, logs, coach memory |
-| Community DB | Aurora DSQL | — | Posts, likes, replies, notifications, reports, blocks |
+| Relational DB | Neon Postgres | 18 | Users, profiles, subscriptions, logs, coach memory, community |
 | Object storage | Cloudflare R2 | — | Private media objects (images, audio, video) |
 | Cache | Redis | 7 | Cache, Pub/Sub, sessions, rate limits |
 | Ledger | TigerBeetle | 0.17.x | Payment double-entry accounting |
 | Edge DB | Cloudflare D1 | — | Auth sessions, rate limit counters |
 | Edge Cache | Cloudflare KV | — | Meal plans, workout templates, feature flags |
 | Payments | Polar.sh | — | Checkout, subscriptions, billing |
-| Vector memory | CockroachDB `VECTOR` | 26.2 | Coach facts, summaries, message recall |
+| Vector memory | pgvector | — | Coach facts, summaries, message recall |
 | LLM | Cloudflare Workers AI | — | Coach replies + bge-m3 embeddings |
 | Hosting (FE) | Cloudflare Pages | — | Frontend deployment |
 | Hosting (BE) | AWS Lambda | — | Rust API deployment |
-| Hosting (DB) | CockroachDB Cloud + Aurora DSQL | — | Managed databases |
+| Hosting (DB) | Neon | — | Managed Postgres |
 | Hosting (Redis) | Upstash | — | Serverless Redis |
 | CI/CD | GitHub Actions | — | Automated deployment |
 
 ---
 
-*Last updated: 2026-07-20*
+*Last updated: 2026-12-14*

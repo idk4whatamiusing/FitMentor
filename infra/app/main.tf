@@ -20,8 +20,6 @@ provider "aws" {
   region = var.aws_region
 }
 
-data "aws_caller_identity" "current" {}
-
 variable "aws_region" {
   type    = string
   default = "ap-south-1"
@@ -30,13 +28,6 @@ variable "aws_region" {
 variable "database_url" {
   type      = string
   sensitive = true
-}
-
-variable "dsql_url" {
-  type        = string
-  description = "Aurora DSQL connection string for community data. Empty keeps community in CockroachDB."
-  sensitive   = true
-  default     = ""
 }
 
 variable "r2_bucket" {
@@ -176,19 +167,9 @@ variable "log_retention_days" {
 }
 
 locals {
-  dsql_enabled = trimspace(var.dsql_url) != ""
-  dsql_cluster_id = local.dsql_enabled ? try(
-    regex("^postgres[^:]*://[^@]+@([^.]+)", var.dsql_url)[0],
-    "",
-  ) : ""
-  dsql_cluster_arn = local.dsql_cluster_id != "" ? (
-    "arn:aws:dsql:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${local.dsql_cluster_id}"
-  ) : ""
-
   environment = {
     RUST_LOG                 = "info"
     DATABASE_URL             = var.database_url
-    DSQL_URL                 = var.dsql_url
     R2_BUCKET                = var.r2_bucket
     R2_ACCESS_KEY_ID         = var.r2_access_key_id
     R2_SECRET_ACCESS_KEY     = var.r2_secret_access_key
@@ -235,28 +216,6 @@ resource "aws_iam_role_policy_attachment" "lambda_basic" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-resource "aws_iam_role_policy" "lambda_dsql" {
-  count = local.dsql_enabled ? 1 : 0
-  name  = "fitmentor-dsql"
-  role  = aws_iam_role.lambda.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["dsql:DbConnectAdmin"]
-      Resource = local.dsql_cluster_arn
-    }]
-  })
-
-  lifecycle {
-    precondition {
-      condition     = local.dsql_cluster_id != ""
-      error_message = "DSQL_URL must look like postgresql://<user>@<cluster-id>... so Terraform can scope the IAM policy."
-    }
-  }
-}
-
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/aws/lambda/fitmentor-api"
   retention_in_days = var.log_retention_days
@@ -282,8 +241,7 @@ resource "aws_lambda_function" "api" {
     variables = local.environment
   }
 
-  # Attach the DSQL policy before the first cold start that uses it.
-  depends_on = [aws_cloudwatch_log_group.api, aws_iam_role_policy.lambda_dsql]
+  depends_on = [aws_cloudwatch_log_group.api]
 }
 
 resource "aws_lambda_function_url" "api" {

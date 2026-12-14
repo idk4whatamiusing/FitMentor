@@ -37,8 +37,6 @@ jobs:
           print("HTTP status:", response.get("statusCode", "unavailable"))
           for label, markers in {
               "Primary database connection": ("database connect failed",),
-              "Aurora DSQL connection": ("dsql connect failed",),
-              "Aurora DSQL migration": ("dsql migration",),
               "Missing database configuration": ("database_url is not set",),
               "Authentication rejected": ("password authentication failed", "authentication failed", "accessdenied", "permission denied"),
               "Database limit or capacity": ("resource limit", "too many connections", "quota", "compute units", "budget", "cluster is disabled", "disabled", "suspended", "spend limit"),
@@ -85,7 +83,6 @@ jobs:
               "PGDATABASE": unquote(address.path.lstrip("/")),
               "PGCONNECT_TIMEOUT": "8",
               "PGSSLMODE": "verify-full",
-              "PGSSLROOTCERT": os.path.abspath("api/certs/root.crt") if address.hostname.endswith(".cockroachlabs.cloud") else "system",
           }
           options = parse_qs(address.query).get("options")
           if options:

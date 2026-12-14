@@ -2,7 +2,7 @@
 //!
 //! The worker calls Workers AI (`@cf/baai/bge-m3`), which returns 1024
 //! dimensions and handles English + Hinglish. Vectors are unit-normalised so
-//! Cockroach's L2 index ranks the same way as cosine similarity.
+//! the pgvector L2 index ranks the same way as cosine similarity.
 
 use serde_json::{json, Value};
 

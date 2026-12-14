@@ -1,4 +1,4 @@
-//! Row types. CockroachDB columns are TEXT/BIGINT/DOUBLE PRECISION so the
+//! Row types. Postgres columns are TEXT/BIGINT/DOUBLE PRECISION so the
 //! Rust types (and API response shapes) match the previous D1 implementation.
 
 use serde::Deserialize;
