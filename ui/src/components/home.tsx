@@ -204,10 +204,12 @@ export function ReadinessCard({
   readiness,
   history,
   onShare,
+  onLog,
 }: {
   readiness: Readiness;
   history: Array<number | null>;
   onShare?: () => void;
+  onLog?: () => void;
 }) {
   const max = 100;
   const score = readiness.score;
@@ -242,10 +244,10 @@ export function ReadinessCard({
             <span
               className={cn(
                 "rounded-full px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em]",
-                bandTone[readiness.band],
+                score === null ? "bg-white/10 text-white/55" : bandTone[readiness.band],
               )}
             >
-              {readinessBandLabel(readiness.band)}
+              {score === null ? "Check-in" : readinessBandLabel(readiness.band)}
             </span>
           </div>
         </div>
@@ -257,9 +259,24 @@ export function ReadinessCard({
             className="text-[4.25rem]"
             unitClassName="text-white/60"
           />
-          <p className="mt-1 text-[11px] leading-snug text-white/55">
-            {score === null ? "Log sleep, water or protein to see it." : "From today's logs"}
-          </p>
+          {score === null ? (
+            onLog ? (
+              <button
+                type="button"
+                onClick={onLog}
+                className="mt-1 inline-flex items-center gap-1 text-left text-[11px] font-medium leading-snug text-white/75 underline decoration-white/30 underline-offset-2 transition-colors hover:text-white"
+              >
+                Log today's sleep, water or protein
+                <ArrowUpRight className="h-3 w-3 shrink-0" />
+              </button>
+            ) : (
+              <p className="mt-1 text-[11px] leading-snug text-white/55">
+                Log today's sleep, water or protein to see it.
+              </p>
+            )
+          ) : (
+            <p className="mt-1 text-[11px] leading-snug text-white/55">From today's logs</p>
+          )}
         </div>
 
         <div className="mt-4 flex h-8 items-end gap-1">

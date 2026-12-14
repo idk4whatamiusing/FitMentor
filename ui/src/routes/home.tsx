@@ -258,6 +258,10 @@ function TodayPanel() {
     });
   };
 
+  const scrollToFuel = () => {
+    document.getElementById("home-fuel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   return (
     <>
       <div className="px-5 pb-4 pt-5 lg:px-8 lg:pt-8">
@@ -293,6 +297,7 @@ function TodayPanel() {
                 readiness={readiness}
                 history={readinessHistory}
                 onShare={shareReadiness}
+                onLog={scrollToFuel}
               />
             </div>
             <div className="min-w-0 min-[380px]:col-span-2">
@@ -300,14 +305,16 @@ function TodayPanel() {
             </div>
           </div>
 
-          <FuelCard
-            protein={log.proteinG}
-            proteinTarget={t.protein}
-            water={log.water}
-            calories={t.calories}
-            onWater={() => updateLog({ water: log.water + 1 })}
-            onProtein={() => updateLog({ proteinG: log.proteinG + 20 })}
-          />
+          <div id="home-fuel" className="min-w-0 scroll-mt-24">
+            <FuelCard
+              protein={log.proteinG}
+              proteinTarget={t.protein}
+              water={log.water}
+              calories={t.calories}
+              onWater={() => updateLog({ water: log.water + 1 })}
+              onProtein={() => updateLog({ proteinG: log.proteinG + 20 })}
+            />
+          </div>
 
           <SleepCard hours={log.sleep} history={sleepHistory} labels={dayLabels} />
 
