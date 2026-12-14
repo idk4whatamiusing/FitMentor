@@ -157,40 +157,12 @@ async function handleAiEmbed(
   }
 }
 
-// Temporary production probe for the Cloudflare-to-Lambda account lookup.
-async function probeAccountLookup(request: Request) {
-  const { getEnv } = await import("./utils/env");
-  const key = getEnv("API_SHARED_SECRET");
-  if (request.method !== "POST" || !key || request.headers.get("x-api-key") !== key) {
-    return new Response(null, { status: 404 });
-  }
-
-  const apiUrl = getEnv("API_URL");
-  const report = (result: string, status?: number) =>
-    Response.json({ result, status }, { headers: { "Cache-Control": "no-store" } });
-
-  if (!apiUrl) return report("missing_api_url");
-  try {
-    const response = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/exists`, {
-      headers: { "X-Api-Key": key, "X-User-Id": "google:fitmentor-diagnostics" },
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) return report("upstream_http_error", response.status);
-    const data = await response.json() as { exists?: unknown };
-    return report(typeof data.exists === "boolean" ? "lookup_ok" : "invalid_lookup_response");
-  } catch (error) {
-    return report(error instanceof Error ? error.name : "unknown_error");
-  }
-}
-
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       (globalThis as any).__cf_env =
         (request as any)?.runtime?.cloudflare?.env ?? env;
       const url = new URL(request.url);
-      if (url.pathname === "/api/internal/account-lookup") return probeAccountLookup(request);
       if (url.pathname === "/api/ai/complete") {
         return handleAiComplete(request, env);
       }
