@@ -173,7 +173,7 @@ async function probeAccountLookup(request: Request) {
   try {
     const response = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/exists`, {
       headers: { "X-Api-Key": key, "X-User-Id": "google:fitmentor-diagnostics" },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) return report("upstream_http_error", response.status);

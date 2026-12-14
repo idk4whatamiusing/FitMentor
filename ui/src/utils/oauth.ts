@@ -151,7 +151,7 @@ async function checkUserExists(sub: string): Promise<boolean | null> {
   try {
     const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/exists`, {
       headers: { "X-Api-Key": apiKey, "X-User-Id": sub },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
@@ -178,7 +178,7 @@ async function syncUser(sub: string, email: string, name: string): Promise<boole
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ cf_sub: sub, email, name }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(8000),
     });
     return res.ok;
