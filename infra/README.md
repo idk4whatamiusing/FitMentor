@@ -193,3 +193,17 @@ namespace.
 - `GOOGLE_CLIENT_SECRET` is kept for the legacy device-code flow
   (`POST /v1/auth/google/device`). Neither secret ships in the APK.
 
+
+## Neon Postgres deployment
+
+For a fresh Neon database, apply
+`api/migrations/neon/0001_application.sql` using a direct connection.
+The baseline enables pgvector and creates FitMentor's application and fallback
+community tables. Use a separate read/write role for the API and planner and
+store its pooled, TLS-verified connection string in the GitHub Actions
+`NEON_DATABASE_URL` secret. The Lambda deployment workflow prefers that secret.
+It can still use `DATABASE_URL` for installations outside Neon.
+
+Smoke-test the public API health endpoint and the account lookup before checking
+Google signup. A fresh database requires existing FitMentor users to sign up
+again. Coach vector search continues to use the database's pgvector extension.

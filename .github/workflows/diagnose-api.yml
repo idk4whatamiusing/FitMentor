@@ -36,7 +36,7 @@ jobs:
           print("Invocation failed:", bool(invoke.get("FunctionError")))
           print("HTTP status:", response.get("statusCode", "unavailable"))
           for label, markers in {
-              "CockroachDB connection": ("database connect failed",),
+              "Primary database connection": ("database connect failed",),
               "Aurora DSQL connection": ("dsql connect failed",),
               "Aurora DSQL migration": ("dsql migration",),
               "Missing database configuration": ("database_url is not set",),
@@ -52,7 +52,7 @@ jobs:
           PY
       - name: Check database reachability without changing data
         env:
-          PROBE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PROBE_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL || secrets.DATABASE_URL }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -85,7 +85,7 @@ jobs:
               "PGDATABASE": unquote(address.path.lstrip("/")),
               "PGCONNECT_TIMEOUT": "8",
               "PGSSLMODE": "verify-full",
-              "PGSSLROOTCERT": os.path.abspath("api/certs/root.crt"),
+              "PGSSLROOTCERT": os.path.abspath("api/certs/root.crt") if address.hostname.endswith(".cockroachlabs.cloud") else "system",
           }
           options = parse_qs(address.query).get("options")
           if options:

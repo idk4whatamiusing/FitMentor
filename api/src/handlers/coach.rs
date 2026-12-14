@@ -78,7 +78,7 @@ async fn insert_messages(
 
         sqlx::query(
             "INSERT INTO chat_messages (id, session_id, user_id, role, content, embedding)
-             VALUES ($1, $2, $3, $4, $5, $6::vector)",
+             VALUES ($1, $2, $3, $4, $5, $6::text::vector)",
         )
         .bind(&id)
         .bind(session_id)

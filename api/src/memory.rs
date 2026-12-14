@@ -94,10 +94,10 @@ async fn load_other_summaries(
 ) -> Vec<String> {
     let literal = embeddings::vector_literal(embedding);
     let rows = sqlx::query_as::<_, (String, f64)>(
-        "SELECT summary, embedding <-> $3::vector AS distance
+        "SELECT summary, embedding <-> $3::text::vector AS distance
          FROM coach_summaries
          WHERE user_id = $1 AND session_id <> $2 AND embedding IS NOT NULL
-         ORDER BY embedding <-> $3::vector
+         ORDER BY embedding <-> $3::text::vector
          LIMIT $4",
     )
     .bind(user_id)
@@ -124,7 +124,7 @@ async fn load_vector_lines(
     sqlx::query_as::<_, (String, String)>(
         "SELECT role, content FROM chat_messages
          WHERE user_id = $1 AND session_id <> $2 AND embedding IS NOT NULL
-         ORDER BY embedding <-> $3::vector
+         ORDER BY embedding <-> $3::text::vector
          LIMIT $4",
     )
     .bind(user_id)
@@ -532,7 +532,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
         let _ = sqlx::query(
             "INSERT INTO coach_summaries
                 (session_id, user_id, summary, embedding, covered_until_seq, updated_at)
-             VALUES ($1, $2, $3, $4::vector, $5, now()::text)
+             VALUES ($1, $2, $3, $4::text::vector, $5, now()::text)
              ON CONFLICT (session_id) DO UPDATE SET
                 summary = excluded.summary,
                 embedding = excluded.embedding,
@@ -601,9 +601,9 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
 
         let nearest: Option<(String, f64)> = match literal.as_ref() {
             Some(literal) => sqlx::query_as(
-                "SELECT id, embedding <-> $2::vector AS distance FROM coach_facts
+                "SELECT id, embedding <-> $2::text::vector AS distance FROM coach_facts
                  WHERE user_id = $1 AND active AND embedding IS NOT NULL
-                 ORDER BY embedding <-> $2::vector
+                 ORDER BY embedding <-> $2::text::vector
                  LIMIT 1",
             )
             .bind(user_id)
@@ -630,7 +630,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
         let id = uuid::Uuid::new_v4().to_string();
         let _ = sqlx::query(
             "INSERT INTO coach_facts (id, user_id, fact, embedding, source_session)
-             VALUES ($1, $2, $3, $4::vector, $5)",
+             VALUES ($1, $2, $3, $4::text::vector, $5)",
         )
         .bind(&id)
         .bind(user_id)
