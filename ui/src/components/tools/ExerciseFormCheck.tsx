@@ -38,6 +38,8 @@ function waitForVideo(video: HTMLVideoElement, event: string, signal: AbortSigna
 
 export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
   const video = useRef<HTMLVideoElement>(null);
+  const paused = useRef(false);
+  const [canRetry, setCanRetry] = useState(false);
   const voiceEnabled = useRef(true);
   const [voice, setVoice] = useState(true);
   const [exercise, setExercise] = useState("");
@@ -48,6 +50,8 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
   useEffect(() => {
     const player = video.current;
     if (!source || !player || !selected) return;
+    paused.current = false;
+    setCanRetry(false);
     const controller = new AbortController();
     const { signal } = controller;
     const live = source === "camera";
@@ -102,13 +106,19 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
         let frames: string[] = [];
         let reviewing = false;
         timer = window.setInterval(() => {
-          if (player.readyState < 2 || reviewing) return;
+          if (player.readyState < 2 || reviewing || paused.current) return;
           try {
             frames.push(captureFrame(player));
             if (frames.length === 3) {
               reviewing = true;
+              setStatus("Reviewing your movement…");
               void analyze(frames)
-                .catch(fail)
+                .catch((error: unknown) => {
+                  if (signal.aborted) return;
+                  paused.current = true;
+                  setCanRetry(true);
+                  setStatus(error instanceof Error ? error.message : "Couldn’t review those frames.");
+                })
                 .finally(() => {
                   reviewing = false;
                 });
@@ -204,6 +214,16 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
       </div>
       {source && (
         <video ref={video} muted playsInline className="mt-4 max-h-80 w-full rounded-xl bg-black" />
+      )}
+      {source === "camera" && canRetry && (
+        <button type="button" className="mt-3 min-h-11 rounded-full border px-4"
+          onClick={() => {
+            paused.current = false;
+            setCanRetry(false);
+            setStatus("Collecting fresh frames…");
+          }}>
+          Retry analysis
+        </button>
       )}
       <p role="status" className="mt-3 text-sm">
         {status}
