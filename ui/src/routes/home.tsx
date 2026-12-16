@@ -229,6 +229,8 @@ function TodayPanel() {
   const dateLabel = new Date()
     .toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })
     .toUpperCase();
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   function updateLog(patch: Partial<DailyLog>) {
     saveLog({ ...ensureToday(), ...patch });
@@ -272,6 +274,7 @@ function TodayPanel() {
               name={firstName}
               initial={initial}
               streak={streak}
+              greeting={greeting}
               onSettings={() =>
                 void navigate({ to: "/home", hash: "settings", hashScrollIntoView: false })
               }
@@ -316,7 +319,12 @@ function TodayPanel() {
             />
           </div>
 
-          <SleepCard hours={log.sleep} history={sleepHistory} labels={dayLabels} />
+          <SleepCard
+            hours={log.sleep}
+            history={sleepHistory}
+            labels={dayLabels}
+            onLogSleep={(hours) => updateLog({ sleep: hours })}
+          />
 
           <div className="min-w-0 lg:col-span-2">
             <HomeTools />

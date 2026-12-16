@@ -64,12 +64,14 @@ export function HomeHeader({
   name,
   initial,
   streak,
+  greeting,
   onSettings,
 }: {
   date: string;
   name: string;
   initial: string;
   streak: number;
+  greeting: string;
   onSettings: () => void;
 }) {
   return (
@@ -79,7 +81,7 @@ export function HomeHeader({
         <h1 className="mt-2 text-[2.65rem] font-semibold leading-[0.9] tracking-[-0.055em]">
           Today<span className="text-orange">.</span>
         </h1>
-        <p className="mt-2 truncate text-sm text-muted-foreground">Good morning, {name}.</p>
+        <p className="mt-2 truncate text-sm text-muted-foreground">{greeting}, {name}.</p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
         <button type="button" id="home-settings" onClick={onSettings} aria-label="Open settings" aria-haspopup="dialog" className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink font-wordmark text-[11px] text-cream dark:bg-cream dark:text-ink">
@@ -465,10 +467,12 @@ export function SleepCard({
   hours,
   history,
   labels,
+  onLogSleep,
 }: {
   hours: number;
   history: number[];
   labels: string[];
+  onLogSleep: (hours: number) => void;
 }) {
   const max = Math.max(9, ...history.map((value) => value || 0));
 
@@ -510,6 +514,24 @@ export function SleepCard({
               {labels[index] ?? ""}
             </span>
           </div>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2" aria-label="Log sleep">
+        {[6, 7, 8].map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onLogSleep(value)}
+            aria-pressed={hours === value}
+            className={cn(
+              "min-h-11 rounded-full px-4 text-xs font-semibold transition-colors",
+              hours === value
+                ? "bg-lilac-deep text-white"
+                : "bg-secondary text-secondary-foreground hover:bg-secondary/75",
+            )}
+          >
+            {value} h
+          </button>
         ))}
       </div>
     </BentoCard>
