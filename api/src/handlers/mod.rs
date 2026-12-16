@@ -11,4 +11,5 @@ pub mod planner;
 pub mod plans;
 pub mod quota;
 pub mod user;
+pub mod vision;
 pub mod workout;

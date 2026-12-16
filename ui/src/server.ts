@@ -61,10 +61,11 @@ async function handleAiComplete(
     return new Response("unauthorized", { status: 401 });
   }
   try {
-    const { system, prompt, max_tokens } = (await request.json()) as {
+    const { system, prompt, max_tokens, images } = (await request.json()) as {
       system?: string;
       prompt?: string;
       max_tokens?: number;
+      images?: string[];
     };
     if (!system || !prompt) {
       return new Response("missing system or prompt", { status: 400 });
@@ -74,11 +75,16 @@ async function handleAiComplete(
       return new Response("ai binding unavailable", { status: 500 });
     }
     const rawResponse = await (ai as any).run(
-      "@cf/meta/llama-4-scout-17b-16e-instruct",
+      images?.length ? "@cf/google/gemma-4-26b-a4b-it" : "@cf/meta/llama-4-scout-17b-16e-instruct",
       {
         messages: [
           { role: "system", content: system },
-          { role: "user", content: prompt },
+          {
+            role: "user",
+            content: images?.length
+              ? [{ type: "text", text: prompt }, ...images.map((url) => ({ type: "image_url", image_url: { url } }))]
+              : prompt,
+          },
         ],
         max_tokens: max_tokens ?? 2048,
       },

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
+import { MealPhotoLog } from "@/components/MealPhotoLog";
 import { FoodTools } from "@/components/tools/FoodTools";
 import { COMMON_FOODS } from "@/utils/meals";
 import { useProfile, calcTargets } from "@/utils/profile";
@@ -325,6 +326,7 @@ function Nutrition() {
           </div>
         ) : tab === "log" ? (
           <div className="mt-6 pb-4">
+            {profile && <MealPhotoLog account={profile.createdAt} />}
             <p className="text-sm text-muted-foreground">Tap a food to log it for today.</p>
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {COMMON_FOODS.map((f) => (

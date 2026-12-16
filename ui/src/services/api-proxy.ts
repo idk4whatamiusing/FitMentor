@@ -192,3 +192,26 @@ export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () 
   return await res.json();
 });
 
+
+export type VisionReview =
+  | { kind: "meal"; image: string }
+  | { kind: "exercise"; exercise: string; frames: string[] };
+
+export const reviewVision = createServerFn({ method: "POST" })
+  .validator((data: unknown) => data as VisionReview)
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    if (!session) return { error: "Sign in to use image analysis." };
+    const response = await fetch(`${apiUrl()}/v1/vision/review`, {
+      method: "POST",
+      headers: authHeaders(session.sub, session.email),
+      body: JSON.stringify(data),
+    });
+    const result = await response.json() as {
+      error?: { message: string };
+      meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
+      feedback?: { observable: boolean; cue: string };
+    };
+    if (!response.ok) return { error: result.error?.message ?? "Image analysis is unavailable." };
+    return { meal: result.meal, feedback: result.feedback };
+  });

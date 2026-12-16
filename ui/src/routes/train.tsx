@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { DailyTimetable } from "@/components/DailyTimetable";
 import { MobileShell } from "@/components/MobileShell";
+import { ExerciseFormCheck } from "@/components/tools/ExerciseFormCheck";
 import { TrainTools } from "@/components/tools/TrainTools";
 import { useProfile } from "@/utils/profile";
 import { EXERCISE_LIBRARY, generateWorkoutPlan, type WorkoutDay } from "@/utils/workouts";
@@ -23,7 +24,7 @@ export const Route = createFileRoute("/train")({
 });
 
 function Workouts() {
-  const [tab, setTab] = useState<"plan" | "library" | "recovery" | "schedule">("plan");
+  const [tab, setTab] = useState<"plan" | "library" | "recovery" | "schedule" | "analysis">("plan");
   const [remotePlan, setRemotePlan] = useState<WorkoutDay[]>([]);
   const [openIdx, setOpenIdx] = useState<number | null>();
   const [workoutDone, setWorkoutDone] = useState(() => ensureToday().workoutDone);
@@ -87,12 +88,13 @@ function Workouts() {
           }
         />
 
-        <div className="mt-8 grid grid-cols-3 rounded-[1.5rem] border border-border bg-card p-1 sm:inline-grid">
+        <div className="mt-8 grid grid-cols-3 rounded-[1.5rem] border border-border bg-card p-1 sm:inline-grid sm:grid-cols-5">
           {(
             [
               ["plan", "This week"],
               ["schedule", "Timetable"],
               ["library", "Exercise library"],
+              ["analysis", "Analyze exercise"],
               ["recovery", "Injury & form"],
             ] as const
           ).map(([key, label]) => (
@@ -284,6 +286,15 @@ function Workouts() {
                 </div>
               </Link>
             ))}
+          </div>
+        ) : tab === "analysis" ? (
+          <div className="mt-6 pb-4">
+            <ExerciseFormCheck
+              exercises={Array.from(new Set([
+                ...plan.flatMap((day) => day.exercises.map((exercise) => exercise.name)),
+                ...EXERCISE_LIBRARY.map((exercise) => exercise.name),
+              ]))}
+            />
           </div>
         ) : (
           <div className="mt-6 pb-4">
