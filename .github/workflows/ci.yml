@@ -46,6 +46,9 @@ jobs:
       - run: npx tsc --noEmit
       - run: node --experimental-strip-types --test tests/*.test.mjs
       - run: npm run build
+      - name: Prepare exercise tutorial assets
+        if: github.ref == 'refs/heads/main'
+        run: node ../scripts/prepare-exercise-videos.mjs
       - name: Deploy to Cloudflare Pages
         if: github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3

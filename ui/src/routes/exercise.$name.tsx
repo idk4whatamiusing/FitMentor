@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { SectionLabel } from "@/components/editorial";
 import videos from "@/data/exercise-videos.json";
 import { useState } from "react";
+import { isNative } from "@/utils/platform";
 
 export const Route = createFileRoute("/exercise/$name")({
   head: ({ params }) => ({ meta: [{ title: `${params.name} — FitMentor` }] }),
@@ -82,7 +83,10 @@ function ExerciseDetail() {
                 onError={() => setVideoFailed(true)}
                 aria-label={`${tutorial.variant ?? ex.name} demonstration`}
               >
-                <source src={`/api/exercise-videos/${tutorial.slug}`} type="video/mp4" />
+                <source
+                  src={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.mp4`}
+                  type="video/mp4"
+                />
                 Your browser cannot play this video.
               </video>
             )}
