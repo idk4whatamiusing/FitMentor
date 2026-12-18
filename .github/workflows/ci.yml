@@ -48,7 +48,7 @@ jobs:
       - run: npm run build
       - name: Install video tools
         if: github.ref == 'refs/heads/main'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng
       - name: Prepare exercise tutorial assets
         if: github.ref == 'refs/heads/main'
         run: node ../scripts/prepare-exercise-videos.mjs

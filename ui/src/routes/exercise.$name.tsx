@@ -87,6 +87,12 @@ function ExerciseDetail() {
                   src={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.mp4`}
                   type="video/mp4"
                 />
+                <track
+                  kind="captions"
+                  src={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.vtt`}
+                  srcLang="en"
+                  label="English"
+                />
                 Your browser cannot play this video.
               </video>
             )}
@@ -94,7 +100,7 @@ function ExerciseDetail() {
               Video: <a className="underline underline-offset-2" href={tutorial.sourcePage} target="_blank" rel="noopener noreferrer">{tutorial.credit}</a>
               {" · "}<a className="underline underline-offset-2" href={tutorial.licenseUrl} target="_blank" rel="noopener noreferrer">{tutorial.license}</a>
               {tutorial.format === "webm" ? " · Converted to MP4 for playback" : ""}
-              {" · Prepared for silent playback"}
+              {" · Spoken coaching cues added"}
             </p>
           </section>
         )}
