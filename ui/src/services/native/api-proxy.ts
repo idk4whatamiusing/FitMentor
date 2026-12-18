@@ -26,9 +26,7 @@ export async function proxyMe(): Promise<{
   error?: string;
 }> {
   try {
-    const body = await request<{ data?: { user: unknown; profile: unknown } }>(
-      "/v1/user/me",
-    );
+    const body = await request<{ data?: { user: unknown; profile: unknown } }>("/v1/user/me");
     return body?.data ?? { user: null, profile: null };
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
@@ -59,9 +57,7 @@ export async function proxyCoachSession(opts: { data: { id: string } }) {
   );
 }
 
-export async function proxyDeleteCoachSession(opts: {
-  data: { id: string };
-}): Promise<boolean> {
+export async function proxyDeleteCoachSession(opts: { data: { id: string } }): Promise<boolean> {
   try {
     await request(`/v1/coach/sessions/${encodeURIComponent(opts.data.id)}`, {
       method: "DELETE",
@@ -72,18 +68,14 @@ export async function proxyDeleteCoachSession(opts: {
   }
 }
 
-export async function proxyRenameCoachSession(opts: {
-  data: { id: string; title: string };
-}) {
+export async function proxyRenameCoachSession(opts: { data: { id: string; title: string } }) {
   return requestOrNull<Record<string, unknown>>(
     `/v1/coach/sessions/${encodeURIComponent(opts.data.id)}`,
     { method: "PATCH", body: JSON.stringify({ title: opts.data.title }) },
   );
 }
 
-export async function proxyCreateCoachSession(opts?: {
-  data?: { title?: string };
-}) {
+export async function proxyCreateCoachSession(opts?: { data?: { title?: string } }) {
   return requestOrNull<{ id: string }>("/v1/coach/sessions", {
     method: "POST",
     body: JSON.stringify({ title: opts?.data?.title }),
@@ -94,10 +86,10 @@ export async function proxyCheckout(opts: { data: { tier: string } }) {
   const tier = opts.data.tier;
   if (tier !== "premium" && tier !== "pro") return { error: "Invalid tier" };
   try {
-    const body = await request<Record<string, unknown>>(
-      "/v1/subscriptions/checkout",
-      { method: "POST", body: JSON.stringify({ tier }) },
-    );
+    const body = await request<Record<string, unknown>>("/v1/subscriptions/checkout", {
+      method: "POST",
+      body: JSON.stringify({ tier }),
+    });
     return body;
   } catch {
     return { error: "payment_service_error" };
@@ -107,4 +99,22 @@ export async function proxyCheckout(opts: { data: { tier: string } }) {
 export async function proxyMealPlan(): Promise<unknown> {
   const body = await requestOrNull<Record<string, unknown>>("/v1/meal/today");
   return body ?? { error: "meal plan not found" };
+}
+
+type VisionReview =
+  { kind: "meal"; image: string } | { kind: "exercise"; exercise: string; frames: string[] };
+
+export async function reviewVision(opts: { data: VisionReview }): Promise<{
+  error?: string;
+  meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
+  feedback?: { observable: boolean; cue: string };
+}> {
+  try {
+    return await request("/v1/vision/review", {
+      method: "POST",
+      body: JSON.stringify(opts.data),
+    });
+  } catch {
+    return { error: "Image analysis is unavailable." };
+  }
 }
