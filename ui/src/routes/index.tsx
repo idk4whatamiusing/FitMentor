@@ -2,7 +2,7 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import Lenis from "lenis";
 import { motion } from "framer-motion";
-import { ArrowDown, ArrowRight, Check, Dumbbell, Flame, Sparkles } from "lucide-react";
+import { ArrowRight, Check, Dumbbell, Flame, Sparkles } from "lucide-react";
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import {
@@ -16,7 +16,7 @@ import {
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.jpg";
 import communityImg from "@/assets/photos/community-class.jpg";
-import heroImg from "@/assets/photos/hero-athlete.jpg";
+import heroImg from "@/assets/photos/hero-studio.jpg";
 import trainImg from "@/assets/photos/train-ropes.jpg";
 import fuelImg from "@/assets/photos/fuel-thali.jpg";
 import coachImg from "@/assets/photos/coach-portrait.jpg";
@@ -107,8 +107,8 @@ function Landing() {
   const paidTo = loggedIn ? "/home" : "/signup";
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-50 border-b border-border bg-background/85 backdrop-blur-xl">
+    <div className="relative min-h-screen bg-background text-foreground">
+      <header className="absolute inset-x-0 top-0 z-50 text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
           <Wordmark href="/" />
           <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
@@ -121,19 +121,22 @@ function Landing() {
               <a
                 key={href}
                 href={href}
-                className="label-micro text-muted-foreground transition-colors hover:text-foreground"
+                className="label-micro text-white/85 transition-colors hover:text-white"
               >
                 {label}
               </a>
             ))}
           </nav>
           <div className="flex items-center gap-2">
-            <PrimaryLink to={startTo} className="hidden sm:inline-flex">
-              {loggedIn ? "Open app" : "Start free"}
-            </PrimaryLink>
             <Link
               to={startTo}
-              className="inline-flex h-9 items-center rounded-full bg-foreground px-4 text-xs font-semibold text-background sm:hidden"
+              className="hidden min-h-11 items-center rounded-full border border-white/70 px-5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-ink sm:inline-flex"
+            >
+              {loggedIn ? "Open app" : "Start free"}
+            </Link>
+            <Link
+              to={startTo}
+              className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-xs font-semibold text-ink sm:hidden"
             >
               {loggedIn ? "Open" : "Start"}
             </Link>
@@ -142,75 +145,51 @@ function Landing() {
       </header>
 
       {/* Hero */}
-      <section className="relative overflow-hidden">
-        <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-12 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16 lg:px-8 lg:pb-24 lg:pt-20">
-          <motion.div {...fadeUp}>
-            <SectionLabel index="01">AI fitness coaching · India</SectionLabel>
-            <h1 className="mt-6 text-[3.6rem] font-semibold leading-[0.86] tracking-[-0.055em] sm:text-[5.2rem] lg:text-[6.2rem]">
-              Train like{" "}
-              <br />
-              you <span className="text-orange">mean it.</span>
-            </h1>
-            <p className="mt-7 max-w-md text-[15px] leading-relaxed text-muted-foreground">
-              Personalized workouts, real Indian meal plans, and a coach that actually
-              remembers your plan. Built for beginners, students, and small-home gyms.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center gap-4">
-              <PrimaryLink to={startTo}>{loggedIn ? "Open dashboard" : "Start free"}</PrimaryLink>
-              <a
-                href="#train"
-                className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground"
-              >
-                See how it works <ArrowDown className="h-4 w-4" />
-              </a>
-            </div>
-            <dl className="mt-12 grid max-w-md grid-cols-3 gap-5 border-t border-border pt-6">
-              {[
-                ["Cost", "₹0 to start"],
-                ["Food", "Indian-first"],
-                ["Coach", "24/7"],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt className="label-micro text-muted-foreground">{label}</dt>
-                  <dd className="mt-2 text-base font-medium">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-            className="relative"
+      <section className="relative flex min-h-[720px] flex-col justify-end overflow-hidden bg-slate-500 text-white sm:min-h-[820px] lg:min-h-[min(900px,100svh)]">
+        <img
+          src={heroImg}
+          alt="Athlete training on a Pilates reformer"
+          fetchPriority="high"
+          className="absolute inset-0 h-full w-full object-cover object-[62%_center]"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/15 to-black/65"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 hidden lg:grid lg:grid-cols-3"
+          aria-hidden="true"
+        >
+          <span className="border-r border-white/15" />
+          <span className="border-r border-white/15" />
+          <span />
+        </div>
+        <div className="relative mx-auto flex w-full max-w-[1600px] flex-1 flex-col justify-between px-5 pb-10 pt-32 sm:px-8 lg:px-12 lg:pb-12">
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-white/90">
+            Personal fitness coaching · India
+          </p>
+          <motion.h1
+            {...fadeUp}
+            className="max-w-full text-balance text-[clamp(3.4rem,10vw,10rem)] font-medium uppercase leading-[0.86] tracking-[-0.075em] [text-shadow:0_2px_24px_rgba(0,0,0,.2)]"
           >
-            <MediaCard
-              src={heroImg}
-              alt="Athlete lifting a barbell"
-              className="aspect-[4/5] w-full lg:aspect-[5/6]"
-              priority
+            Move. Train.
+            <br />
+            Succeed.
+          </motion.h1>
+          <div className="flex flex-col items-start justify-between gap-7 sm:flex-row sm:items-end">
+            <p className="max-w-md text-lg leading-snug text-white sm:text-2xl">
+              Your workouts, Indian meals, and progress in one plan that fits your life.
+            </p>
+            <Link
+              to={startTo}
+              className="inline-flex min-h-14 items-center gap-5 rounded-full bg-white py-2 pl-7 pr-2 text-sm font-semibold uppercase tracking-wide text-ink transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              <div className="flex items-end justify-between gap-4 pb-8">
-                <div>
-                  <Pill tone="orange">Today · Push</Pill>
-                  <h2 className="mt-4 text-3xl font-semibold leading-none">Upper body strength</h2>
-                  <p className="mt-2 text-sm text-cream/70">6 moves · 42 min · home or gym</p>
-                </div>
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-cream text-ink">
-                  <Dumbbell className="h-5 w-5" />
-                </span>
-              </div>
-            </MediaCard>
-            <div className="absolute -bottom-5 left-4 rounded-2xl border border-border bg-card p-4 shadow-card sm:left-6">
-              <p className="label-micro text-muted-foreground">Protein target</p>
-              <p className="mt-1 text-2xl font-medium tabular-nums">
-                148<span className="ml-1 text-xs text-muted-foreground">g</span>
-              </p>
-            </div>
-            <div className="absolute -right-2 top-6 rounded-full bg-orange px-4 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-ink sm:right-4">
-              Day 01
-            </div>
-          </motion.div>
+              {loggedIn ? "Open app" : "Get started"}
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
+                <ArrowRight className="h-5 w-5" />
+              </span>
+            </Link>
+          </div>
         </div>
       </section>
 
@@ -229,15 +208,40 @@ function Landing() {
       </div>
 
       {/* Train */}
-      <section aria-label="Training, food, and community" className="mx-auto grid max-w-7xl gap-4 px-5 pt-12 sm:grid-cols-3 lg:px-8">
+      <section
+        aria-label="Training, food, and community"
+        className="mx-auto grid max-w-7xl gap-4 px-5 pt-12 sm:grid-cols-3 lg:px-8"
+      >
         {[
-          { image: gymImg, alt: "Strength training equipment", label: "Strength training", href: "#train" },
+          {
+            image: gymImg,
+            alt: "Strength training equipment",
+            label: "Strength training",
+            href: "#train",
+          },
           { image: fuelImg, alt: "An Indian meal plate", label: "Plan your meals", href: "#fuel" },
-          { image: communityImg, alt: "A group training together", label: "Train together", href: loggedIn ? "/community" : "/signup" },
+          {
+            image: communityImg,
+            alt: "A group training together",
+            label: "Train together",
+            href: loggedIn ? "/community" : "/signup",
+          },
         ].map(({ image, alt, label, href }) => (
-          <a key={href} href={href} className="group relative block aspect-[4/3] overflow-hidden rounded-[2rem] bg-ink">
-            <img src={image} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-105" />
-            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-5 pt-12 text-lg font-semibold text-white">{label}</span>
+          <a
+            key={href}
+            href={href}
+            className="group relative block aspect-[4/3] overflow-hidden rounded-[2rem] bg-ink"
+          >
+            <img
+              src={image}
+              alt={alt}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-105"
+            />
+            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-5 pt-12 text-lg font-semibold text-white">
+              {label}
+            </span>
           </a>
         ))}
       </section>
@@ -250,14 +254,26 @@ function Landing() {
               A plan that fits your room, not a magazine.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Tell us your equipment, schedule, and experience. FitMentor builds the week
-              around what you actually have — and adapts when life gets in the way.
+              Tell us your equipment, schedule, and experience. FitMentor builds the week around
+              what you actually have — and adapts when life gets in the way.
             </p>
             <ul className="mt-10 divide-y divide-border border-y border-border">
               {[
-                ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
-                ["02", "Adapts to missed days", "Skip a session and the plan reshuffles instead of guilt-tripping."],
-                ["03", "Form-first cues", "Every move includes a setup note, tempo, and a simpler swap."],
+                [
+                  "01",
+                  "Home or gym",
+                  "Dumbbells, bands, or a full floor. No 6 a.m. commute required.",
+                ],
+                [
+                  "02",
+                  "Adapts to missed days",
+                  "Skip a session and the plan reshuffles instead of guilt-tripping.",
+                ],
+                [
+                  "03",
+                  "Form-first cues",
+                  "Every move includes a setup note, tempo, and a simpler swap.",
+                ],
               ].map(([n, title, body]) => (
                 <li key={n} className="flex gap-5 py-5">
                   <span className="label-micro pt-1 text-orange">{n}</span>
@@ -285,7 +301,10 @@ function Landing() {
       </section>
 
       {/* Fuel */}
-      <section id="fuel" className="scroll-mt-20 bg-cream text-ink dark:bg-graphite dark:text-cream">
+      <section
+        id="fuel"
+        className="scroll-mt-20 bg-cream text-ink dark:bg-graphite dark:text-cream"
+      >
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp} className="order-2 lg:order-1">
             <MediaCard src={fuelImg} alt="Indian meal spread" className="aspect-[4/3]">
@@ -301,9 +320,8 @@ function Landing() {
               Eat what's already in your kitchen.
             </h2>
             <p className="mt-6 max-w-lg text-sm leading-relaxed text-ink/65 dark:text-cream/65">
-              No imported superfoods. Meals are built from Indian staples, your budget, and
-              your protein target — with vegetarian and eggetarian options that still hit
-              the number.
+              No imported superfoods. Meals are built from Indian staples, your budget, and your
+              protein target — with vegetarian and eggetarian options that still hit the number.
             </p>
             <div className="mt-10 grid grid-cols-3 gap-3 sm:gap-5">
               {[
@@ -318,8 +336,7 @@ function Landing() {
               ))}
             </div>
             <p className="mt-3 text-[11px] text-ink/45 dark:text-cream/45">
-              Example targets for a 70 kg beginner. Your plan is calculated from your body
-              and goal.
+              Example targets for a 70 kg beginner. Your plan is calculated from your body and goal.
             </p>
             <div className="mt-8">
               <PrimaryLink to={startTo} arrow="right">
@@ -341,8 +358,8 @@ function Landing() {
               Answers that know your plan.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-cream/60">
-              The coach sees your profile, targets, and training history. Ask about a missed
-              week, a sore knee, or what to eat before a late shift.
+              The coach sees your profile, targets, and training history. Ask about a missed week, a
+              sore knee, or what to eat before a late shift.
             </p>
             <ul className="mt-9 space-y-3">
               {[
@@ -384,8 +401,8 @@ function Landing() {
               </p>
               <div className="my-4 h-px bg-white/10" />
               <p className="text-sm leading-relaxed text-cream/60">
-                No. Keep the rotation and drop the missed sessions. Your next push day is
-                today — start with the dumbbell press, leave two reps in reserve.
+                No. Keep the rotation and drop the missed sessions. Your next push day is today —
+                start with the dumbbell press, leave two reps in reserve.
               </p>
               <div className="mt-4 flex items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-orange" />
@@ -412,7 +429,13 @@ function Landing() {
           </PrimaryLink>
         </div>
         <div className="overflow-hidden rounded-[2rem] border border-border bg-card">
-          <img src={trainImg} alt="Athlete training with battle ropes" loading="lazy" decoding="async" className="aspect-[3/1] w-full object-cover" />
+          <img
+            src={trainImg}
+            alt="Athlete training with battle ropes"
+            loading="lazy"
+            decoding="async"
+            className="aspect-[3/1] w-full object-cover"
+          />
           <div className="space-y-2 p-5">
             <p className="text-sm font-medium text-muted-foreground">Sample timetable</p>
             {[
@@ -421,7 +444,9 @@ function Landing() {
               ["20:00", "Dinner", "bg-secondary"],
             ].map(([time, label, tone]) => (
               <div key={time} className="flex items-center gap-4 text-sm">
-                <time dateTime={time} className="tabular-nums text-muted-foreground">{time}</time>
+                <time dateTime={time} className="tabular-nums text-muted-foreground">
+                  {time}
+                </time>
                 <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium", tone)}>{label}</p>
               </div>
             ))}
@@ -451,8 +476,8 @@ function Landing() {
               See the line go up.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Water, steps, protein, workouts, streaks. One place, no spreadsheet. Export
-              a clean report when you want to show your progress to a trainer.
+              Water, steps, protein, workouts, streaks. One place, no spreadsheet. Export a clean
+              report when you want to show your progress to a trainer.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Pill>
@@ -486,8 +511,8 @@ function Landing() {
               Start free. Upgrade when it sticks.
             </h2>
             <p className="mt-5 max-w-lg text-sm leading-relaxed text-muted-foreground">
-              No trial countdowns. The free plan is a real plan. Paid tiers unlock the full
-              coach and deeper feedback.
+              No trial countdowns. The free plan is a real plan. Paid tiers unlock the full coach
+              and deeper feedback.
             </p>
           </div>
 
@@ -533,7 +558,9 @@ function Landing() {
                 <ul className="mt-6 flex-1 space-y-3">
                   {plan.features.map((feature) => (
                     <li key={feature} className="flex items-center gap-2.5 text-sm">
-                      <Check className={cn("h-4 w-4", plan.accent ? "text-orange" : "text-orange")} />
+                      <Check
+                        className={cn("h-4 w-4", plan.accent ? "text-orange" : "text-orange")}
+                      />
                       {feature}
                     </li>
                   ))}

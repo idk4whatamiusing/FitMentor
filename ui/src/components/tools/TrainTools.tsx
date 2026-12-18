@@ -1,179 +1,95 @@
-import { useState } from "react";
-import { HeartPulse, Shapes } from "lucide-react";
-import { proxyToolAdvice } from "@/services/api-proxy";
+import { useEffect, useState } from "react";
+import { ExerciseFormCheck } from "./ExerciseFormCheck";
 import { cn } from "@/utils/cn";
-import { AdviceBox, AIButton, ToolGroup, ToolShell } from "./ToolSections";
 
-export function TrainTools() {
-  return (
-    <ToolGroup
-      title="Injury and form"
-      tools={[
-        { label: "Injury", icon: HeartPulse, component: InjuryAssessment },
-        { label: "Form", icon: Shapes, component: FormAnalyzer },
-      ]}
-    />
-  );
-}
+export function TrainTools({ exercises }: { exercises: string[] }) {
+  const [tab, setTab] = useState<"form" | "prescription">("form");
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState("");
 
-const INJURY_AREAS = [
-  { id: "knee", label: "Knee" },
-  { id: "lower_back", label: "Lower back" },
-  { id: "shoulder", label: "Shoulder" },
-  { id: "wrist", label: "Wrist" },
-  { id: "ankle", label: "Ankle" },
-  { id: "elbow", label: "Elbow" },
-];
-
-function InjuryAssessment() {
-  const [painArea, setPainArea] = useState("");
-  const [description, setDescription] = useState("");
-  const [advice, setAdvice] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const getAIAdvice = async () => {
-    if (!painArea) return;
-    setLoading(true);
-    try {
-      const data = await proxyToolAdvice({ data: { path: "/v1/tools/injury-advice" } });
-      const tips = data.tips;
-      setAdvice(
-        tips && tips.length > 0
-          ? tips.join("\n")
-          : "Your daily AI tips aren’t available yet. Check again later.",
-      );
-    } catch {
-      setAdvice("Failed to get AI advice. Try again.");
+  useEffect(() => {
+    if (!file) {
+      setPreview("");
+      return;
     }
-    setLoading(false);
-  };
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   return (
-    <ToolShell
-      title="Injury check"
-      description="This is guidance, not a diagnosis. Sharp pain, swelling, or numbness means a doctor."
-    >
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {INJURY_AREAS.map((a) => (
+    <section className="mt-6 rounded-[1.75rem] border border-border bg-card p-5 sm:p-7">
+      <div className="flex flex-wrap gap-2" aria-label="Injury and form tools">
+        {(
+          [
+            ["form", "Form check"],
+            ["prescription", "Prescription"],
+          ] as const
+        ).map(([key, label]) => (
           <button
-            key={a.id}
-            onClick={() => {
-              setPainArea(a.id);
-              setAdvice(null);
-            }}
+            key={key}
+            type="button"
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
             className={cn(
-              "rounded-2xl border p-4 text-left text-sm font-medium transition-colors",
-              painArea === a.id
-                ? "border-orange bg-orange/10"
-                : "border-border hover:border-foreground/25",
+              "min-h-11 rounded-full px-5 text-sm font-semibold",
+              tab === key
+                ? "bg-foreground text-background"
+                : "border border-border text-muted-foreground",
             )}
           >
-            {a.label}
+            {label}
           </button>
         ))}
       </div>
-
-      {painArea ? (
-        <>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="When does it hurt? Any swelling? How long has it been like this?"
-            className="mt-4 w-full resize-none rounded-2xl border border-border bg-background p-4 text-sm outline-none focus:border-orange"
-            rows={3}
-          />
-          <AIButton loading={loading} onClick={getAIAdvice}>
-            Get AI advice
-          </AIButton>
-        </>
-      ) : null}
-      <AdviceBox text={advice} />
-    </ToolShell>
-  );
-}
-
-const EXERCISE_LIST = [
-  "Squat",
-  "Deadlift",
-  "Bench Press",
-  "Overhead Press",
-  "Barbell Row",
-  "Pull-up",
-  "Push-up",
-  "Lunge",
-  "Plank",
-  "Hip Thrust",
-  "Bicep Curl",
-  "Tricep Extension",
-  "Lat Pulldown",
-  "Leg Press",
-  "Dumbbell Fly",
-];
-
-function FormAnalyzer() {
-  const [exercise, setExercise] = useState("");
-  const [description, setDescription] = useState("");
-  const [analysis, setAnalysis] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const analyze = async () => {
-    if (!exercise) return;
-    setLoading(true);
-    try {
-      const data = await proxyToolAdvice({ data: { path: "/v1/tools/form-advice" } });
-      const tips = data.tips;
-      setAnalysis(
-        tips && tips.length > 0
-          ? tips.join("\n")
-          : "Your daily AI form tips aren’t available yet. Check again later.",
-      );
-    } catch {
-      setAnalysis("Failed to analyze. Try again.");
-    }
-    setLoading(false);
-  };
-
-  return (
-    <ToolShell
-      title="Form check"
-      description="Describe the lift the way you'd explain it to a friend. Specifics get better answers."
-    >
-      <p className="label-micro text-muted-foreground">Exercise</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {EXERCISE_LIST.map((e) => (
-          <button
-            key={e}
-            onClick={() => {
-              setExercise(e);
-              setAnalysis(null);
+      {tab === "form" ? (
+        <div className="mt-6">
+          <ExerciseFormCheck exercises={exercises} />
+        </div>
+      ) : (
+        <div className="mt-7">
+          <h2 className="text-xl font-semibold">Prescription image</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Choose a photo to review on this device. It is not saved, uploaded, or analyzed.
+          </p>
+          <label htmlFor="prescription-image" className="mt-5 block text-sm font-semibold">
+            Choose an image
+          </label>
+          <input
+            id="prescription-image"
+            type="file"
+            accept="image/*,.heic,.heif"
+            className="mt-2 block w-full rounded-xl border border-border bg-background p-3 text-sm"
+            onChange={(event) => {
+              const selected = event.target.files?.[0] ?? null;
+              setFile(null);
+              setError("");
+              if (!selected) return;
+              if (!(selected.type.startsWith("image/") || /\.(heic|heif)$/i.test(selected.name))) {
+                setError("Choose an image file.");
+              } else if (selected.size > 10 * 1024 * 1024) {
+                setError("Choose an image smaller than 10 MB.");
+              } else {
+                setFile(selected);
+              }
             }}
-            className={cn(
-              "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
-              exercise === e
-                ? "border-orange bg-orange/10 text-orange"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {e}
-          </button>
-        ))}
-      </div>
-
-      {exercise ? (
-        <>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder={`How do you perform the ${exercise.toLowerCase()}? Stance, grip, depth, pain…`}
-            className="mt-5 w-full resize-none rounded-2xl border border-border bg-background p-4 text-sm outline-none focus:border-orange"
-            rows={3}
           />
-          <AIButton loading={loading} onClick={analyze}>
-            Analyze form
-          </AIButton>
-        </>
-      ) : null}
-      <AdviceBox text={analysis} />
-    </ToolShell>
+          {error && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {file && <p className="mt-3 text-sm text-muted-foreground">Selected: {file.name}</p>}
+          {preview && !/\.(heic|heif)$/i.test(file?.name ?? "") && (
+            <img
+              src={preview}
+              alt="Selected prescription preview"
+              className="mt-4 max-h-96 max-w-full rounded-xl border border-border object-contain"
+            />
+          )}
+        </div>
+      )}
+    </section>
   );
 }

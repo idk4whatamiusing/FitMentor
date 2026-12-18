@@ -7,8 +7,8 @@ import { readWorkoutPlan, todayWorkoutIndex } from "@/utils/workout-plan";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyMe, proxyWorkoutPlan } from "@/services/api-proxy";
 import { MobileShell } from "@/components/MobileShell";
+import { DailyTimetable } from "@/components/DailyTimetable";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { HomeTools } from "@/components/tools/HomeTools";
 import {
   CoachPromptCard,
   FuelCard,
@@ -267,7 +267,7 @@ function TodayPanel() {
   return (
     <>
       <div className="px-5 pb-4 pt-5 lg:px-8 lg:pt-8">
-        <div className="mx-auto grid min-w-0 max-w-md gap-3.5 lg:max-w-4xl lg:grid-cols-2 lg:gap-4">
+        <div className="mx-auto grid min-w-0 max-w-md gap-3.5 lg:max-w-6xl lg:grid-cols-2 lg:gap-4">
           <div className="min-w-0 lg:col-span-2">
             <HomeHeader
               date={dateLabel}
@@ -292,6 +292,10 @@ function TodayPanel() {
               protein={log.proteinG}
               water={log.water}
             />
+          </div>
+
+          <div className="min-w-0 lg:col-span-2">
+            <DailyTimetable plan={plan} />
           </div>
 
           <div className="grid min-w-0 grid-cols-1 gap-3.5 min-[380px]:grid-cols-5 lg:col-span-2">
@@ -325,10 +329,6 @@ function TodayPanel() {
             labels={dayLabels}
             onLogSleep={(hours) => updateLog({ sleep: hours })}
           />
-
-          <div className="min-w-0 lg:col-span-2">
-            <HomeTools />
-          </div>
 
           <div className="min-w-0 lg:col-span-2">
             <CoachPromptCard />
