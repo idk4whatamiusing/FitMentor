@@ -3,6 +3,19 @@ import "./utils/error-capture";
 import { consumeLastCapturedError } from "./utils/error-capture";
 import { renderErrorPage } from "./utils/error-page";
 import { isPrivatePage } from "./utils/app-paths";
+import { resolveSessionFromToken } from "./utils/session";
+import exerciseVideos from "./data/exercise-videos.json";
+
+type VideoObject = {
+  body: ReadableStream;
+  size: number;
+  httpEtag: string;
+  range?: { offset?: number; length?: number; suffix?: number };
+};
+type VideoBucket = {
+  get: (key: string, options?: { range?: Headers }) => Promise<VideoObject | null>;
+  head: (key: string) => Promise<{ size: number } | null>;
+};
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -42,6 +55,61 @@ function getCfEnv(request: Request, _env: unknown): Record<string, unknown> {
     (_env as any)?.context?.cloudflare?.env ??
     (globalThis as any).__cf_env;
   return env ?? {};
+}
+
+async function handleExerciseVideo(request: Request, env: unknown): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  const slug = new URL(request.url).pathname.slice("/api/exercise-videos/".length);
+  if (!exerciseVideos.some((video) => video.slug === slug)) {
+    return new Response(null, { status: 404 });
+  }
+  const cookie = request.headers.get("cookie")?.match(/(?:^|;\s*)fitmentor_session=([^;]+)/)?.[1];
+  const session = await resolveSessionFromToken(cookie ?? "", request.headers.get("cf-connecting-ip") ?? undefined);
+  if (!session) return new Response(null, { status: 404 });
+
+  const bucket = getCfEnv(request, env).EXERCISE_VIDEOS as VideoBucket | undefined;
+  if (!bucket) return new Response("Video storage unavailable", { status: 503 });
+
+  const key = `tutorials/${slug}.mp4`;
+  const headers = new Headers({
+    "Cache-Control": "private, max-age=3600",
+    "Content-Type": "video/mp4",
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+  });
+  if (request.method === "HEAD") {
+    const object = await bucket.head(key);
+    if (!object) return new Response(null, { status: 404 });
+    headers.set("Content-Length", String(object.size));
+    return new Response(null, { headers });
+  }
+  let object: VideoObject | null;
+  try {
+    object = await bucket.get(key, {
+      range: request.headers.has("If-Range") ? undefined : request.headers,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.endsWith("(10039)")) {
+      const head = await bucket.head(key);
+      if (!head) return new Response(null, { status: 404 });
+      headers.set("Content-Range", `bytes */${head.size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    throw error;
+  }
+  if (!object) return new Response(null, { status: 404 });
+  headers.set("ETag", object.httpEtag);
+  const range = object.range;
+  if (range && "offset" in range && typeof range.offset === "number" &&
+      typeof range.length === "number" && range.length > 0 && range.length < object.size) {
+    headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
+    headers.set("Content-Length", String(range.length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { headers });
 }
 
 async function handleAiComplete(
@@ -174,6 +242,9 @@ export default {
       }
       if (url.pathname === "/api/ai/embed") {
         return handleAiEmbed(request, env);
+      }
+      if (url.pathname.startsWith("/api/exercise-videos/")) {
+        return handleExerciseVideo(request, env);
       }
       const handler = await getServerEntry();
       const response = await normalizeCatastrophicSsrResponse(

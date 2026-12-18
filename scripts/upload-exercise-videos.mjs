@@ -15,7 +15,7 @@ if (upload && (!process.env.CLOUDFLARE_API_TOKEN || !process.env.CLOUDFLARE_ACCO
 }
 
 for (const video of videos) {
-  const downloaded = join(workdir, `${video.slug}.${video.format}`);
+  const downloaded = join(workdir, `${video.slug}.source.${video.format}`);
   const output = join(workdir, `${video.slug}.mp4`);
   execFileSync("curl", [
     "--fail", "--location", "--retry", "3", "--silent", "--show-error",
@@ -28,8 +28,13 @@ for (const video of videos) {
       "-c:v", "libx264", "-preset", "fast", "-crf", "27",
       "-pix_fmt", "yuv420p", "-movflags", "+faststart", output,
     ], { stdio: "inherit", timeout: 120_000 });
+  } else if (video.silent) {
+    execFileSync("ffmpeg", [
+      "-loglevel", "error", "-y", "-i", downloaded,
+      "-an", "-c:v", "copy", "-movflags", "+faststart", output,
+    ], { stdio: "inherit", timeout: 120_000 });
   }
-  const file = video.format === "mp4" ? downloaded : output;
+  const file = video.format === "mp4" && !video.silent ? downloaded : output;
   const duration = Number(execFileSync("ffprobe", [
     "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file,
   ], { encoding: "utf8" }).trim());

@@ -11,6 +11,10 @@ id = "c365fd20f0a9408899b3a01024529941"
 [ai]
 binding = "AI"
 
+[[r2_buckets]]
+binding = "EXERCISE_VIDEOS"
+bucket_name = "fitmentor-exercise-videos"
+
 # === Set these in Cloudflare Pages dashboard → Settings → Environment variables ===
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=

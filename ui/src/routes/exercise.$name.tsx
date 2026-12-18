@@ -3,6 +3,8 @@ import { MobileShell } from "@/components/MobileShell";
 import { EXERCISE_LIBRARY } from "@/utils/workouts";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { SectionLabel } from "@/components/editorial";
+import videos from "@/data/exercise-videos.json";
+import { useState } from "react";
 
 export const Route = createFileRoute("/exercise/$name")({
   head: ({ params }) => ({ meta: [{ title: `${params.name} — FitMentor` }] }),
@@ -10,8 +12,10 @@ export const Route = createFileRoute("/exercise/$name")({
 });
 
 function ExerciseDetail() {
+  const [videoFailed, setVideoFailed] = useState(false);
   const { name } = Route.useParams();
   const ex = EXERCISE_LIBRARY.find((e) => e.name === name);
+  const tutorial = videos.find((video) => video.name === name);
   const index = EXERCISE_LIBRARY.findIndex((e) => e.name === name);
 
   if (!ex) {
@@ -52,6 +56,43 @@ function ExerciseDetail() {
             <p className="mt-4 text-sm text-cream/55">{ex.muscles.join(" · ")}</p>
           </div>
         </div>
+
+        {tutorial && (
+          <section aria-labelledby="exercise-video-title" className="mt-4 overflow-hidden rounded-[1.75rem] border border-border bg-card">
+            <div className="px-6 pt-6">
+              <SectionLabel index="00">Watch the movement</SectionLabel>
+              <h2 id="exercise-video-title" className="mt-3 text-xl font-semibold">
+                {tutorial.variant ?? ex.name} tutorial
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Watch the movement, then use the form cues below as you practise.
+              </p>
+            </div>
+            {videoFailed ? (
+              <p role="status" className="px-6 py-12 text-sm text-muted-foreground">
+                Video is unavailable right now. The form cues below are still available.
+              </p>
+            ) : (
+              <video
+                key={tutorial.slug}
+                className="mt-5 aspect-video w-full bg-ink object-contain"
+                controls
+                playsInline
+                preload="metadata"
+                onError={() => setVideoFailed(true)}
+                aria-label={`${tutorial.variant ?? ex.name} demonstration`}
+              >
+                <source src={`/api/exercise-videos/${tutorial.slug}`} type="video/mp4" />
+                Your browser cannot play this video.
+              </video>
+            )}
+            <p className="px-6 py-4 text-xs text-muted-foreground">
+              Video: <a className="underline underline-offset-2" href={tutorial.sourcePage} target="_blank" rel="noopener noreferrer">{tutorial.credit}</a>
+              {" · "}<a className="underline underline-offset-2" href={tutorial.licenseUrl} target="_blank" rel="noopener noreferrer">{tutorial.license}</a>
+              {tutorial.format === "webm" ? " · Converted to MP4 for playback" : ""}
+            </p>
+          </section>
+        )}
 
         <div className="mt-4 grid gap-4 pb-4 lg:grid-cols-3">
           <Section index="01" title="How to do it">
