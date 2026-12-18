@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,10 @@ for (const video of videos) {
       "-pix_fmt", "yuv420p", "-movflags", "+faststart", output,
     ], { stdio: "inherit", timeout: 180_000 });
   } else {
-    copyFileSync(downloaded, output);
+    execFileSync("ffmpeg", [
+      "-loglevel", "error", "-y", "-i", downloaded, "-an",
+      "-c:v", "copy", "-movflags", "+faststart", output,
+    ], { stdio: "inherit", timeout: 120_000 });
   }
 
   const codec = execFileSync("ffprobe", [

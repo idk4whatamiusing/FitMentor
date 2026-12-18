@@ -94,6 +94,7 @@ function ExerciseDetail() {
               Video: <a className="underline underline-offset-2" href={tutorial.sourcePage} target="_blank" rel="noopener noreferrer">{tutorial.credit}</a>
               {" · "}<a className="underline underline-offset-2" href={tutorial.licenseUrl} target="_blank" rel="noopener noreferrer">{tutorial.license}</a>
               {tutorial.format === "webm" ? " · Converted to MP4 for playback" : ""}
+              {" · Prepared for silent playback"}
             </p>
           </section>
         )}
