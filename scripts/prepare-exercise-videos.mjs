@@ -64,12 +64,7 @@ for (const video of videos) {
     ], { stdio: "inherit", timeout: 120_000 });
   }
 
-  const voice = join(temporary, `${video.slug}.${process.platform === "darwin" ? "aiff" : "wav"}`);
-  if (process.platform === "darwin") {
-    execFileSync("say", ["-r", "165", "-o", voice, narrations[video.slug]]);
-  } else {
-    execFileSync("espeak-ng", ["-v", "en-us", "-s", "155", "-w", voice, narrations[video.slug]]);
-  }
+  const voice = join(root, "assets/exercise-narration", `${video.slug}.m4a`);
   const spokenDuration = mediaDuration(voice);
   const duration = Math.max(mediaDuration(silent), spokenDuration + 0.5);
   execFileSync("ffmpeg", [
