@@ -21,6 +21,7 @@ const NATIVE_MODULES: Record<string, string> = {
   "@/services/coach-functions": "coach-functions.ts",
   "@/services/community-proxy": "community-proxy.ts",
   "@/services/coach-sessions.server": "coach-sessions.ts",
+  "@/services/meal-entries": "meal-entries.ts",
 };
 
 function nativeServices(): Plugin {

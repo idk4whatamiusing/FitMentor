@@ -26,6 +26,8 @@ terraform apply
 
 # 3. Neon schema
 psql "$NEON_DATABASE_URL" -f api/migrations/neon/0001_application.sql
+psql "$NEON_DATABASE_URL" -f api/migrations/neon/0011_meal_entries.sql
+psql "$NEON_DATABASE_URL" -f api/migrations/neon/0012_meal_photo_preview.sql
 ```
 
 The bootstrap output contains `deploy_role_arn`; add it (plus
@@ -84,7 +86,9 @@ when posts are read.
    R2_HOST=https://<account-id>.r2.cloudflarestorage.com
    ```
 
-4. Apply `api/migrations/neon/0001_application.sql` before deploying the API.
+4. Apply `api/migrations/neon/0001_application.sql` and then
+   `api/migrations/neon/0011_meal_entries.sql` and
+   `api/migrations/neon/0012_meal_photo_preview.sql` before deploying the API.
    With no bucket configured, `requestUploadUrl` returns `media_not_configured`
    and the rest of the app keeps working.
 
@@ -153,7 +157,9 @@ namespace.
 ## Neon Postgres deployment
 
 For a fresh Neon database, apply
-`api/migrations/neon/0001_application.sql` using a direct connection.
+`api/migrations/neon/0001_application.sql` and then
+`api/migrations/neon/0011_meal_entries.sql` and
+`api/migrations/neon/0012_meal_photo_preview.sql` using a direct connection.
 The baseline enables pgvector and creates FitMentor's application and community
 tables. Use a separate read/write role for the API and planner and store its
 pooled, TLS-verified connection string in the GitHub Actions

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Camera, ImagePlus, Trash2 } from "lucide-react";
 import { reviewVision } from "@/services/api-proxy";
-import { upsertTodayLog } from "@/services/sync";
+import { createMeal, deleteMeal, listMeals } from "@/services/meal-entries";
 import { ensureToday, saveLog } from "@/utils/habits";
+import type { MealAmounts, MealEntry } from "@/utils/meal-entries";
 
-type Meal = { name: string; calories: number; protein: number; carbs: number; fat: number };
-type SavedMeal = Meal & { photo?: string };
+type Meal = MealAmounts;
+type LegacyMeal = Meal & { id?: string; photo?: string };
 
 const fields = [
   ["calories", "Calories (kcal)", 6000],
@@ -36,7 +37,7 @@ function isMeal(value: unknown): value is Meal {
   );
 }
 
-function readMeals(key: string): SavedMeal[] {
+function readMeals(key: string): LegacyMeal[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     if (!Array.isArray(data)) return [];
@@ -44,9 +45,10 @@ function readMeals(key: string): SavedMeal[] {
       .filter(isMeal)
       .slice(0, MAX_MEALS_PER_DAY)
       .map((meal) => {
-        const stored = meal as SavedMeal;
+        const stored = meal as LegacyMeal;
         return {
           ...meal,
+          id: typeof stored.id === "string" ? stored.id : undefined,
           photo:
             typeof stored.photo === "string" && stored.photo.startsWith("data:image/jpeg;base64,")
               ? stored.photo
@@ -92,13 +94,21 @@ async function preparePhoto(file: File): Promise<{ image: string; thumbnail: str
       throw new Error("This photo is too detailed to analyze. Try a closer, simpler shot.");
     }
 
-    const thumbScale = Math.min(1, 320 / Math.max(photo.naturalWidth, photo.naturalHeight));
-    canvas.width = Math.max(1, Math.round(photo.naturalWidth * thumbScale));
-    canvas.height = Math.max(1, Math.round(photo.naturalHeight * thumbScale));
-    context.fillStyle = "white";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(photo, 0, 0, canvas.width, canvas.height);
-    return { image, thumbnail: canvas.toDataURL("image/jpeg", 0.55) };
+    let thumbEdge = 320;
+    let thumbnail = "";
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const thumbScale = Math.min(1, thumbEdge / Math.max(photo.naturalWidth, photo.naturalHeight));
+      canvas.width = Math.max(1, Math.round(photo.naturalWidth * thumbScale));
+      canvas.height = Math.max(1, Math.round(photo.naturalHeight * thumbScale));
+      context.fillStyle = "white";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(photo, 0, 0, canvas.width, canvas.height);
+      thumbnail = canvas.toDataURL("image/jpeg", 0.55 - attempt * 0.08);
+      if (thumbnail.length <= 90_000) break;
+      thumbEdge = Math.round(thumbEdge * 0.75);
+    }
+    if (thumbnail.length > 90_000) throw new Error("Photo preview is too large. Try another shot.");
+    return { image, thumbnail };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -112,24 +122,66 @@ export function MealPhotoLog({
   onProteinChange?: (proteinG: number) => void;
 }) {
   const [draft, setDraft] = useState<Meal | null>(null);
-  const [preview, setPreview] = useState("");
-  const [saved, setSaved] = useState<SavedMeal[]>([]);
+  const [photo, setPhoto] = useState<{ image: string; thumbnail: string } | null>(null);
+  const [saved, setSaved] = useState<MealEntry[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
-    setSaved(readMeals(mealStorageKey(account, ensureToday().date)));
+    let active = true;
+    async function load() {
+      try {
+        const date = ensureToday().date;
+        const response = await listMeals({ data: date });
+        if (!active) return;
+        if (!response.ok) {
+          setStatus(response.error);
+          return;
+        }
+        const key = mealStorageKey(account, date);
+        const legacy = readMeals(key).map((meal) => ({
+          ...meal,
+          id: meal.id ?? crypto.randomUUID(),
+        }));
+        if (legacy.length) localStorage.setItem(key, JSON.stringify(legacy));
+        const remaining: LegacyMeal[] = [];
+        for (const meal of legacy) {
+          const imported = await createMeal({
+            data: { ...meal, id: meal.id, date, photoThumbnail: meal.photo, imported: true },
+          });
+          if (!imported.ok) remaining.push(meal);
+        }
+        if (legacy.length) {
+          if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
+          else localStorage.removeItem(key);
+        }
+        const latest = legacy.length ? await listMeals({ data: date }) : response;
+        if (!active) return;
+        if (latest.ok) setSaved(latest.data.meals);
+        if (remaining.length)
+          setStatus("Some meals saved on this device could not sync. Try reopening Quick log.");
+      } catch {
+        if (active) setStatus("Couldn’t load your meals. Please reopen Quick log.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
   }, [account]);
 
   async function scan(file: File) {
     setBusy(true);
     setDraft(null);
-    setPreview("");
+    setPhoto(null);
     setStatus("Estimating your meal from the photo…");
     try {
       const prepared = await preparePhoto(file);
-      setPreview(prepared.thumbnail);
+      setPhoto(prepared);
       const result = await reviewVision({ data: { kind: "meal", image: prepared.image } });
       if (!isMeal(result.meal)) {
         setStatus(result.error ?? "Couldn’t estimate this meal. Try a clearer photo.");
@@ -144,44 +196,43 @@ export function MealPhotoLog({
     }
   }
 
-  async function syncProtein(proteinG: number) {
+  function updateLocalProtein(proteinG: number) {
     const log = { ...ensureToday(), proteinG };
     saveLog(log);
     onProteinChange?.(proteinG);
-    try {
-      return (await upsertTodayLog({ data: log })).ok;
-    } catch {
-      return false;
-    }
   }
 
   async function saveMeal() {
-    if (!isMeal(draft) || saving) {
+    if (!isMeal(draft) || saving || loading) {
       setStatus("Check the meal name and macro amounts before saving.");
       return;
     }
     setSaving(true);
     try {
-      const key = mealStorageKey(account, ensureToday().date);
-      const previous = readMeals(key);
-      if (previous.length >= MAX_MEALS_PER_DAY) {
+      if (saved.length >= MAX_MEALS_PER_DAY) {
         setStatus("Today’s photo log is full. Remove a meal before adding another.");
         return;
       }
-      const meal: SavedMeal = { ...draft, name: draft.name.trim(), photo: preview || undefined };
-      const next = [...previous, meal];
-      localStorage.setItem(key, JSON.stringify(next));
-      setSaved(next);
+      const result = await createMeal({
+        data: {
+          ...draft,
+          id: crypto.randomUUID(),
+          date: ensureToday().date,
+          name: draft.name.trim(),
+          photoThumbnail: photo?.thumbnail,
+        },
+      });
+      if (!result.ok) {
+        setStatus(result.error);
+        return;
+      }
+      setSaved([...saved, result.data.meal]);
       setDraft(null);
-      setPreview("");
-      const synced = await syncProtein(ensureToday().proteinG + meal.protein);
-      setStatus(
-        synced
-          ? "Meal saved and protein synced."
-          : "Meal saved on this device. Account sync is unavailable right now.",
-      );
+      setPhoto(null);
+      updateLocalProtein(ensureToday().proteinG + result.data.meal.protein);
+      setStatus("Meal saved to your account.");
     } catch {
-      setStatus("Couldn’t save this meal on this device. Try again.");
+      setStatus("Couldn’t save this meal to your account. Try again.");
     } finally {
       setSaving(false);
     }
@@ -193,16 +244,14 @@ export function MealPhotoLog({
     if (!meal) return;
     setSaving(true);
     try {
-      const key = mealStorageKey(account, ensureToday().date);
-      const next = saved.filter((_, itemIndex) => itemIndex !== index);
-      localStorage.setItem(key, JSON.stringify(next));
-      setSaved(next);
-      const synced = await syncProtein(Math.max(0, ensureToday().proteinG - meal.protein));
-      setStatus(
-        synced
-          ? "Meal removed and protein updated."
-          : "Meal removed on this device. Account sync is unavailable right now.",
-      );
+      const result = await deleteMeal({ data: meal.id });
+      if (!result.ok) {
+        setStatus(result.error);
+        return;
+      }
+      setSaved(saved.filter((_, itemIndex) => itemIndex !== index));
+      updateLocalProtein(Math.max(0, ensureToday().proteinG - meal.protein));
+      setStatus("Meal removed from your account.");
     } catch {
       setStatus("Couldn’t remove this meal. Try again.");
     } finally {
@@ -225,7 +274,7 @@ export function MealPhotoLog({
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Take a clear photo of your plate or choose one. AI estimates the meal and macros; adjust
-        them before saving. Photo thumbnails stay on this device.
+        them before saving. Your meals and a small photo preview sync to your account.
       </p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(
@@ -269,9 +318,9 @@ export function MealPhotoLog({
             void saveMeal();
           }}
         >
-          {preview && (
+          {photo && (
             <img
-              src={preview}
+              src={photo.thumbnail}
               alt="Meal photo to be logged"
               className="h-48 w-full rounded-2xl object-cover sm:w-72"
             />
@@ -308,7 +357,7 @@ export function MealPhotoLog({
           <button
             className="min-h-11 justify-self-start rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
             type="submit"
-            disabled={saving}
+            disabled={saving || loading}
           >
             {saving ? "Saving…" : "Save meal"}
           </button>
@@ -317,7 +366,9 @@ export function MealPhotoLog({
 
       <div className="mt-8 border-t border-border pt-6">
         <h3 className="text-lg font-semibold">Today’s meals</h3>
-        {saved.length === 0 ? (
+        {loading ? (
+          <p className="mt-2 text-sm text-muted-foreground">Loading your meals…</p>
+        ) : saved.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">
             No meals logged yet. Start with a photo of your next meal.
           </p>
@@ -337,9 +388,9 @@ export function MealPhotoLog({
                   key={index}
                   className="flex items-center gap-4 rounded-2xl border border-border bg-background p-3"
                 >
-                  {meal.photo ? (
+                  {meal.photoUrl ? (
                     <img
-                      src={meal.photo}
+                      src={meal.photoUrl}
                       alt={`Photo of ${meal.name}`}
                       className="h-16 w-16 shrink-0 rounded-xl object-cover"
                     />
