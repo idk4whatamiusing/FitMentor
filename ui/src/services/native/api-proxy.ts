@@ -118,8 +118,14 @@ export async function reviewVision(opts: { data: VisionReview }): Promise<{
       signal: controller.signal,
     });
   } catch (error) {
+    if (error instanceof ApiError && error.message.includes("daily AI allowance")) {
+      return {
+        error:
+          "Photo analysis has reached today's AI allowance. Enter macros manually or try after it resets.",
+      };
+    }
     if (error instanceof ApiError && error.message.includes("Daily AI limit reached")) {
-      return { error: "Daily AI limit reached. Try again tomorrow." };
+      return { error: "Daily AI limit reached. Try again after it resets." };
     }
     return { error: "Image analysis timed out or is unavailable. Please try again." };
   } finally {

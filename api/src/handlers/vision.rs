@@ -93,9 +93,17 @@ pub async fn analyze(
             } else {
                 unavailable()
             }
-        })?
-        .error_for_status().map_err(|_| unavailable())?
-        .json::<Value>().await.map_err(|_| unavailable())?;
+        })?;
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        if body.contains("4006") || body.contains("daily free allocation") {
+            return Err(ApiError::ServiceUnavailable(
+                "Photo analysis has reached today's AI allowance. Try again after it resets, or enter macros manually.".into(),
+            ));
+        }
+        return Err(unavailable());
+    }
+    let response = response.json::<Value>().await.map_err(|_| unavailable())?;
     let reply = response["result"].as_str().ok_or_else(unavailable)?;
     if is_meal {
         let meal: Meal = serde_json::from_str(reply).map_err(|_| {

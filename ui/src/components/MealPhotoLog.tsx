@@ -127,6 +127,7 @@ export function MealPhotoLog({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [analysisFailed, setAnalysisFailed] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
@@ -178,6 +179,7 @@ export function MealPhotoLog({
     setBusy(true);
     setDraft(null);
     setPhoto(null);
+    setAnalysisFailed(false);
     setStatus("Estimating your meal from the photo…");
     try {
       const prepared = await preparePhoto(file);
@@ -185,12 +187,14 @@ export function MealPhotoLog({
       const result = await reviewVision({ data: { kind: "meal", image: prepared.image } });
       if (!isMeal(result.meal)) {
         setStatus(result.error ?? "Couldn’t estimate this meal. Try a clearer photo.");
+        setAnalysisFailed(true);
         return;
       }
       setDraft(result.meal);
       setStatus("Review the estimate and portions, then save your meal.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Couldn’t analyze this photo.");
+      setAnalysisFailed(true);
     } finally {
       setBusy(false);
     }
@@ -308,6 +312,25 @@ export function MealPhotoLog({
         <p role="status" className="mt-4 text-sm">
           {status}
         </p>
+      )}
+
+      {analysisFailed && photo && !draft && (
+        <button
+          type="button"
+          className="mt-3 min-h-11 rounded-full border border-border px-5 text-sm font-semibold"
+          onClick={() => {
+            setDraft({
+              name: "",
+              calories: Number.NaN,
+              protein: Number.NaN,
+              carbs: Number.NaN,
+              fat: Number.NaN,
+            });
+            setStatus("Enter the meal name and your estimated amounts, then save the photo.");
+          }}
+        >
+          Enter macros manually
+        </button>
       )}
 
       {draft && (
