@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Dumbbell, Utensils } from "lucide-react";
 import { proxyMealPlan } from "@/services/api-proxy";
 import type { WorkoutDay } from "@fitmentor/shared";
@@ -14,7 +13,7 @@ const slots = [
   { time: "20:00", meal: 3 },
 ] as const;
 
-type MealDay = { meals?: { name?: string }[] };
+type MealDay = { weekday?: number; meals?: { name?: string }[] };
 
 export function DailyTimetable({ plan }: { plan: WorkoutDay[] }) {
   const getMealPlan = useServerFn(proxyMealPlan);
@@ -158,8 +157,13 @@ export function DailyTimetable({ plan }: { plan: WorkoutDay[] }) {
                 {days.map((date, dayIndex) => {
                   const isWorkout = "workout" in slot;
                   const workout = plan.length ? plan[date.getDay() % plan.length] : undefined;
-                  const mealDay =
-                    mealDays.length === 1 ? mealDays[0] : mealDays[dayIndex % mealDays.length];
+                  const mealDay = !currentWeek
+                    ? undefined
+                    : mealDays.length === 7
+                      ? (mealDays.find((day) => day.weekday === dayIndex) ?? mealDays[dayIndex])
+                      : date.toDateString() === today.toDateString()
+                        ? mealDays[0]
+                        : undefined;
                   const meal = "meal" in slot ? mealDay?.meals?.[slot.meal]?.name : undefined;
                   const title = isWorkout ? workout?.title : meal;
                   const visible =
@@ -212,17 +216,19 @@ export function DailyTimetable({ plan }: { plan: WorkoutDay[] }) {
           {loading ? "Loading meals…" : "Meal plan unavailable right now."}
         </p>
       )}
+      {currentWeek && mealDays.length > 0 && mealDays.length < 7 && (
+        <p className="mt-3 text-sm text-muted-foreground">
+          Only today’s meal plan is available until your weekly menu is ready.
+        </p>
+      )}
+      {!currentWeek && (
+        <p className="mt-3 text-sm text-muted-foreground">
+          Meal plans are available for the current week only.
+        </p>
+      )}
       {!plan.length && (
         <p className="mt-2 text-sm text-muted-foreground">Save your profile to see workouts.</p>
       )}
-      <div className="mt-5 flex justify-center gap-6 text-sm font-semibold">
-        <Link to="/train" className="underline underline-offset-4">
-          Open workouts
-        </Link>
-        <Link to="/food" className="underline underline-offset-4">
-          Open food plan
-        </Link>
-      </div>
     </section>
   );
 }

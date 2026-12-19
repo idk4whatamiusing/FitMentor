@@ -5,7 +5,7 @@
 use axum::body::Bytes;
 use axum::http::HeaderMap;
 use axum::Json;
-use chrono::Utc;
+use chrono::{Datelike, Duration, Utc};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -17,14 +17,33 @@ fn today() -> String {
     Utc::now().format("%Y-%m-%d").to_string()
 }
 
+fn plan_date(table: &str) -> String {
+    if table == "meal_plans" {
+        let date = Utc::now().date_naive();
+        return (date - Duration::days(date.weekday().num_days_from_monday() as i64))
+            .format("%Y-%m-%d")
+            .to_string();
+    }
+    today()
+}
+
 pub async fn get(state: &AppState, headers: &HeaderMap, table: &str) -> ApiResult {
     let auth_user = auth::require_user(headers, &state.config)?;
     let sql = format!("SELECT plan FROM {table} WHERE user_id = $1 AND date = $2");
-    let plan = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+    let mut plan = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+        .bind(&auth_user.user_id)
+        .bind(plan_date(table))
+        .fetch_optional(&state.pool)
+        .await?;
+    if plan.is_none() && table == "meal_plans" {
+        plan = sqlx::query_scalar::<_, String>(
+            "SELECT plan FROM meal_plans WHERE user_id = $1 AND date = $2",
+        )
         .bind(&auth_user.user_id)
         .bind(today())
         .fetch_optional(&state.pool)
         .await?;
+    }
 
     match plan {
         Some(plan) => {
@@ -52,7 +71,7 @@ pub async fn upsert(state: &AppState, headers: &HeaderMap, table: &str, body: &B
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&id)
         .bind(&auth_user.user_id)
-        .bind(today())
+        .bind(plan_date(table))
         .bind(&plan)
         .execute(&state.pool)
         .await?;

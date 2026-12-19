@@ -6,8 +6,9 @@
 //! AI calls go to the Cloudflare Pages worker (`/api/ai/complete`), which holds
 //! the Workers AI binding.
 
-use chrono::Utc;
+use chrono::{Datelike, Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -15,6 +16,13 @@ use crate::app::AppState;
 
 fn today() -> String {
     Utc::now().format("%Y-%m-%d").to_string()
+}
+
+fn meal_week() -> String {
+    let date = Utc::now().date_naive();
+    (date - ChronoDuration::days(date.weekday().num_days_from_monday() as i64))
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
 pub async fn call_ai(
@@ -83,24 +91,37 @@ fn parse_plan(raw: &str) -> Option<Value> {
 
 fn usable_plan(table: &str, value: &Value) -> bool {
     match table {
-        "meal_plans" => value
-            .get(0)
-            .and_then(|plan| plan.get("meals"))
-            .and_then(Value::as_array)
-            .is_some_and(|meals| {
-                !meals.is_empty()
-                    && meals.iter().all(|meal| {
-                        ["name", "items"].into_iter().all(|key| {
-                            meal.get(key)
-                                .and_then(Value::as_str)
-                                .is_some_and(|text| !text.trim().is_empty())
-                        }) && ["kcal", "protein"].into_iter().all(|key| {
-                            meal.get(key)
-                                .and_then(Value::as_f64)
-                                .is_some_and(|value| value >= 0.0)
+        "meal_plans" => value.as_array().is_some_and(|days| {
+            days.len() == 7 && {
+                let mut menus = HashSet::new();
+                days.iter().all(|day| {
+                    let Some(meals) = day.get("meals").and_then(Value::as_array) else {
+                        return false;
+                    };
+                    if meals.len() != 4
+                        || !meals.iter().all(|meal| {
+                            ["name", "items"].into_iter().all(|key| {
+                                meal.get(key)
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|text| !text.trim().is_empty())
+                            }) && ["kcal", "protein"].into_iter().all(|key| {
+                                meal.get(key)
+                                    .and_then(Value::as_f64)
+                                    .is_some_and(|value| value >= 0.0)
+                            })
                         })
-                    })
-            }),
+                    {
+                        return false;
+                    }
+                    let menu = meals
+                        .iter()
+                        .filter_map(|meal| meal.get("items").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    menus.insert(menu)
+                })
+            }
+        }),
         "workout_plans" => value.as_array().is_some_and(|days| {
             !days.is_empty()
                 && days.iter().all(|day| {
@@ -227,7 +248,6 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
         .clone()
         .unwrap_or_else(|| "[]".into());
 
-    let date = today();
     let bmi = match (profile.weight_kg, profile.height_cm) {
         (Some(w), Some(h)) if h > 0 => {
             let m = h as f64 / 100.0;
@@ -239,9 +259,9 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
     let requests = [
         PlanRequest {
             table: "meal_plans",
-            system: "You are a meal planner for Indian beginners. Return a JSON object with a \"meals\" array (4 items: Breakfast, Lunch, Snack, Dinner). Each meal has name (string), items (string), kcal (number), protein (number). Return ONLY the JSON object, no markdown.",
-            prompt: format!("Diet: {diet}, budget: INR {budget}/day, health: {health}"),
-            max_tokens: 2048,
+            system: "You are a meal planner for Indian beginners. Return ONLY a concise JSON array of exactly 7 objects, ordered Monday through Sunday. Each object has a meals array of exactly 4 items: Breakfast, Lunch, Snack, Dinner. Each meal has name (string), items (string), kcal (number), protein (number). Give every day a distinct menu; vary the actual foods, not just the meal labels. No markdown.",
+            prompt: format!("Diet: {diet}, budget: INR {budget}/day, health: {health}. Respect dietary restrictions and keep each day near the budget."),
+            max_tokens: 4096,
         },
         PlanRequest {
             table: "workout_plans", system: &workout_system,
@@ -275,15 +295,40 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
     ];
     for request in requests {
         let table = request.table;
+        let date = if table == "meal_plans" {
+            meal_week()
+        } else {
+            today()
+        };
         let normalize = |plan: Value| {
             if table == "meal_plans" {
-                return json!([{
-                    "id": format!("plan-{date}"),
-                    "title": "Today's Plan",
-                    "budgetPerDay": budget,
-                    "diet": diet,
-                    "meals": plan.get("meals"),
-                }]);
+                const WEEKDAYS: [&str; 7] = [
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                ];
+                return match plan {
+                    Value::Array(days) => Value::Array(
+                        days.into_iter()
+                            .enumerate()
+                            .map(|(index, day)| {
+                                json!({
+                                    "id": format!("plan-{date}-{index}"),
+                                    "title": WEEKDAYS.get(index).copied().unwrap_or("Day"),
+                                    "weekday": index,
+                                    "budgetPerDay": budget,
+                                    "diet": diet,
+                                    "meals": day.get("meals"),
+                                })
+                            })
+                            .collect(),
+                    ),
+                    other => other,
+                };
             }
             plan
         };
@@ -329,5 +374,33 @@ mod tests {
             "meal_plans",
             &json!([{"meals": [{"name": "Meal", "items": "Rice", "kcal": "0", "protein": 5}]}])
         ));
+    }
+
+    #[test]
+    fn weekly_meals_need_seven_distinct_complete_days() {
+        let days: Vec<Value> = (0..7)
+            .map(|day| {
+                let meals: Vec<Value> = ["Breakfast", "Lunch", "Snack", "Dinner"]
+                    .into_iter()
+                    .map(|name| {
+                        json!({
+                            "name": name,
+                            "items": format!("{name} option {day}"),
+                            "kcal": 400,
+                            "protein": 20
+                        })
+                    })
+                    .collect();
+                json!({ "meals": meals })
+            })
+            .collect();
+        assert!(usable_plan("meal_plans", &Value::Array(days.clone())));
+        assert!(!usable_plan(
+            "meal_plans",
+            &Value::Array(days[..6].to_vec())
+        ));
+        let mut repeated = days;
+        repeated[1] = repeated[0].clone();
+        assert!(!usable_plan("meal_plans", &Value::Array(repeated)));
     }
 }
