@@ -1,5 +1,6 @@
 // Native replacement for `@/services/api-proxy`.
 import { ApiError, request, requestOrNull } from "./http";
+import type { PrescriptionReview } from "@/utils/prescription";
 
 export type CoachSessionRow = {
   id: string;
@@ -102,12 +103,15 @@ export async function proxyMealPlan(): Promise<unknown> {
 }
 
 type VisionReview =
-  { kind: "meal"; image: string } | { kind: "exercise"; exercise: string; frames: string[] };
+  | { kind: "meal"; image: string }
+  | { kind: "exercise"; exercise: string; frames: string[] }
+  | { kind: "prescription"; image: string };
 
 export async function reviewVision(opts: { data: VisionReview }): Promise<{
   error?: string;
   meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
   feedback?: { observable: boolean; cue: string };
+  prescription?: PrescriptionReview;
 }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 70_000);
@@ -120,8 +124,7 @@ export async function reviewVision(opts: { data: VisionReview }): Promise<{
   } catch (error) {
     if (error instanceof ApiError && error.message.includes("daily AI allowance")) {
       return {
-        error:
-          "Photo analysis has reached today's AI allowance. Enter macros manually or try after it resets.",
+        error: "Image analysis has reached today's AI allowance. Try again after it resets.",
       };
     }
     if (error instanceof ApiError && error.message.includes("Daily AI limit reached")) {

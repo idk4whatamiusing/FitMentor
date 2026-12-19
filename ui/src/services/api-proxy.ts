@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import type { PrescriptionReview } from "@/utils/prescription";
 
 const SESSION_COOKIE = "fitmentor_session";
 const apiUrl = () => getEnv("API_URL");
@@ -207,7 +208,9 @@ export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () 
 });
 
 export type VisionReview =
-  { kind: "meal"; image: string } | { kind: "exercise"; exercise: string; frames: string[] };
+  | { kind: "meal"; image: string }
+  | { kind: "exercise"; exercise: string; frames: string[] }
+  | { kind: "prescription"; image: string };
 
 export const reviewVision = createServerFn({ method: "POST" })
   .validator((data: unknown) => data as VisionReview)
@@ -225,10 +228,11 @@ export const reviewVision = createServerFn({ method: "POST" })
         error?: { message?: string };
         meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
         feedback?: { observable: boolean; cue: string };
+        prescription?: PrescriptionReview;
       } | null;
       if (!response.ok)
         return { error: result?.error?.message ?? "Image analysis is unavailable." };
-      return { meal: result?.meal, feedback: result?.feedback };
+      return { meal: result?.meal, feedback: result?.feedback, prescription: result?.prescription };
     } catch {
       return { error: "Image analysis timed out or is unavailable. Please try again." };
     }
