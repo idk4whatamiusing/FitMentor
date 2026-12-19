@@ -2,13 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
 import { MealPhotoLog } from "@/components/MealPhotoLog";
-import { FoodTools } from "@/components/tools/FoodTools";
-import { COMMON_FOODS } from "@/utils/meals";
+import { CalorieTimeline } from "@/components/tools/FoodTools";
 import { useProfile, calcTargets } from "@/utils/profile";
-import { saveLog, ensureToday } from "@/utils/habits";
+import { ensureToday } from "@/utils/habits";
 import { loadCustomProteinTarget, saveCustomProteinTarget } from "@/utils/proteinTarget";
-import { Check, Pencil, Plus, Share2, Sparkles } from "lucide-react";
-import { toast } from "sonner";
+import { Check, Pencil, Share2, Sparkles } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import type { MealPlan } from "@fitmentor/shared";
 import { proxyMealPlan } from "@/services/api-proxy";
@@ -24,7 +22,7 @@ export const Route = createFileRoute("/food")({
 });
 
 function Nutrition() {
-  const [tab, setTab] = useState<"plans" | "log" | "nutrition">("plans");
+  const [tab, setTab] = useState<"plans" | "log">("plans");
   const { profile } = useProfile();
   const [today, setToday] = useState(() => ensureToday());
   const [customProtein, setCustomProtein] = useState(() => loadCustomProteinTarget());
@@ -220,12 +218,11 @@ function Nutrition() {
           </div>
         ) : null}
 
-        <div className="mt-8 grid grid-cols-3 rounded-[1.5rem] border border-border bg-card p-1 sm:inline-grid">
+        <div className="mt-8 grid grid-cols-2 rounded-[1.5rem] border border-border bg-card p-1 sm:inline-grid">
           {(
             [
               ["plans", "Meal plans"],
               ["log", "Quick log"],
-              ["nutrition", "Supplements & calories"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -324,52 +321,19 @@ function Nutrition() {
               );
             })}
           </div>
-        ) : tab === "log" ? (
-          <div className="mt-6 pb-4">
-            {profile && <MealPhotoLog account={profile.createdAt} />}
-            <p className="text-sm text-muted-foreground">Tap a food to log it for today.</p>
-            <div className="mt-4 grid gap-2 sm:grid-cols-2">
-              {COMMON_FOODS.map((f) => (
-                <button
-                  key={f.name}
-                  onClick={() => {
-                    const log = ensureToday();
-                    const cap = effectiveProtein > 0 ? effectiveProtein : Infinity;
-                    if (log.proteinG >= cap) {
-                      toast.warning("Daily protein target reached", {
-                        description: `You're already at ${log.proteinG}g / ${cap}g.`,
-                      });
-                      return;
-                    }
-                    const room = cap - log.proteinG;
-                    const added = Math.min(f.protein, room);
-                    const next = { ...log, proteinG: log.proteinG + added };
-                    saveLog(next);
-                    setToday(next);
-                    if (added < f.protein) {
-                      toast.success(`Logged ${added}g protein (capped at target)`);
-                    } else {
-                      toast.success(`+${added}g protein logged`);
-                    }
-                  }}
-                  className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-4 text-left transition-colors hover:border-foreground/25"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold">{f.name}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {f.kcal} kcal · {f.protein} g protein
-                    </p>
-                  </div>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors group-hover:bg-orange group-hover:text-ink">
-                    <Plus className="h-4 w-4" />
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
         ) : (
-          <div className="mt-6 pb-4">
-            <FoodTools />
+          <div className="mt-6 space-y-5 pb-4">
+            {profile ? (
+              <MealPhotoLog
+                account={profile.createdAt}
+                onProteinChange={(proteinG) => setToday({ ...ensureToday(), proteinG })}
+              />
+            ) : (
+              <p className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
+                Complete onboarding to log meals from a photo.
+              </p>
+            )}
+            <CalorieTimeline profile={profile} />
           </div>
         )}
       </div>

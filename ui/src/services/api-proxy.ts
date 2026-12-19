@@ -20,14 +20,23 @@ function authHeaders(sub: string, email?: string): Record<string, string> {
 function getClientIp(): string {
   try {
     const key = Symbol.for("tanstack-start:event-storage");
-    const store = (globalThis as any)[key]?.getStore?.();
-    const event: any = store?.h3Event;
-    const headers = event?.req?.headers;
+    const storage = (
+      globalThis as unknown as Record<
+        symbol,
+        {
+          getStore?: () => { h3Event?: { req?: { headers?: Record<string, string | string[]> } } };
+        }
+      >
+    )[key];
+    const headers = storage?.getStore?.()?.h3Event?.req?.headers;
     if (!headers) return "";
-    return headers["cf-connecting-ip"]
-      || (headers["x-forwarded-for"] as string)?.split(",")[0]?.trim()
-      || headers["x-real-ip"]
-      || "";
+    const first = (value?: string | string[]) =>
+      Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+    return (
+      first(headers["cf-connecting-ip"]) ||
+      first(headers["x-forwarded-for"]).split(",")[0]?.trim() ||
+      first(headers["x-real-ip"])
+    );
   } catch {
     return "";
   }
@@ -40,11 +49,13 @@ async function resolveSession(): Promise<{ sub: string; email: string } | null> 
   return resolveSessionFromToken(raw, ip);
 }
 
-
 export const proxyWorkoutPlan = createServerFn({ method: "GET" }).handler(async () => {
   const session = await resolveSession();
   if (!session) return { error: "not authenticated" };
-  const res = await fetch(`${apiUrl()}/v1/workout/today`, { method: "GET", headers: authHeaders(session.sub) });
+  const res = await fetch(`${apiUrl()}/v1/workout/today`, {
+    method: "GET",
+    headers: authHeaders(session.sub),
+  });
   if (!res.ok) return { error: "workout plan not found" };
   return await res.json();
 });
@@ -187,31 +198,38 @@ export const proxyCheckout = createServerFn({ method: "POST" })
 export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () => {
   const session = await resolveSession();
   if (!session) return { error: "not authenticated" };
-  const res = await fetch(`${apiUrl()}/v1/meal/today`, { method: "GET", headers: authHeaders(session.sub) });
+  const res = await fetch(`${apiUrl()}/v1/meal/today`, {
+    method: "GET",
+    headers: authHeaders(session.sub),
+  });
   if (!res.ok) return { error: "meal plan not found" };
   return await res.json();
 });
 
-
 export type VisionReview =
-  | { kind: "meal"; image: string }
-  | { kind: "exercise"; exercise: string; frames: string[] };
+  { kind: "meal"; image: string } | { kind: "exercise"; exercise: string; frames: string[] };
 
 export const reviewVision = createServerFn({ method: "POST" })
   .validator((data: unknown) => data as VisionReview)
   .handler(async ({ data }) => {
     const session = await resolveSession();
     if (!session) return { error: "Sign in to use image analysis." };
-    const response = await fetch(`${apiUrl()}/v1/vision/review`, {
-      method: "POST",
-      headers: authHeaders(session.sub, session.email),
-      body: JSON.stringify(data),
-    });
-    const result = await response.json() as {
-      error?: { message: string };
-      meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
-      feedback?: { observable: boolean; cue: string };
-    };
-    if (!response.ok) return { error: result.error?.message ?? "Image analysis is unavailable." };
-    return { meal: result.meal, feedback: result.feedback };
+    try {
+      const response = await fetch(`${apiUrl()}/v1/vision/review`, {
+        method: "POST",
+        headers: authHeaders(session.sub, session.email),
+        body: JSON.stringify(data),
+        signal: AbortSignal.timeout(70_000),
+      });
+      const result = (await response.json().catch(() => null)) as {
+        error?: { message?: string };
+        meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
+        feedback?: { observable: boolean; cue: string };
+      } | null;
+      if (!response.ok)
+        return { error: result?.error?.message ?? "Image analysis is unavailable." };
+      return { meal: result?.meal, feedback: result?.feedback };
+    } catch {
+      return { error: "Image analysis timed out or is unavailable. Please try again." };
+    }
   });

@@ -6,12 +6,9 @@
 // needs the web's shared API key.
 import type { DailyLog } from "@fitmentor/shared";
 
-const DEFAULT_API_URL =
-  "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws";
+const DEFAULT_API_URL = "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws";
 
-export const API_URL = (
-  import.meta.env.VITE_API_URL || DEFAULT_API_URL
-).replace(/\/+$/, "");
+export const API_URL = (import.meta.env.VITE_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 
 const TOKEN_KEY = "fitmentor.token.v1";
 
@@ -93,13 +90,11 @@ type RequestInitLite = {
   method?: string;
   body?: string;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 };
 
 /** Performs an authenticated request and returns the parsed JSON body. */
-export async function request<T>(
-  path: string,
-  init: RequestInitLite = {},
-): Promise<T> {
+export async function request<T>(path: string, init: RequestInitLite = {}): Promise<T> {
   const token = await getToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -110,6 +105,7 @@ export async function request<T>(
   const res = await fetch(`${API_URL}${path}`, {
     method: init.method ?? "GET",
     headers,
+    signal: init.signal,
     ...(init.body !== undefined ? { body: init.body } : {}),
   });
 
@@ -120,10 +116,7 @@ export async function request<T>(
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new ApiError(
-      res.status,
-      `API ${res.status}${text ? `: ${text.slice(0, 160)}` : ""}`,
-    );
+    throw new ApiError(res.status, `API ${res.status}${text ? `: ${text.slice(0, 160)}` : ""}`);
   }
 
   if (res.status === 204) return undefined as T;

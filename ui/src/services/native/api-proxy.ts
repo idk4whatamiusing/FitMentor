@@ -109,12 +109,20 @@ export async function reviewVision(opts: { data: VisionReview }): Promise<{
   meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
   feedback?: { observable: boolean; cue: string };
 }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 70_000);
   try {
     return await request("/v1/vision/review", {
       method: "POST",
       body: JSON.stringify(opts.data),
+      signal: controller.signal,
     });
-  } catch {
-    return { error: "Image analysis is unavailable." };
+  } catch (error) {
+    if (error instanceof ApiError && error.message.includes("Daily AI limit reached")) {
+      return { error: "Daily AI limit reached. Try again tomorrow." };
+    }
+    return { error: "Image analysis timed out or is unavailable. Please try again." };
+  } finally {
+    clearTimeout(timeout);
   }
 }
