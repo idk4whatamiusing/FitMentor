@@ -167,38 +167,37 @@ async fn ensure_plan(
     {
         return Ok(true);
     }
-    for _ in 0..3 {
-        let Some(plan) = call_ai_request(
-            state,
-            request.system,
-            &request.prompt,
-            request.max_tokens,
-            Duration::from_secs(20),
-        )
-        .await
-        .as_deref()
-        .and_then(parse_plan)
-        .map(&normalize)
-        .filter(|plan| usable_plan(table, plan)) else {
-            continue;
-        };
-        let id = Uuid::new_v4().to_string();
-        let insert = format!(
+    // The hourly scheduler will retry missing plans on its next run. Avoid
+    // spending the shared Workers AI allowance on three attempts at once.
+    let Some(plan) = call_ai_request(
+        state,
+        request.system,
+        &request.prompt,
+        request.max_tokens,
+        Duration::from_secs(20),
+    )
+    .await
+    .as_deref()
+    .and_then(parse_plan)
+    .map(&normalize)
+    .filter(|plan| usable_plan(table, plan)) else {
+        return Ok(false);
+    };
+    let id = Uuid::new_v4().to_string();
+    let insert = format!(
             "INSERT INTO {table} (id, user_id, date, plan) VALUES ($1, $2, $3, $4)
              ON CONFLICT (user_id, date) DO UPDATE SET plan = excluded.plan, updated_at = now()::text
              WHERE {table}.plan = $5"
         );
-        sqlx::query(sqlx::AssertSqlSafe(insert))
-            .bind(id)
-            .bind(user_id)
-            .bind(date)
-            .bind(plan.to_string())
-            .bind(old)
-            .execute(&state.pool)
-            .await?;
-        return Ok(true);
-    }
-    Ok(false)
+    sqlx::query(sqlx::AssertSqlSafe(insert))
+        .bind(id)
+        .bind(user_id)
+        .bind(date)
+        .bind(plan.to_string())
+        .bind(old)
+        .execute(&state.pool)
+        .await?;
+    Ok(true)
 }
 
 #[derive(sqlx::FromRow)]
@@ -228,7 +227,7 @@ async fn profile_for(state: &AppState, cf_sub: &str) -> Option<Profile> {
     .flatten()
 }
 
-/// Generate all six plans for one user.
+/// Generate the meal, workout, BMI, and sleep plans for one user.
 pub async fn run_for_user(state: &AppState, cf_sub: &str) {
     let Some(profile) = profile_for(state, cf_sub).await else {
         return;
@@ -278,18 +277,6 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
             table: "sleep_advice",
             system: "You are a sleep coach. Give 3 specific tips. Return ONLY a JSON array of strings.",
             prompt: format!("Goal: {goal}, experience: {exp}. Give general sleep advice for recovery."),
-            max_tokens: 1024,
-        },
-        PlanRequest {
-            table: "injury_advice",
-            system: "You are a physio therapist. Give general injury prevention advice. Return ONLY a JSON array of strings.",
-            prompt: format!("Experience: {exp}, Place: {place}, Goal: {goal}. Give 3 tips."),
-            max_tokens: 1024,
-        },
-        PlanRequest {
-            table: "form_advice",
-            system: "You are a strength coach. Give general exercise form advice. Return ONLY a JSON array of strings.",
-            prompt: format!("Experience: {exp}, Place: {place}, Goal: {goal}. Give 3 tips."),
             max_tokens: 1024,
         },
     ];

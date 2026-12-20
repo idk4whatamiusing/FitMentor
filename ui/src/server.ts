@@ -76,7 +76,7 @@ async function handleAiComplete(
       return new Response("ai binding unavailable", { status: 500 });
     }
     const rawResponse = await (ai as any).run(
-      images?.length ? "@cf/google/gemma-4-26b-a4b-it" : "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "@cf/google/gemma-4-26b-a4b-it",
       {
         messages: [
           { role: "system", content: system },
