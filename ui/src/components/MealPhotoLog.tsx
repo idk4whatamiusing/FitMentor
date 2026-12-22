@@ -283,9 +283,9 @@ export function MealPhotoLog({
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Take a clear photo of your plate or choose one. AI estimates the meal and macros; adjust
-        them before saving. A food-only image goes to OpenRouter and NVIDIA for analysis. NVIDIA
-        may retain it to improve its services, so keep people, names and other personal details out
-        of frame. Your meals and a small photo preview sync to your account.
+        them before saving. A food-only image goes through OpenRouter to NVIDIA or Google for
+        analysis. Providers may retain it, so keep people, names and other personal details out of
+        frame. Your meals and a small photo preview sync to your account.
       </p>
       <label className="mt-4 flex min-h-11 items-center gap-3 text-sm">
         <input

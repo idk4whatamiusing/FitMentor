@@ -76,8 +76,12 @@ fn provider_route(review: &Review) -> (Value, Value) {
         }
     ) {
         (
-            json!(["nvidia/nemotron-3.5-super-vl:free"]),
-            json!({ "allow_fallbacks": false }),
+            json!([
+                "nvidia/nemotron-3.5-super-vl:free",
+                "google/gemma-4-26b-a4b-it:free",
+                "google/gemma-4-31b-it:free"
+            ]),
+            json!({ "allow_fallbacks": true }),
         )
     } else {
         (
@@ -194,6 +198,12 @@ pub async fn analyze(
                 "Free image analysis is unavailable for this account.".into(),
             ));
         }
+        if status.is_server_error() {
+            return Err(ApiError::ServiceUnavailable(
+                "Free image analysis providers are temporarily unavailable. Try again later."
+                    .into(),
+            ));
+        }
         return Err(unavailable());
     }
     let response = response.json::<Value>().await.map_err(|_| unavailable())?;
@@ -281,5 +291,10 @@ mod tests {
             food_only_confirmed: true,
         });
         assert_eq!(models[0], "nvidia/nemotron-3.5-super-vl:free");
+        let choices = models.as_array().expect("free model list");
+        assert_eq!(choices.len(), 3);
+        assert!(choices
+            .iter()
+            .all(|model| model.as_str().is_some_and(|id| id.ends_with(":free"))));
     }
 }
