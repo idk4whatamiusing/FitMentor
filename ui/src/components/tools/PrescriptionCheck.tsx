@@ -99,7 +99,7 @@ export function PrescriptionCheck() {
       <h2 className="text-xl font-semibold">Prescription activity check</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Choose a clear photo, then ask AI to find activity instructions written on it. The image is
-        sent to Cloudflare Workers AI only when you press Analyze. FitMentor does not save the image
+        sent to Groq for analysis only when you press Analyze. FitMentor does not save the image
         or result.
       </p>
       <label htmlFor="prescription-image" className="mt-5 block text-sm font-semibold">

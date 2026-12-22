@@ -28,6 +28,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check Groq vision access
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          key = os.environ.get("GROQ_API_KEY", "")
+          if not key:
+              raise SystemExit("GROQ_API_KEY is missing")
+          request = urllib.request.Request(
+              "https://api.groq.com/openai/v1/models",
+              headers={"Authorization": "Bearer " + key},
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              models = json.load(response).get("data", [])
+          if not any(model.get("id") == "qwen/qwen3.8-27b" for model in models):
+              raise SystemExit("Groq vision model is unavailable for this key")
+          print("Groq vision model is available")
+          PY
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -66,6 +89,7 @@ jobs:
           TF_VAR_r2_region: ${{ secrets.R2_REGION }}
           TF_VAR_r2_host: ${{ secrets.R2_HOST }}
           TF_VAR_api_shared_secret: ${{ secrets.API_SHARED_SECRET }}
+          TF_VAR_groq_api_key: ${{ secrets.GROQ_API_KEY }}
           TF_VAR_polar_access_token: ${{ secrets.POLAR_ACCESS_TOKEN }}
           TF_VAR_polar_webhook_secret: ${{ secrets.POLAR_WEBHOOK_SECRET }}
           TF_VAR_jwt_secret: ${{ secrets.JWT_SECRET }}
