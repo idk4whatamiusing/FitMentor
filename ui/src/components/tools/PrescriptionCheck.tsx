@@ -59,6 +59,7 @@ export function PrescriptionCheck() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [consented, setConsented] = useState(false);
 
   useEffect(() => {
     if (!file) {
@@ -71,7 +72,7 @@ export function PrescriptionCheck() {
   }, [file]);
 
   async function analyze() {
-    if (!file || busy) return;
+    if (!file || busy || !consented) return;
     setBusy(true);
     setError("");
     setReview(null);
@@ -99,8 +100,8 @@ export function PrescriptionCheck() {
       <h2 className="text-xl font-semibold">Prescription activity check</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Choose a clear photo, then ask AI to find activity instructions written on it. The image is
-        sent to Groq for analysis only when you press Analyze. FitMentor does not save the image
-        or result.
+        sent to OpenRouter and Google only when you press Analyze. FitMentor does not save the image
+        or result. The provider may retain it, so cover names and other personal details first.
       </p>
       <label htmlFor="prescription-image" className="mt-5 block text-sm font-semibold">
         Prescription image
@@ -117,6 +118,7 @@ export function PrescriptionCheck() {
           setReview(null);
           setStatus("");
           setError("");
+          setConsented(false);
           if (!selected) return;
           if (!(selected.type.startsWith("image/") || /\.(heic|heif)$/i.test(selected.name))) {
             setError("Choose an image file.");
@@ -135,14 +137,26 @@ export function PrescriptionCheck() {
         />
       )}
       {file && (
-        <button
-          type="button"
-          onClick={() => void analyze()}
-          disabled={busy}
-          className="mt-4 min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
-        >
-          {busy ? "Analyzing…" : "Analyze activity instructions"}
-        </button>
+        <>
+          <label className="mt-4 flex min-h-11 items-center gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={consented}
+              onChange={(event) => setConsented(event.target.checked)}
+              disabled={busy}
+              className="size-5"
+            />
+            I agree to send this image to OpenRouter and Google for analysis.
+          </label>
+          <button
+            type="button"
+            onClick={() => void analyze()}
+            disabled={busy || !consented}
+            className="mt-4 min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
+          >
+            {busy ? "Analyzing…" : "Analyze activity instructions"}
+          </button>
+        </>
       )}
       {status && (
         <p role="status" className="mt-4 text-sm">

@@ -149,7 +149,7 @@ variable "ai_worker_url" {
   default = "https://fitmentor-ey9.pages.dev/api/ai/complete"
 }
 
-variable "groq_api_key" {
+variable "openrouter_api_key" {
   type      = string
   sensitive = true
   default   = ""
@@ -183,7 +183,7 @@ locals {
     R2_HOST                  = var.r2_host
     API_SHARED_SECRET        = var.api_shared_secret
     AI_WORKER_URL            = var.ai_worker_url
-    GROQ_API_KEY             = var.groq_api_key
+    OPENROUTER_API_KEY       = var.openrouter_api_key
     POLAR_ACCESS_TOKEN       = var.polar_access_token
     POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret
     POLAR_PREMIUM_PRODUCT_ID = var.polar_premium_product_id
