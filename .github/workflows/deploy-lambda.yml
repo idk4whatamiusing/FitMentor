@@ -48,13 +48,17 @@ jobs:
               json.load(response)
           with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=20) as response:
               models = json.load(response).get("data", [])
-          for model_id in ("google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free"):
+          for model_id in (
+              "google/gemma-4-26b-a4b-it:free",
+              "google/gemma-4-31b-it:free",
+              "nvidia/nemotron-3.5-super-vl:free",
+          ):
               model = next((item for item in models if item.get("id") == model_id), None)
               if not model or "image" not in model.get("architecture", {}).get("input_modalities", []):
                   raise SystemExit(f"Free OpenRouter vision model is unavailable: {model_id}")
               if model.get("pricing", {}).get("prompt") != "0" or model.get("pricing", {}).get("completion") != "0":
                   raise SystemExit(f"OpenRouter vision model is no longer free: {model_id}")
-          print("Two free OpenRouter vision models are available")
+          print("Three free OpenRouter vision models are available")
           PY
 
       - uses: dtolnay/rust-toolchain@stable

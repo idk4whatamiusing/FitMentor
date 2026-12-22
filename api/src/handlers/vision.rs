@@ -16,6 +16,8 @@ use crate::{
 pub enum Review {
     Meal {
         image: String,
+        #[serde(default)]
+        food_only_confirmed: bool,
     },
     Exercise {
         exercise: String,
@@ -63,6 +65,31 @@ fn valid_prescription(review: &PrescriptionReview) -> bool {
             || (review.activity_instructions.is_empty() && review.follow_up.is_none()))
 }
 
+fn provider_route(review: &Review) -> (Value, Value) {
+    // NVIDIA's free endpoint forbids personal or confidential data. Only use it
+    // for a plate-only photo after the user explicitly confirms that condition.
+    if matches!(
+        review,
+        Review::Meal {
+            food_only_confirmed: true,
+            ..
+        }
+    ) {
+        (
+            json!(["nvidia/nemotron-3.5-super-vl:free"]),
+            json!({ "allow_fallbacks": false }),
+        )
+    } else {
+        (
+            json!([
+                "google/gemma-4-26b-a4b-it:free",
+                "google/gemma-4-31b-it:free"
+            ]),
+            json!({ "data_collection": "deny" }),
+        )
+    }
+}
+
 pub async fn analyze(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -73,8 +100,9 @@ pub async fn analyze(
     let unavailable = || ApiError::Internal("Image analysis is unavailable.".into());
     let is_meal = matches!(&review, Review::Meal { .. });
     let is_prescription = matches!(&review, Review::Prescription { .. });
+    let (models, provider) = provider_route(&review);
     let (prompt, images) = match review {
-        Review::Meal { image } => (
+        Review::Meal { image, .. } => (
             "Estimate visible food and portion sizes. Return JSON with name, calories (kcal), protein, carbs and fat (grams), all numeric values whole numbers. Return {} when no food is identifiable.".into(),
             vec![image],
         ),
@@ -132,16 +160,13 @@ pub async fn analyze(
         .post("https://openrouter.ai/api/v1/chat/completions")
         .bearer_auth(&state.config.openrouter_api_key)
         .json(&json!({
-            "models": [
-                "google/gemma-4-26b-a4b-it:free",
-                "google/gemma-4-31b-it:free"
-            ],
+            "models": models,
             "messages": [
                 { "role": "system", "content": system },
                 { "role": "user", "content": content }
             ],
             "response_format": { "type": "json_object" },
-            "provider": { "data_collection": "deny" },
+            "provider": provider,
             "temperature": 0,
             "max_tokens": if is_prescription { 600 } else { 400 },
         }));
@@ -215,7 +240,7 @@ pub async fn analyze(
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_prescription, PrescriptionReview};
+    use super::{provider_route, valid_prescription, PrescriptionReview, Review};
 
     #[test]
     fn unreadable_prescription_cannot_claim_activity_instructions() {
@@ -229,5 +254,32 @@ mod tests {
             activity_instructions: vec![],
             follow_up: None,
         }));
+    }
+
+    #[test]
+    fn personal_images_never_route_to_the_food_only_provider() {
+        let checks = [
+            Review::Meal {
+                image: String::new(),
+                food_only_confirmed: false,
+            },
+            Review::Exercise {
+                exercise: "squat".into(),
+                frames: vec![],
+            },
+            Review::Prescription {
+                image: String::new(),
+            },
+        ];
+        for review in &checks {
+            let (models, provider) = provider_route(review);
+            assert!(!models.to_string().contains("nvidia"));
+            assert_eq!(provider["data_collection"], "deny");
+        }
+        let (models, _) = provider_route(&Review::Meal {
+            image: String::new(),
+            food_only_confirmed: true,
+        });
+        assert_eq!(models[0], "nvidia/nemotron-3.5-super-vl:free");
     }
 }

@@ -128,6 +128,7 @@ export function MealPhotoLog({
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [analysisFailed, setAnalysisFailed] = useState(false);
+  const [foodOnlyConfirmed, setFoodOnlyConfirmed] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
@@ -176,6 +177,8 @@ export function MealPhotoLog({
   }, [account]);
 
   async function scan(file: File) {
+    const confirmed = foodOnlyConfirmed;
+    setFoodOnlyConfirmed(false);
     setBusy(true);
     setDraft(null);
     setPhoto(null);
@@ -184,7 +187,9 @@ export function MealPhotoLog({
     try {
       const prepared = await preparePhoto(file);
       setPhoto(prepared);
-      const result = await reviewVision({ data: { kind: "meal", image: prepared.image } });
+      const result = await reviewVision({
+        data: { kind: "meal", image: prepared.image, food_only_confirmed: confirmed },
+      });
       if (!isMeal(result.meal)) {
         setStatus(result.error ?? "Couldn’t estimate this meal. Try a clearer photo.");
         setAnalysisFailed(true);
@@ -278,9 +283,20 @@ export function MealPhotoLog({
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Take a clear photo of your plate or choose one. AI estimates the meal and macros; adjust
-        them before saving. The image goes to OpenRouter and Google for analysis and may be retained
-        by the provider. Your meals and a small photo preview sync to your account.
+        them before saving. A food-only image goes to OpenRouter and NVIDIA for analysis. NVIDIA
+        may retain it to improve its services, so keep people, names and other personal details out
+        of frame. Your meals and a small photo preview sync to your account.
       </p>
+      <label className="mt-4 flex min-h-11 items-center gap-3 text-sm">
+        <input
+          type="checkbox"
+          checked={foodOnlyConfirmed}
+          onChange={(event) => setFoodOnlyConfirmed(event.target.checked)}
+          disabled={busy || saving}
+          className="size-5"
+        />
+        This photo shows food only and contains no personal information.
+      </label>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(
           [
@@ -299,7 +315,7 @@ export function MealPhotoLog({
               type="file"
               accept="image/*"
               capture={capture}
-              disabled={busy || saving}
+              disabled={busy || saving || !foodOnlyConfirmed}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 if (file) void scan(file);

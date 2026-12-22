@@ -103,7 +103,7 @@ export async function proxyMealPlan(): Promise<unknown> {
 }
 
 type VisionReview =
-  | { kind: "meal"; image: string }
+  | { kind: "meal"; image: string; food_only_confirmed?: boolean }
   | { kind: "exercise"; exercise: string; frames: string[] }
   | { kind: "prescription"; image: string };
 

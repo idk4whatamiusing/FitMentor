@@ -208,7 +208,7 @@ export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () 
 });
 
 export type VisionReview =
-  | { kind: "meal"; image: string }
+  | { kind: "meal"; image: string; food_only_confirmed?: boolean }
   | { kind: "exercise"; exercise: string; frames: string[] }
   | { kind: "prescription"; image: string };
 
