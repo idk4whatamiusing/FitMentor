@@ -278,7 +278,8 @@ export function MealPhotoLog({
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Take a clear photo of your plate or choose one. AI estimates the meal and macros; adjust
-        them before saving. Your meals and a small photo preview sync to your account.
+        them before saving. The image goes to OpenRouter and Google for analysis and may be retained
+        by the provider. Your meals and a small photo preview sync to your account.
       </p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(

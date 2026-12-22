@@ -156,6 +156,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
       <h2 className="text-lg font-semibold">Exercise form check</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         Keep your full body in frame. Use the live camera or upload a short clip for feedback.
+        Sampled frames go to OpenRouter and Google and may be retained by the provider.
       </p>
       <label className="mt-4 grid gap-1 text-sm">
         Exercise
