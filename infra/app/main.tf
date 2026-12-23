@@ -25,33 +25,10 @@ variable "aws_region" {
   default = "ap-south-1"
 }
 
-variable "r2_bucket" {
+variable "media_bucket_name" {
   type        = string
-  description = "Private R2 bucket for community media. Empty disables uploads."
-  default     = ""
-}
-
-variable "r2_access_key_id" {
-  type      = string
-  sensitive = true
-  default   = ""
-}
-
-variable "r2_secret_access_key" {
-  type      = string
-  sensitive = true
-  default   = ""
-}
-
-variable "r2_region" {
-  type    = string
-  default = "auto"
-}
-
-variable "r2_host" {
-  type        = string
-  description = "S3 endpoint, for example https://<account>.r2.cloudflarestorage.com"
-  default     = ""
+  description = "Private S3 bucket for community media."
+  default     = "fitmentor-media-836090573337"
 }
 
 variable "api_shared_secret" {
@@ -182,11 +159,8 @@ locals {
   environment = {
     RUST_LOG                 = "info"
     DYNAMODB_TABLE           = aws_dynamodb_table.app_data.name
-    R2_BUCKET                = var.r2_bucket
-    R2_ACCESS_KEY_ID         = var.r2_access_key_id
-    R2_SECRET_ACCESS_KEY     = var.r2_secret_access_key
-    R2_REGION                = var.r2_region
-    R2_HOST                  = var.r2_host
+    MEDIA_BUCKET             = aws_s3_bucket.media.id
+    MEDIA_REGION             = var.aws_region
     API_SHARED_SECRET        = var.api_shared_secret
     AI_WORKER_URL            = var.ai_worker_url
     AI_VISION_URL            = var.ai_vision_url

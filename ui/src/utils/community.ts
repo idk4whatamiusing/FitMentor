@@ -293,7 +293,7 @@ function probeVideoUrl(
  * Bytes go straight to the private bucket through a presigned PUT URL; the
  * API only ever receives the object key and canonical metadata.
  */
-export async function uploadToR2(file: File): Promise<UploadedMedia> {
+export async function uploadMedia(file: File): Promise<UploadedMedia> {
   const kind = kindFor(file.type);
   if (!kind) throw new Error("Choose an image, audio, or video file.");
 
@@ -426,7 +426,7 @@ async function removeCacheFile(name: string): Promise<void> {
  * If that read fails, the original bytes are uploaded and the server enforces
  * the 8 MB limit.
  */
-export async function uploadNativeToR2(file: PickedMedia): Promise<UploadedMedia> {
+export async function uploadNativeMedia(file: PickedMedia): Promise<UploadedMedia> {
   const kind = kindFor(file.mimeType);
   if (!kind) throw new Error("Choose an image, audio, or video file.");
 

@@ -1,8 +1,9 @@
-//! Private Cloudflare R2 media.
+//! Private AWS S3 media.
 //!
 //! The API never proxies bytes: it issues short-lived presigned PUT URLs,
-//! stores object keys, and signs GET URLs when posts are serialized. Bucket
-//! credentials live only in the API environment.
+//! stores object keys, and signs GET URLs when posts are serialized. The
+//! Lambda execution role supplies temporary S3 credentials through the AWS
+//! environment variables, so no long-lived bucket keys are stored.
 
 use chrono::Utc;
 use hmac::{Hmac, Mac};
@@ -22,41 +23,58 @@ pub const TOTAL_STORAGE_BYTES: i64 = 1024 * 1024 * 1024;
 pub const PUT_TTL_SECONDS: u64 = 900;
 pub const GET_TTL_SECONDS: u64 = 3600;
 
-/// A configured private R2 bucket.
+/// A configured private S3 bucket.
 #[derive(Clone)]
-pub struct R2 {
+pub struct MediaStore {
     bucket: String,
     access_key: String,
     secret_key: String,
+    session_token: Option<String>,
     region: String,
-    host: String,
 }
 
-impl R2 {
-    /// Returns `None` until the bucket and S3 credentials are configured.
+impl MediaStore {
+    /// Returns `None` until the bucket and AWS credentials are configured.
     pub fn from_config(config: &Config) -> Option<Self> {
-        let bucket = config.r2_bucket.trim();
-        let access_key = config.r2_access_key_id.trim();
-        let secret_key = config.r2_secret_access_key.trim();
-        let raw_host = config.r2_host.trim().trim_end_matches('/');
-        let host = raw_host
-            .strip_prefix("https://")
-            .or_else(|| raw_host.strip_prefix("http://"))
-            .unwrap_or(raw_host);
-        if bucket.is_empty() || access_key.is_empty() || secret_key.is_empty() || host.is_empty() {
+        let bucket = config.media_bucket.trim();
+        let region = config.media_region.trim();
+        let access_key = std::env::var("AWS_ACCESS_KEY_ID").unwrap_or_default();
+        let secret_key = std::env::var("AWS_SECRET_ACCESS_KEY").unwrap_or_default();
+        let session_token = std::env::var("AWS_SESSION_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        Self::new(
+            bucket,
+            region,
+            access_key.trim(),
+            secret_key.trim(),
+            session_token,
+        )
+    }
+
+    fn new(
+        bucket: &str,
+        region: &str,
+        access_key: &str,
+        secret_key: &str,
+        session_token: Option<String>,
+    ) -> Option<Self> {
+        if bucket.is_empty() || region.is_empty() || access_key.is_empty() || secret_key.is_empty()
+        {
             return None;
         }
-        let region = match config.r2_region.trim() {
-            "" => "auto".to_string(),
-            value => value.to_string(),
-        };
         Some(Self {
             bucket: bucket.to_string(),
             access_key: access_key.to_string(),
             secret_key: secret_key.to_string(),
-            region,
-            host: host.to_string(),
+            session_token,
+            region: region.to_string(),
         })
+    }
+
+    fn host(&self) -> String {
+        format!("{}.s3.{}.amazonaws.com", self.bucket, self.region)
     }
 
     pub fn presign_put(&self, key: &str, content_type: &str, expires: u64) -> String {
@@ -92,21 +110,31 @@ impl R2 {
         let date = now.format("%Y%m%d").to_string();
         let scope = format!("{date}/{}/s3/aws4_request", self.region);
         let credential = format!("{}/{}", self.access_key, scope);
-        let canonical_uri = format!("/{}/{}", self.bucket, encode_path(key));
+        let host = self.host();
+        let canonical_uri = format!("/{}", encode_path(key));
         let signed_headers = match content_type {
             Some(_) => "content-type;host",
             None => "host",
         };
-        let canonical_query = format!(
-            "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={}&X-Amz-Date={}&X-Amz-Expires={}&X-Amz-SignedHeaders={}",
-            encode_query(&credential),
-            amz_date,
-            expires,
-            encode_query(signed_headers)
-        );
+        let mut params: Vec<(&str, String)> = vec![
+            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_string()),
+            ("X-Amz-Credential", credential),
+            ("X-Amz-Date", amz_date.clone()),
+            ("X-Amz-Expires", expires.to_string()),
+        ];
+        if let Some(token) = &self.session_token {
+            params.push(("X-Amz-Security-Token", token.clone()));
+        }
+        params.push(("X-Amz-SignedHeaders", signed_headers.to_string()));
+        params.sort_by(|a, b| a.0.cmp(b.0));
+        let canonical_query = params
+            .iter()
+            .map(|(name, value)| format!("{}={}", encode_query(name), encode_query(value)))
+            .collect::<Vec<_>>()
+            .join("&");
         let canonical_headers = match content_type {
-            Some(value) => format!("content-type:{}\nhost:{}\n", value.trim(), self.host),
-            None => format!("host:{}\n", self.host),
+            Some(value) => format!("content-type:{}\nhost:{host}\n", value.trim()),
+            None => format!("host:{host}\n"),
         };
         let canonical_request = format!(
             "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
@@ -117,10 +145,7 @@ impl R2 {
         );
         let signing_key = signing_key(&self.secret_key, &date, &self.region);
         let signature = hex::encode(hmac(&signing_key, string_to_sign.as_bytes()));
-        format!(
-            "https://{}{}?{}&X-Amz-Signature={signature}",
-            self.host, canonical_uri, canonical_query
-        )
+        format!("https://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}")
     }
 }
 
@@ -233,13 +258,13 @@ pub fn validate_upload(
 /// Stored bodies contain object keys only. Signing at serialization time means
 /// URLs expire even when a post is cached or reshared.
 pub fn sign_response(value: &mut Value, config: &Config) {
-    let Some(store) = R2::from_config(config) else {
+    let Some(store) = MediaStore::from_config(config) else {
         return;
     };
     sign_node(value, &store);
 }
 
-fn sign_node(node: &mut Value, store: &R2) {
+fn sign_node(node: &mut Value, store: &MediaStore) {
     match node {
         Value::Object(map) => {
             if let Some(Value::Object(body)) = map.get_mut("body") {
@@ -278,12 +303,12 @@ pub struct CleanupReport {
 }
 
 /// DynamoDB equivalent of orphaned upload cleanup. The payload comparison
-/// prevents deleting a row that was claimed while the R2 request was running.
+/// prevents deleting a row that was claimed while the S3 request was running.
 pub async fn cleanup_dynamo(
     dynamo: &crate::dynamo::DynamoStore,
     config: &Config,
 ) -> Result<CleanupReport, String> {
-    let Some(store) = R2::from_config(config) else {
+    let Some(store) = MediaStore::from_config(config) else {
         return Ok(CleanupReport {
             skipped: true,
             ..CleanupReport::default()
@@ -328,7 +353,7 @@ pub async fn cleanup_dynamo(
                 report.purged += 1;
             }
             Err(error) => {
-                tracing::warn!(%error, %key, "failed to delete orphaned R2 object");
+                tracing::warn!(%error, %key, "failed to delete orphaned media object");
                 report.failed += 1;
             }
         }
@@ -349,21 +374,33 @@ mod tests {
     }
 
     #[test]
-    fn delete_urls_are_signed_for_delete() {
-        let r2 = R2 {
-            bucket: "bucket".into(),
-            access_key: "key".into(),
-            secret_key: "secret".into(),
-            region: "auto".into(),
-            host: "example.r2.cloudflarestorage.com".into(),
-        };
-        let get = r2.presign_get("u/a/file.webp", GET_TTL_SECONDS);
-        let delete = r2.presign_delete("u/a/file.webp", PUT_TTL_SECONDS);
-        assert!(
-            delete.starts_with("https://example.r2.cloudflarestorage.com/bucket/u/a/file.webp?")
-        );
+    fn signed_urls_use_s3_virtual_hosts_and_session_tokens() {
+        let store = MediaStore::new(
+            "fitmentor-media-test",
+            "ap-south-1",
+            "ASIAEXAMPLE",
+            "secret",
+            Some("session-token".into()),
+        )
+        .expect("store");
+        let get = store.presign_get("u/a/file.webp", GET_TTL_SECONDS);
+        let delete = store.presign_delete("u/a/file.webp", PUT_TTL_SECONDS);
+        let put = store.presign_put("u/a/file.webp", "image/webp", PUT_TTL_SECONDS);
+        assert!(delete.starts_with(
+            "https://fitmentor-media-test.s3.ap-south-1.amazonaws.com/u/a/file.webp?"
+        ));
         assert!(delete.contains("X-Amz-Signature="));
+        assert!(delete.contains("X-Amz-Security-Token=session-token"));
+        assert!(put.contains("X-Amz-SignedHeaders=content-type%3Bhost"));
         assert_ne!(get, delete);
+        assert_ne!(put, get);
+    }
+
+    #[test]
+    fn unconfigured_media_returns_none() {
+        assert!(MediaStore::new("", "ap-south-1", "key", "secret", None).is_none());
+        assert!(MediaStore::new("bucket", "", "key", "secret", None).is_none());
+        assert!(MediaStore::new("bucket", "ap-south-1", "", "secret", None).is_none());
     }
 
     #[test]

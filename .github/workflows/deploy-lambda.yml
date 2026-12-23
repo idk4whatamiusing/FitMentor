@@ -72,9 +72,12 @@ jobs:
 
       - name: Install Zig
         run: |
-          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
+          python3 -m pip install --quiet --no-cache-dir --target "$RUNNER_TEMP/zig-pkg" ziglang==0.13.0
+          mkdir -p "$RUNNER_TEMP/zig-bin"
+          printf '#!/bin/sh\nexec "%s/zig-pkg/ziglang/zig" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/zig-bin/zig"
+          chmod +x "$RUNNER_TEMP/zig-bin/zig"
+          echo "$RUNNER_TEMP/zig-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/zig-bin/zig" version
 
       - name: Build Lambda packages
         working-directory: api
@@ -93,11 +96,6 @@ jobs:
       - name: Terraform apply
         working-directory: infra/app
         env:
-          TF_VAR_r2_bucket: ${{ secrets.R2_BUCKET }}
-          TF_VAR_r2_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          TF_VAR_r2_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          TF_VAR_r2_region: ${{ secrets.R2_REGION }}
-          TF_VAR_r2_host: ${{ secrets.R2_HOST }}
           TF_VAR_api_shared_secret: ${{ secrets.API_SHARED_SECRET }}
           TF_VAR_openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           TF_VAR_polar_access_token: ${{ secrets.POLAR_ACCESS_TOKEN }}

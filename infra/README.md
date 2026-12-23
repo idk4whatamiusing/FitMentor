@@ -46,44 +46,20 @@ On push to `main`, `.github/workflows/deploy-lambda.yml` does both steps via
 GitHub OIDC (no long-lived AWS keys). Preserve all other live environment
 values when applying Terraform manually.
 
-## Community media (Cloudflare R2)
+## Community media (private AWS S3)
 
-Media is stored in a private R2 bucket and uploaded directly from the client
-with presigned PUT URLs. The API only stores object keys and signs GET URLs
-when posts are read.
+Media is stored in the private `fitmentor-media-836090573337` S3 bucket,
+managed by `infra/app/media.tf` (block public access, SSE-S3, TLS-only policy,
+and CORS for the web/Capacitor origins). Clients upload directly with
+short-lived presigned PUT URLs and read posts through signed GET URLs. The API
+only stores object keys; the Lambda execution role has object-level
+get/put/delete permission and no long-lived bucket keys are needed.
 
-1. Create a private bucket and an R2 API token with **Object Read & Write**
-   for that bucket.
-2. Allow the web and Capacitor origins to PUT:
-
-   ```json
-   [
-     {
-       "AllowedOrigins": [
-         "https://fitmentor-ey9.pages.dev",
-         "http://localhost:5173",
-         "https://localhost",
-         "capacitor://localhost"
-       ],
-       "AllowedMethods": ["GET", "HEAD", "PUT"],
-       "AllowedHeaders": ["Content-Type"],
-       "MaxAgeSeconds": 3600
-     }
-   ]
-   ```
-
-3. Add GitHub Actions secrets:
-
-   ```
-   R2_BUCKET
-   R2_ACCESS_KEY_ID
-   R2_SECRET_ACCESS_KEY
-   R2_REGION=auto
-   R2_HOST=https://<account-id>.r2.cloudflarestorage.com
-   ```
-
-   With no bucket configured, `requestUploadUrl` returns `media_not_configured`
-   and the rest of the app keeps working.
+Terraform sets `MEDIA_BUCKET` and `MEDIA_REGION` on the Lambda functions and
+attaches the S3 policy to the execution role. With no bucket configured,
+`requestUploadUrl` returns `media_not_configured` and the rest of the app keeps
+working. Apply `infra/bootstrap` once after changing deploy-role permissions so
+GitHub Actions can manage the media bucket.
 
 ## Cloudflare Pages settings
 
@@ -117,14 +93,12 @@ Pages; no frontend code changes are needed.
   false) before live payments can complete.
 - Community is live: feed, posts, likes, replies, reshares, notifications,
   search, reports, and blocks.
-- Remaining cleanup: rotate retired credentials, enable MFA on the AWS
-  root/admin account, and finish the native app visual redesign.
 
 ## Notes
 
 - Lambda uses `x86_64` + `provided.al2023`; the package is a single `bootstrap`
   binary.
-- No VPC/NAT: Lambda reaches DynamoDB, R2, Polar, and the AI gateway over
+- No VPC/NAT: Lambda reaches DynamoDB, S3, Polar, and the AI gateway over
   public AWS/HTTPS endpoints.
 - Planner checks for missing daily plans hourly at :30 UTC via EventBridge
   Scheduler. AI calls go through the Pages Workers AI gateway.

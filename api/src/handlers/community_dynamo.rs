@@ -334,7 +334,7 @@ async fn request_upload(
     user_id: &str,
     vars: &Value,
 ) -> Result<Value, String> {
-    let Some(r2) = media::R2::from_config(config) else {
+    let Some(bucket) = media::MediaStore::from_config(config) else {
         return Err("media_not_configured".into());
     };
     let content_type = arg(vars, "contentType").trim().to_ascii_lowercase();
@@ -381,7 +381,7 @@ async fn request_upload(
     )
     .await?;
     Ok(
-        json!({"requestUploadUrl": { "uploadUrl": r2.presign_put(&key,&content_type,media::PUT_TTL_SECONDS),
+        json!({"requestUploadUrl": { "uploadUrl": bucket.presign_put(&key,&content_type,media::PUT_TTL_SECONDS),
         "key": key, "kind": kind, "expiresIn": media::PUT_TTL_SECONDS,
         "headers": {"Content-Type": content_type} }}),
     )

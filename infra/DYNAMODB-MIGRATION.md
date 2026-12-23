@@ -14,7 +14,8 @@ The table was populated from the legacy managed Postgres database before it
 was decommissioned in December 2026. There is no vector index and no
 SQL database fallback: coach recall uses bounded keyword and recent-message
 lookups over the stored messages. Photos and videos remain in
-Cloudflare R2, since DynamoDB has a 400 KB item limit.
+the private S3 bucket `fitmentor-media-836090573337`, since DynamoDB has a
+400 KB item limit.
 
 ## Code and access
 

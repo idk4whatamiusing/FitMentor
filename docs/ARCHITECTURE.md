@@ -13,7 +13,7 @@ Cloudflare Pages (TanStack Start UI, OAuth sessions, Workers AI gateway)
 Lambda Function URL  ->  fitmentor-api (Rust / Axum / provided.al2023)
                               |
                               +-> DynamoDB table fitmentor-data-v1 (ap-south-1)
-                              +-> Cloudflare R2 (private community media, presigned URLs)
+                              +-> AWS S3 (private community media, presigned URLs)
                               +-> Polar.sh API + webhooks
                               +-> AI gateway (Pages /api/ai/complete, OpenRouter vision)
 
@@ -29,7 +29,7 @@ EventBridge Scheduler (hourly at :30 UTC) -> fitmentor-planner (Rust Lambda)
 | API Lambda | `api/src/bin/api.rs` | Axum router in `api/src/app.rs`, 256 MB, function URL auth `NONE` (app-level auth) |
 | Planner Lambda | `api/src/bin/planner.rs` | Hourly EventBridge Scheduler target; generates missing daily plans and runs orphaned-media cleanup at 00:xx UTC |
 | DynamoDB | `infra/app/dynamodb.tf` | Single table `fitmentor-data-v1`, provisioned 5 RCU / 5 WCU, SSE enabled, TTL enabled |
-| Terraform | `infra/app/` | Lambda functions, role, function URL, scheduler, log groups, DynamoDB table |
+| Terraform | `infra/app/` | Lambda functions, role, function URL, scheduler, log groups, DynamoDB table, S3 media bucket |
 | Bootstrap | `infra/bootstrap/` | S3 state bucket, lock table, GitHub OIDC deploy role |
 | CI/CD | `.github/workflows/deploy-lambda.yml` | Builds both Lambda zips with `cargo lambda` and applies Terraform via GitHub OIDC on push to `main` |
 
@@ -58,8 +58,9 @@ Domain helpers live in `api/src/dynamo_user.rs`, `dynamo_logs.rs`,
 - media-upload metadata
 - community posts, likes, notifications, reports, and blocks
 
-Community media bytes live in a private Cloudflare R2 bucket; the API stores
-object keys and signs GET/PUT URLs with S3 SigV4.
+Community media bytes live in a private AWS S3 bucket (`fitmentor-media-*`);
+the API stores object keys and signs GET/PUT URLs with S3 SigV4 using the
+Lambda execution role's temporary credentials.
 
 ## Authentication
 
@@ -123,8 +124,7 @@ DynamoDB and guarded by a unique `POLAR#SUB#<id>` lookup item.
 ## Environment variables
 
 Lambda environment (see `infra/app/main.tf`): `RUST_LOG`, `DYNAMODB_TABLE`,
-`R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_REGION`,
-`R2_HOST`, `API_SHARED_SECRET`, `AI_WORKER_URL`, `AI_VISION_URL`,
+`MEDIA_BUCKET`, `MEDIA_REGION`, `API_SHARED_SECRET`, `AI_WORKER_URL`, `AI_VISION_URL`,
 `AI_SHARED_SECRET`, `OPENROUTER_API_KEY`, `POLAR_ACCESS_TOKEN`,
 `POLAR_WEBHOOK_SECRET`, `POLAR_PREMIUM_PRODUCT_ID`, `POLAR_PREMIUM_PRICE_ID`,
 `POLAR_PRO_PRODUCT_ID`, `POLAR_PRO_PRICE_ID`, `POLAR_API_BASE`, `APP_URL`,
@@ -168,7 +168,7 @@ api/
     db.rs           # timestamp helpers
     dynamo*.rs      # DynamoDB store + domain helpers
     memory.rs       # coach long-term memory
-    media.rs        # R2 presigning + media validation/cleanup
+    media.rs        # S3 presigning + media validation/cleanup
     milestones.rs   # streak/workout/logged-day awards
   tests/            # ignored live DynamoDB tests
 infra/

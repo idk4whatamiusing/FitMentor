@@ -1,4 +1,4 @@
-//! Account-owned meal entries with private R2 photos.
+//! Account-owned meal entries with private S3 photos.
 
 use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
 use axum::body::Bytes;

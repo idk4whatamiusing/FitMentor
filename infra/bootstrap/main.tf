@@ -128,6 +128,24 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid = "ApplicationMediaBucket"
+    actions = [
+      "s3:CreateBucket",
+      "s3:DeleteBucket",
+      "s3:ListBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:GetBucket*",
+      "s3:PutBucket*",
+      "s3:GetEncryptionConfiguration",
+      "s3:PutEncryptionConfiguration",
+    ]
+    resources = [
+      "arn:aws:s3:::fitmentor-media-*",
+      "arn:aws:s3:::fitmentor-media-*/*",
+    ]
+  }
+
+  statement {
     sid       = "TerraformLock"
     actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:DescribeTable"]
     resources = [aws_dynamodb_table.lock.arn]

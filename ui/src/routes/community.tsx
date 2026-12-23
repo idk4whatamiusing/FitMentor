@@ -140,10 +140,10 @@ function CommunityPage() {
     }
     setUploading(true);
     try {
-      const { uploadToR2 } = await import("@/utils/community");
+      const { uploadMedia } = await import("@/utils/community");
       const uploaded: UploadedMedia[] = [];
       for (const file of Array.from(files).slice(0, remaining)) {
-        uploaded.push(await uploadToR2(file));
+        uploaded.push(await uploadMedia(file));
       }
       acceptAttachments(uploaded);
     } catch (error) {
@@ -174,7 +174,7 @@ function CommunityPage() {
     }
     setUploading(true);
     try {
-      const { pickNativeMedia, uploadNativeToR2 } = await import("@/utils/community");
+      const { pickNativeMedia, uploadNativeMedia } = await import("@/utils/community");
       const picked = await pickNativeMedia();
       if (picked.length === 0) return;
       if (picked.length > remaining) {
@@ -182,7 +182,7 @@ function CommunityPage() {
       }
       const uploaded: UploadedMedia[] = [];
       for (const file of picked.slice(0, remaining)) {
-        uploaded.push(await uploadNativeToR2(file));
+        uploaded.push(await uploadNativeMedia(file));
       }
       if (uploaded.length > 0) acceptAttachments(uploaded);
     } catch (error) {
