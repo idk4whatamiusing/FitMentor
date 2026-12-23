@@ -1,0 +1,58 @@
+name: Temp CF probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Probe R2 access
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+
+          token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          print("token present:", bool(token), "account present:", bool(account))
+
+          def call(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(
+                  "https://api.cloudflare.com/client/v4" + path,
+                  method=method,
+                  data=data,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Content-Type": "application/json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      payload = json.load(resp)
+                      return resp.status, payload.get("success"), payload.get("errors"), payload.get("result")
+              except urllib.error.HTTPError as error:
+                  try:
+                      payload = json.loads(error.read())
+                  except Exception:
+                      payload = {}
+                  return error.code, payload.get("success"), payload.get("errors"), None
+
+          for path in ["/user/tokens/verify", f"/accounts/{account}/r2/buckets"]:
+              status, success, errors, result = call("GET", path)
+              codes = [e.get("code") for e in (errors or [])]
+              summary = result if path.endswith("verify") else (len(result.get("buckets", [])) if isinstance(result, dict) else None)
+              print(path, status, success, codes, summary)
+
+          status, success, errors, result = call("POST", f"/accounts/{account}/r2/buckets", {"name": "fitmentor-media"})
+          codes = [e.get("code") for e in (errors or [])]
+          print("create bucket", status, success, codes, list(result.keys()) if isinstance(result, dict) else None)
+
+          for path in [f"/accounts/{account}/tokens/permission_groups", "/user/tokens/permission_groups"]:
+              status, success, errors, result = call("GET", path)
+              codes = [e.get("code") for e in (errors or [])]
+              print(path, status, success, codes, len(result) if isinstance(result, list) else None)
+          PY
