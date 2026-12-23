@@ -145,7 +145,8 @@ Lambda environment (see `infra/app/main.tf`): `RUST_LOG`, `DYNAMODB_TABLE`,
 `GOOGLE_WEB_REDIRECT_URI`, `GOOGLE_TOKENINFO_URL`.
 
 Cloudflare Pages environment: `API_URL`, `API_SHARED_SECRET`, `APP_URL`, plus
-OAuth session settings.
+OAuth session settings. See [SECURITY.md](SECURITY.md) for credential storage
+and the credential-hygiene audit.
 
 ## Local development and checks
 
@@ -187,6 +188,6 @@ infra/
   bootstrap/        # Terraform state bucket/lock + GitHub OIDC role
   app/              # Lambda, DynamoDB, scheduler, IAM, logs
 ui/                 # TanStack Start app + Capacitor Android/Tauri shells
-docs/               # architecture reference (this file)
+docs/               # architecture and security references
 scripts/            # design tokens, narration/video helpers
 ```
