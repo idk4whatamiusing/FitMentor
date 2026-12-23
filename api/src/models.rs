@@ -12,7 +12,7 @@ pub struct UserRow {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, sqlx::FromRow)]
 pub struct ProfileRow {
     pub id: String,
     pub user_id: String,

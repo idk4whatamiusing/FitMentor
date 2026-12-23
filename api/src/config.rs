@@ -5,9 +5,12 @@ use std::env;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
+    pub database_backend: String,
+    pub dynamodb_table: String,
     pub api_shared_secret: String,
+    pub ai_shared_secret: String,
     pub ai_worker_url: String,
-    pub ai_embed_url: String,
+    pub ai_vision_url: String,
     pub openrouter_api_key: String,
     pub polar_access_token: String,
     pub polar_webhook_secret: String,
@@ -34,8 +37,14 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let database_url =
-            env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_string())?;
+        let database_backend = env::var("DATABASE_BACKEND").unwrap_or_else(|_| "neon".to_string());
+        if database_backend != "neon" && database_backend != "dynamodb" {
+            return Err("DATABASE_BACKEND must be neon or dynamodb".into());
+        }
+        let database_url = env::var("DATABASE_URL").unwrap_or_default();
+        if database_backend == "neon" && database_url.is_empty() {
+            return Err("DATABASE_URL is not set".into());
+        }
 
         let google_web_client_id = env::var("GOOGLE_WEB_CLIENT_ID").unwrap_or_default();
         let mut google_client_ids: Vec<String> = env::var("GOOGLE_CLIENT_IDS")
@@ -52,21 +61,17 @@ impl Config {
         }
 
         let ai_worker_url = env::var("AI_WORKER_URL").unwrap_or_default();
-        // The worker exposes `/api/ai/complete` and `/api/ai/embed` side by side.
-        // Derive the sibling route so existing deployments need no new variable.
-        let ai_embed_url = env::var("AI_EMBED_URL").unwrap_or_else(|_| {
-            let base = ai_worker_url.trim().trim_end_matches('/');
-            match base.strip_suffix("/complete") {
-                Some(prefix) => format!("{prefix}/embed"),
-                None => String::new(),
-            }
-        });
-
+        let api_shared_secret = env::var("API_SHARED_SECRET").unwrap_or_default();
         Ok(Self {
             database_url,
-            api_shared_secret: env::var("API_SHARED_SECRET").unwrap_or_default(),
+            database_backend,
+            dynamodb_table: env::var("DYNAMODB_TABLE").unwrap_or_default(),
+            ai_shared_secret: env::var("AI_SHARED_SECRET")
+                .ok().filter(|value| !value.is_empty())
+                .unwrap_or_else(|| api_shared_secret.clone()),
+            api_shared_secret,
             ai_worker_url,
-            ai_embed_url,
+            ai_vision_url: env::var("AI_VISION_URL").unwrap_or_default(),
             openrouter_api_key: env::var("OPENROUTER_API_KEY").unwrap_or_default(),
             polar_access_token: env::var("POLAR_ACCESS_TOKEN").unwrap_or_default(),
             polar_webhook_secret: env::var("POLAR_WEBHOOK_SECRET").unwrap_or_default(),

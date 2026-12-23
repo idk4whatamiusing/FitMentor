@@ -159,6 +159,18 @@ pub async fn graphql(State(state): State<AppState>, headers: HeaderMap, body: By
     let operation = operation_name(&request.query);
     let user_id = auth_user.user_id.as_str();
 
+    if let Some(store) = &state.dynamo {
+        let result =
+            super::community_dynamo::execute(store, &state.config, user_id, &operation, &variables)
+                .await;
+        let mut response = match result {
+            Ok(data) => ok(data),
+            Err(message) => gql_err(message),
+        };
+        media::sign_response(&mut response, &state.config);
+        return Ok(Json(response));
+    }
+
     let community = &state.pool;
     let users = &state.pool;
     let result: Result<Value, String> = match operation.as_str() {

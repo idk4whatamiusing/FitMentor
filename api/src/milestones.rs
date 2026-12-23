@@ -6,8 +6,11 @@
 
 use chrono::{Duration, NaiveDate, Utc};
 use serde::Serialize;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::dynamo::DynamoStore;
 
 pub const STREAK_THRESHOLDS: [i64; 7] = [3, 7, 14, 30, 60, 100, 365];
 pub const WORKOUT_THRESHOLDS: [i64; 7] = [1, 10, 25, 50, 100, 250, 500];
@@ -158,4 +161,124 @@ pub async fn list(pool: &PgPool, user_id: &str) -> Result<Vec<MilestoneRow>, sql
     .bind(user_id)
     .fetch_all(pool)
     .await
+}
+
+pub async fn stats_dynamo(store: &DynamoStore, user_id: &str) -> Result<MilestoneStats, String> {
+    let mut logs: Vec<Value> = store
+        .list("daily_logs")
+        .await?
+        .into_iter()
+        .filter(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(user_id))
+        .map(|row| row.payload)
+        .collect();
+    logs.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+    let mut out = MilestoneStats::default();
+    for log in &logs {
+        let number = |name: &str| log.get(name).and_then(Value::as_i64).unwrap_or(0);
+        let done = number("workout_done") != 0;
+        if done {
+            out.workouts += 1;
+        }
+        if number("water") > 0
+            || number("sleep") > 0
+            || number("steps") > 0
+            || number("protein_g") > 0
+            || done
+            || log.get("weight_kg").is_some_and(|value| !value.is_null())
+        {
+            out.logged_days += 1;
+        }
+    }
+    let mut expected = Utc::now().format("%Y-%m-%d").to_string();
+    for log in &logs {
+        if log.get("date").and_then(Value::as_str) != Some(expected.as_str()) {
+            break;
+        }
+        let number = |name: &str| log.get(name).and_then(Value::as_i64).unwrap_or(0);
+        if number("workout_done") != 0 || number("water") >= 6 || number("protein_g") > 0 {
+            out.streak += 1;
+            if let Ok(date) = NaiveDate::parse_from_str(&expected, "%Y-%m-%d") {
+                expected = (date - Duration::days(1)).format("%Y-%m-%d").to_string();
+            }
+        } else {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+pub async fn award_dynamo(
+    store: &DynamoStore,
+    user_id: &str,
+) -> Result<Vec<MilestoneAward>, String> {
+    let stats = stats_dynamo(store, user_id).await?;
+    let existing = store.list("milestones").await?;
+    let mut awarded = Vec::new();
+    for (kind, value, thresholds) in [
+        ("streak", stats.streak, &STREAK_THRESHOLDS[..]),
+        ("workouts", stats.workouts, &WORKOUT_THRESHOLDS[..]),
+        ("logged_days", stats.logged_days, &LOGGED_DAY_THRESHOLDS[..]),
+    ] {
+        for &threshold in thresholds {
+            if value < threshold
+                || existing.iter().any(|row| {
+                    row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
+                        && row.payload.get("kind").and_then(Value::as_str) == Some(kind)
+                        && row.payload.get("threshold").and_then(Value::as_i64) == Some(threshold)
+                })
+            {
+                continue;
+            }
+            let id = format!("{user_id}:{kind}:{threshold}");
+            let key = DynamoStore::key_for_id(&id);
+            let awarded_at = crate::db::now_text();
+            let payload = json!({
+                "id": id,
+                "user_id": user_id,
+                "kind": kind,
+                "threshold": threshold,
+                "awarded_at": awarded_at,
+            });
+            if store.put("milestones", &key, &payload, None).await.is_ok() {
+                awarded.push(MilestoneAward {
+                    kind: kind.into(),
+                    threshold,
+                    awarded_at,
+                });
+            } else if store.get("TABLE#milestones", &key).await?.is_none() {
+                return Err("milestone write failed".into());
+            }
+        }
+    }
+    Ok(awarded)
+}
+
+pub async fn list_dynamo(store: &DynamoStore, user_id: &str) -> Result<Vec<MilestoneRow>, String> {
+    let mut rows: Vec<MilestoneRow> = store
+        .list("milestones")
+        .await?
+        .into_iter()
+        .filter(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(user_id))
+        .map(|row| {
+            Ok(MilestoneRow {
+                kind: row.payload["kind"]
+                    .as_str()
+                    .ok_or("milestone kind missing")?
+                    .into(),
+                threshold: row.payload["threshold"]
+                    .as_i64()
+                    .ok_or("milestone threshold missing")?,
+                awarded_at: row.payload["awarded_at"]
+                    .as_str()
+                    .ok_or("milestone date missing")?
+                    .into(),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    rows.sort_by(|a, b| {
+        b.awarded_at
+            .cmp(&a.awarded_at)
+            .then(b.threshold.cmp(&a.threshold))
+    });
+    Ok(rows)
 }

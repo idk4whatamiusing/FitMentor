@@ -1,14 +1,16 @@
-# FitMentor on AWS Lambda + Neon Postgres
+# FitMentor on AWS Lambda + DynamoDB
 
-The API in `api/` is a Rust Lambda function (Axum + `sqlx`) backed by Neon
-Postgres. The TanStack Start UI stays on Cloudflare Pages and calls the API
+The API in `api/` is a Rust Lambda function (Axum) backed by DynamoDB.
+The preserved Neon database contains a pre-cutover archive; see
+[DYNAMODB-MIGRATION.md](DYNAMODB-MIGRATION.md) before using the older Neon
+setup notes below. The TanStack Start UI stays on Cloudflare Pages and calls the API
 server-to-server with `x-api-key` + `x-user-id`.
 
 ```
 Browser -> Cloudflare Pages (OAuth, sessions, Workers AI)
               |  server-side fetch
               v
-        Lambda Function URL -> Rust API -> Neon Postgres
+        Lambda Function URL -> Rust API -> DynamoDB
               ^
               └── EventBridge Scheduler (daily planner)
 ```
@@ -24,14 +26,15 @@ cd infra/bootstrap
 terraform init
 terraform apply
 
-# 3. Neon schema
+# 3. Historical Neon schema (only for restoring a pre-cutover archive)
 psql "$NEON_DATABASE_URL" -f api/migrations/neon/0001_application.sql
 psql "$NEON_DATABASE_URL" -f api/migrations/neon/0011_meal_entries.sql
 psql "$NEON_DATABASE_URL" -f api/migrations/neon/0012_meal_photo_preview.sql
 ```
 
-The bootstrap output contains `deploy_role_arn`; add it (plus
-`NEON_DATABASE_URL` and `API_SHARED_SECRET`) as GitHub Actions secrets.
+The bootstrap output contains `deploy_role_arn`; add it and
+`API_SHARED_SECRET` as GitHub Actions secrets. The preserved Neon connection
+string is still configured for archive access during the transition.
 
 ## Deploy
 
@@ -40,15 +43,15 @@ cd api
 cargo lambda build --release --output-format zip   # -> target/lambda/{api,planner}/bootstrap.zip
 
 cd ../infra/app
-export TF_VAR_database_url="$NEON_DATABASE_URL"
 export TF_VAR_api_shared_secret="$API_SHARED_SECRET"
 terraform init
 terraform apply
 ```
 
 On push to `main`, `.github/workflows/deploy-lambda.yml` does both steps via
-GitHub OIDC (no long-lived AWS keys). It reads `NEON_DATABASE_URL` and falls
-back to `DATABASE_URL` for installations outside Neon.
+GitHub OIDC (no long-lived AWS keys). The Terraform default is DynamoDB;
+`DATABASE_URL` is optional in DynamoDB mode. Preserve all other live
+environment values when applying Terraform manually.
 
 ## Community media (Cloudflare R2)
 

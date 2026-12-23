@@ -3,6 +3,7 @@
 pub mod auth_api;
 pub mod coach;
 pub mod community;
+mod community_dynamo;
 pub mod logs;
 pub mod meals;
 pub mod media;

@@ -28,6 +28,29 @@ variable "aws_region" {
 variable "database_url" {
   type      = string
   sensitive = true
+  default   = ""
+}
+
+variable "database_backend" {
+  type    = string
+  default = "dynamodb"
+
+  validation {
+    condition     = contains(["neon", "dynamodb"], var.database_backend)
+    error_message = "database_backend must be neon or dynamodb."
+  }
+}
+
+variable "dsql_cluster_arn" {
+  type        = string
+  description = "Aurora DSQL cluster ARN. Leave empty while DATABASE_URL still points to Neon."
+  default     = ""
+}
+
+variable "create_dsql_cluster" {
+  type        = bool
+  description = "Create a single-region Aurora DSQL cluster in aws_region. Keep false until migration validation and cost monitoring are ready."
+  default     = false
 }
 
 variable "r2_bucket" {
@@ -149,6 +172,17 @@ variable "ai_worker_url" {
   default = "https://fitmentor-ey9.pages.dev/api/ai/complete"
 }
 
+variable "ai_vision_url" {
+  type    = string
+  default = ""
+}
+
+variable "ai_shared_secret" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
 variable "openrouter_api_key" {
   type      = string
   sensitive = true
@@ -173,9 +207,12 @@ variable "log_retention_days" {
 }
 
 locals {
+  effective_dsql_cluster_arn = var.create_dsql_cluster ? aws_dsql_cluster.fitmentor[0].arn : var.dsql_cluster_arn
   environment = {
     RUST_LOG                 = "info"
     DATABASE_URL             = var.database_url
+    DATABASE_BACKEND         = var.database_backend
+    DYNAMODB_TABLE           = aws_dynamodb_table.app_data.name
     R2_BUCKET                = var.r2_bucket
     R2_ACCESS_KEY_ID         = var.r2_access_key_id
     R2_SECRET_ACCESS_KEY     = var.r2_secret_access_key
@@ -183,6 +220,8 @@ locals {
     R2_HOST                  = var.r2_host
     API_SHARED_SECRET        = var.api_shared_secret
     AI_WORKER_URL            = var.ai_worker_url
+    AI_VISION_URL            = var.ai_vision_url
+    AI_SHARED_SECRET         = var.ai_shared_secret
     OPENROUTER_API_KEY       = var.openrouter_api_key
     POLAR_ACCESS_TOKEN       = var.polar_access_token
     POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret
@@ -203,6 +242,23 @@ locals {
   }
 }
 
+resource "aws_dsql_cluster" "fitmentor" {
+  count                       = var.create_dsql_cluster ? 1 : 0
+  deletion_protection_enabled = true
+  kms_encryption_key          = "AWS_OWNED_KMS_KEY"
+  tags = {
+    Name = "fitmentor"
+  }
+}
+
+output "dsql_cluster_arn" {
+  value = local.effective_dsql_cluster_arn
+}
+
+output "dsql_cluster_endpoint" {
+  value = var.create_dsql_cluster ? "${aws_dsql_cluster.fitmentor[0].identifier}.dsql.${var.aws_region}.on.aws" : ""
+}
+
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -221,6 +277,20 @@ resource "aws_iam_role" "lambda" {
 resource "aws_iam_role_policy_attachment" "lambda_basic" {
   role       = aws_iam_role.lambda.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "dsql_connect" {
+  count = var.create_dsql_cluster || var.dsql_cluster_arn != "" ? 1 : 0
+  name  = "fitmentor-dsql-connect"
+  role  = aws_iam_role.lambda.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dsql:DbConnect"]
+      Resource = local.effective_dsql_cluster_arn
+    }]
+  })
 }
 
 resource "aws_cloudwatch_log_group" "api" {

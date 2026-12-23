@@ -321,6 +321,65 @@ pub async fn cleanup(pool: &PgPool, config: &Config) -> Result<CleanupReport, sq
     Ok(report)
 }
 
+/// DynamoDB equivalent of orphaned upload cleanup. The payload comparison
+/// prevents deleting a row that was claimed while the R2 request was running.
+pub async fn cleanup_dynamo(
+    dynamo: &crate::dynamo::DynamoStore,
+    config: &Config,
+) -> Result<CleanupReport, String> {
+    let Some(store) = R2::from_config(config) else {
+        return Ok(CleanupReport {
+            skipped: true,
+            ..CleanupReport::default()
+        });
+    };
+    let now = chrono::Utc::now();
+    let mut eligible = dynamo.list("media_uploads").await?;
+    eligible.retain(|row| {
+        let p = &row.payload;
+        let status = p.get("status").and_then(Value::as_str).unwrap_or("");
+        let date = if status == "deleted" {
+            p.get("deleted_at")
+                .and_then(Value::as_str)
+                .or_else(|| p.get("created_at").and_then(Value::as_str))
+        } else {
+            p.get("created_at").and_then(Value::as_str)
+        };
+        let Some(date) = date.and_then(crate::db::parse_timestamp) else {
+            return false;
+        };
+        (status == "pending" && date < now - chrono::Duration::hours(24))
+            || (status == "deleted" && date < now - chrono::Duration::hours(1))
+    });
+    eligible.sort_by(|a, b| {
+        a.payload
+            .get("created_at")
+            .and_then(Value::as_str)
+            .cmp(&b.payload.get("created_at").and_then(Value::as_str))
+    });
+    let mut report = CleanupReport::default();
+    for row in eligible.into_iter().take(200) {
+        let key = row
+            .payload
+            .get("object_key")
+            .and_then(Value::as_str)
+            .ok_or("upload has no object key")?;
+        match store.delete_object(key).await {
+            Ok(()) => {
+                dynamo
+                    .delete_if_unchanged("media_uploads", &row.key, &row.raw_payload)
+                    .await?;
+                report.purged += 1;
+            }
+            Err(error) => {
+                tracing::warn!(%error, %key, "failed to delete orphaned R2 object");
+                report.failed += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

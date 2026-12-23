@@ -141,13 +141,24 @@ pub async fn analyze(
             return Err(bad_photo());
         }
     }
-    let budget = quota::check_and_consume_inner(&state.pool, &user.user_id, "free")
+    let budget = if state.config.database_backend == "dynamodb" {
+        quota::check_and_consume_dynamo(
+            state.dynamo.as_deref().ok_or_else(unavailable)?,
+            &user.user_id,
+            "free",
+        )
         .await
-        .map_err(|_| unavailable())?;
+        .map_err(|_| unavailable())?
+    } else {
+        quota::check_and_consume_inner(&state.pool, &user.user_id, "free")
+            .await
+            .map_err(|_| unavailable())?
+    };
     if !budget.allowed {
         return Err(ApiError::BadRequest("Daily AI limit reached.".into()));
     }
-    if state.config.openrouter_api_key.is_empty() {
+    let self_hosted = !state.config.ai_vision_url.is_empty();
+    if !self_hosted && state.config.openrouter_api_key.is_empty() {
         return Err(ApiError::ServiceUnavailable(
             "Image analysis is not configured.".into(),
         ));
@@ -159,21 +170,29 @@ pub async fn analyze(
             .into_iter()
             .map(|image| json!({ "type": "image_url", "image_url": { "url": image } })),
     );
-    let request = state
-        .http
-        .post("https://openrouter.ai/api/v1/chat/completions")
-        .bearer_auth(&state.config.openrouter_api_key)
-        .json(&json!({
-            "models": models,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": content }
-            ],
-            "response_format": { "type": "json_object" },
-            "provider": provider,
-            "temperature": 0,
-            "max_tokens": if is_prescription { 600 } else { 400 },
-        }));
+    let mut payload = json!({
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": content }
+        ],
+        "response_format": { "type": "json_object" },
+        "temperature": 0,
+        "max_tokens": if is_prescription { 600 } else { 400 },
+    });
+    let request = if self_hosted {
+        state
+            .http
+            .post(&state.config.ai_vision_url)
+            .header("x-api-key", &state.config.ai_shared_secret)
+    } else {
+        payload["models"] = models;
+        payload["provider"] = provider;
+        state
+            .http
+            .post("https://openrouter.ai/api/v1/chat/completions")
+            .bearer_auth(&state.config.openrouter_api_key)
+    }
+    .json(&payload);
     let response = request
         .timeout(Duration::from_secs(60))
         .send()
@@ -187,7 +206,7 @@ pub async fn analyze(
         })?;
     if !response.status().is_success() {
         let status = response.status();
-        tracing::warn!(%status, provider = "openrouter", "image analysis provider failed");
+        tracing::warn!(%status, self_hosted, "image analysis provider failed");
         if status == axum::http::StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::ServiceUnavailable(
                 "Free image analysis is rate limited. Try again later.".into(),

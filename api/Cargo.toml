@@ -19,11 +19,15 @@ path = "src/bin/planner.rs"
 name = "mint-token"
 path = "src/bin/mint_token.rs"
 
+[[bin]]
+name = "inference-gateway"
+path = "src/bin/inference_gateway.rs"
+
 [dependencies]
 axum = "0.8"
 lambda_http = "1.3"
 lambda_runtime = "1.5"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
 tower-http = { version = "0.7", features = ["trace"] }
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
@@ -31,6 +35,9 @@ sqlx = { version = "0.9", default-features = false, features = [
     "postgres",
     "macros",
 ] }
+aurora-dsql-sqlx-connector = { version = "0.2.3", features = ["pool", "occ"] }
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-dynamodb = "1"
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"

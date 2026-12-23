@@ -3,8 +3,8 @@
 //! Runs hourly on an EventBridge schedule over all users, or on demand for
 //! one user via `POST /v1/planner/generate` (x-api-key).
 //!
-//! AI calls go to the Cloudflare Pages worker (`/api/ai/complete`), which holds
-//! the Workers AI binding.
+//! AI calls go to the configured completion gateway. Production currently
+//! uses Cloudflare Pages until the self-hosted service passes validation.
 
 use chrono::{Datelike, Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
@@ -50,7 +50,7 @@ async fn call_ai_request(
         .http
         .post(url)
         .timeout(timeout)
-        .header("x-api-key", &state.config.api_shared_secret)
+        .header("x-api-key", &state.config.ai_shared_secret)
         .json(&json!({
             "system": system,
             "prompt": prompt,
@@ -168,7 +168,7 @@ async fn ensure_plan(
         return Ok(true);
     }
     // The hourly scheduler will retry missing plans on its next run. Avoid
-    // spending the shared Workers AI allowance on three attempts at once.
+    // spending capacity on three attempts at once.
     let Some(plan) = call_ai_request(
         state,
         request.system,
@@ -200,7 +200,7 @@ async fn ensure_plan(
     Ok(true)
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(serde::Deserialize, sqlx::FromRow)]
 struct Profile {
     diet: Option<String>,
     budget_per_day: Option<i64>,
@@ -214,6 +214,14 @@ struct Profile {
 }
 
 async fn profile_for(state: &AppState, cf_sub: &str) -> Option<Profile> {
+    if state.config.database_backend == "dynamodb" {
+        let store = state.dynamo.as_deref()?;
+        let (user, _) = crate::dynamo_user::find_user(store, cf_sub).await.ok()??;
+        let (profile, _) = crate::dynamo_user::find_profile(store, &user.id)
+            .await
+            .ok()??;
+        return serde_json::from_value(serde_json::to_value(profile).ok()?).ok();
+    }
     sqlx::query_as::<_, Profile>(
         "SELECT p.diet, p.budget_per_day, p.goal, p.place, p.experience,
                 p.days_per_week, p.health_conditions, p.weight_kg, p.height_cm
@@ -225,6 +233,96 @@ async fn profile_for(state: &AppState, cf_sub: &str) -> Option<Profile> {
     .await
     .ok()
     .flatten()
+}
+
+async fn ensure_plan_dynamo(
+    state: &AppState,
+    user_id: &str,
+    date: &str,
+    request: PlanRequest<'_>,
+    normalize: impl Fn(Value) -> Value,
+) -> Result<bool, String> {
+    let store = state
+        .dynamo
+        .as_deref()
+        .ok_or("DynamoDB is not configured")?;
+    let table = request.table;
+    let old = store.list(table).await?.into_iter().find(|row| {
+        row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
+            && row.payload.get("date").and_then(Value::as_str) == Some(date)
+    });
+    if old
+        .as_ref()
+        .and_then(|row| row.payload.get("plan").and_then(Value::as_str))
+        .and_then(parse_plan)
+        .is_some_and(|plan| usable_plan(table, &plan))
+    {
+        return Ok(true);
+    }
+    let Some(plan) = call_ai_request(
+        state,
+        request.system,
+        &request.prompt,
+        request.max_tokens,
+        Duration::from_secs(20),
+    )
+    .await
+    .as_deref()
+    .and_then(parse_plan)
+    .map(&normalize)
+    .filter(|plan| usable_plan(table, plan)) else {
+        return Ok(false);
+    };
+    for _ in 0..4 {
+        let old = store.list(table).await?.into_iter().find(|row| {
+            row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
+                && row.payload.get("date").and_then(Value::as_str) == Some(date)
+        });
+        if old
+            .as_ref()
+            .and_then(|row| row.payload.get("plan").and_then(Value::as_str))
+            .and_then(parse_plan)
+            .is_some_and(|value| usable_plan(table, &value))
+        {
+            return Ok(true);
+        }
+        let now = crate::db::now_text();
+        let id = old
+            .as_ref()
+            .and_then(|row| row.payload.get("id").and_then(Value::as_str))
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{user_id}:{date}"));
+        let created_at = old
+            .as_ref()
+            .and_then(|row| row.payload.get("created_at"))
+            .cloned()
+            .unwrap_or_else(|| json!(now));
+        let payload = json!({
+            "id": id,
+            "user_id": user_id,
+            "date": date,
+            "plan": plan.to_string(),
+            "created_at": created_at,
+            "updated_at": now,
+        });
+        let key = old
+            .as_ref()
+            .map(|row| row.key.clone())
+            .unwrap_or_else(|| crate::dynamo::DynamoStore::key_for_id(&id));
+        if store
+            .put(
+                table,
+                &key,
+                &payload,
+                old.as_ref().map(|row| row.raw_payload.as_str()),
+            )
+            .await
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    Err("planner could not persist plan".into())
 }
 
 /// Generate the meal, workout, BMI, and sleep plans for one user.
@@ -319,6 +417,14 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
             }
             plan
         };
+        if state.config.database_backend == "dynamodb" {
+            match ensure_plan_dynamo(state, cf_sub, &date, request, normalize).await {
+                Ok(true) => {}
+                Ok(false) => tracing::warn!(table, "planner returned no usable result"),
+                Err(_) => tracing::warn!(table, "planner could not persist plan"),
+            }
+            continue;
+        }
         match ensure_plan(state, cf_sub, &date, request, normalize).await {
             Ok(true) => {}
             Ok(false) => tracing::warn!(table, "planner returned no usable result"),
@@ -331,6 +437,24 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
 
 /// Cron: iterate every user.
 pub async fn run_batch(state: &AppState) {
+    if state.config.database_backend == "dynamodb" {
+        let Some(store) = state.dynamo.as_deref() else {
+            tracing::error!("planner: DynamoDB is not configured");
+            return;
+        };
+        match store.list("users").await {
+            Ok(users) => {
+                for row in users {
+                    if let Some(subject) = row.payload.get("cf_access_sub").and_then(Value::as_str)
+                    {
+                        run_for_user(state, subject).await;
+                    }
+                }
+            }
+            Err(_) => tracing::error!("planner: failed to list users"),
+        }
+        return;
+    }
     let rows = match sqlx::query_scalar::<_, String>("SELECT cf_access_sub FROM users")
         .fetch_all(&state.pool)
         .await

@@ -12,8 +12,29 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::DynamoStore;
 use crate::error::{ApiError, ApiResult};
 use crate::models::DailyLogRow;
+use crate::{dynamo_logs, dynamo_user};
+
+fn dynamo_store(state: &AppState) -> Result<&DynamoStore, ApiError> {
+    state
+        .dynamo
+        .as_deref()
+        .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))
+}
+
+async fn dynamo_uid(store: &DynamoStore, subject: &str) -> Result<String, ApiError> {
+    dynamo_user::find_user(store, subject)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .map(|(user, _)| user.id)
+        .ok_or(ApiError::Unauthorized)
+}
+
+fn log_error() -> ApiError {
+    ApiError::Internal("daily log storage failed".into())
+}
 
 fn today() -> String {
     Utc::now().format("%Y-%m-%d").to_string()
@@ -31,6 +52,16 @@ const LOG_COLS: &str = "id, user_id, date, water, sleep, steps, protein_g, worko
 
 pub async fn get_today(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let uid = dynamo_uid(store, &auth_user.user_id).await?;
+        let row = dynamo_logs::find(store, &uid, &today())
+            .await
+            .map_err(|_| log_error())?;
+        return Ok(Json(
+            json!({ "data": { "log": row.map(|(log, _)| log.to_json()) } }),
+        ));
+    }
     let uid = user_id_for(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
@@ -54,6 +85,19 @@ pub async fn upsert_today(
     let auth_user = auth::require_user(&headers, &state.config)?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let uid = dynamo_uid(store, &auth_user.user_id).await?;
+        let log = dynamo_logs::upsert_partial(store, &uid, &today(), &body)
+            .await
+            .map_err(|_| log_error())?;
+        let awarded = crate::milestones::award_dynamo(store, &uid)
+            .await
+            .map_err(|_| log_error())?;
+        return Ok(Json(
+            json!({ "data": { "log": log.to_json(), "awarded": awarded } }),
+        ));
+    }
     let uid = user_id_for(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
@@ -129,6 +173,31 @@ pub async fn sync(
     Json(body): Json<SyncRequest>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let uid = dynamo_uid(store, &auth_user.user_id).await?;
+        let mut inserted = 0_i64;
+        for item in body.logs.iter().take(400) {
+            let Some(date) = item.get("date").and_then(Value::as_str) else {
+                continue;
+            };
+            if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+                continue;
+            }
+            if dynamo_logs::sync_one(store, &uid, date, item)
+                .await
+                .map_err(|_| log_error())?
+            {
+                inserted += 1;
+            }
+        }
+        let awarded = crate::milestones::award_dynamo(store, &uid)
+            .await
+            .map_err(|_| log_error())?;
+        return Ok(Json(
+            json!({ "data": { "inserted": inserted, "awarded": awarded } }),
+        ));
+    }
     let uid = user_id_for(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
@@ -218,6 +287,16 @@ pub async fn range(
         (Some(from), Some(to)) if !from.is_empty() && !to.is_empty() => (from, to),
         _ => return Err(ApiError::BadRequest("missing from/to".into())),
     };
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let uid = dynamo_uid(store, &auth_user.user_id).await?;
+        let rows = dynamo_logs::range(store, &uid, &from, &to)
+            .await
+            .map_err(|_| log_error())?;
+        return Ok(Json(json!({
+            "data": { "logs": rows.iter().map(|row| row.to_json()).collect::<Vec<_>>() }
+        })));
+    }
     let uid = user_id_for(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
@@ -238,6 +317,14 @@ pub async fn range(
 
 pub async fn streak(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let uid = dynamo_uid(store, &auth_user.user_id).await?;
+        let stats = crate::milestones::stats_dynamo(store, &uid)
+            .await
+            .map_err(|_| log_error())?;
+        return Ok(Json(json!({ "data": { "streak": stats.streak } })));
+    }
     let uid = user_id_for(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;

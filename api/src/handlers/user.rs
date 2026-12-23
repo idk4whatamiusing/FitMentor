@@ -10,8 +10,21 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::DynamoStore;
+use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 use crate::models::{ProfileRow, UserRow};
+
+fn dynamo_store(state: &AppState) -> Result<&DynamoStore, ApiError> {
+    state
+        .dynamo
+        .as_deref()
+        .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))
+}
+
+fn account_error() -> ApiError {
+    ApiError::Internal("account storage failed".into())
+}
 
 async fn upsert_user(pool: &PgPool, cf_sub: &str, email: &str) -> ApiResult<UserRow> {
     let new_id = Uuid::new_v4().to_string();
@@ -79,6 +92,16 @@ fn user_profile_payload(user: &UserRow, profile: Option<&ProfileRow>) -> Value {
 
 pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let user = dynamo_user::upsert_user(store, &auth_user.user_id, &auth_user.email, None)
+            .await
+            .map_err(|_| account_error())?;
+        let profile = dynamo_user::ensure_profile(store, &user.id)
+            .await
+            .map_err(|_| account_error())?;
+        return Ok(Json(user_profile_payload(&user, Some(&profile))));
+    }
     let user = upsert_user(&state.pool, &auth_user.user_id, &auth_user.email).await?;
     ensure_profile(&state.pool, &user.id).await?;
     let profile = fetch_profile(&state.pool, &user.id).await?;
@@ -87,6 +110,13 @@ pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 
 pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let exists = dynamo_user::find_user(dynamo_store(&state)?, &auth_user.user_id)
+            .await
+            .map_err(|_| account_error())?
+            .is_some();
+        return Ok(Json(json!({ "exists": exists })));
+    }
     let exists = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM users WHERE cf_access_sub = $1)",
     )
@@ -108,6 +138,53 @@ pub async fn update_profile(
     let auth_user = auth::require_user(&headers, &state.config)?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let (mut user, _) = dynamo_user::find_user(store, &auth_user.user_id)
+            .await
+            .map_err(|_| account_error())?
+            .ok_or_else(account_error)?;
+        dynamo_user::ensure_profile(store, &user.id)
+            .await
+            .map_err(|_| account_error())?;
+        if let Some(name) = body.get("name").and_then(Value::as_str) {
+            user = dynamo_user::upsert_user(store, &auth_user.user_id, &user.email, Some(name))
+                .await
+                .map_err(|_| account_error())?;
+        }
+        let fields = [
+            ("name", "name"),
+            ("age", "age"),
+            ("gender", "gender"),
+            ("heightCm", "height_cm"),
+            ("weightKg", "weight_kg"),
+            ("goal", "goal"),
+            ("place", "place"),
+            ("experience", "experience"),
+            ("diet", "diet"),
+            ("daysPerWeek", "days_per_week"),
+            ("budgetPerDay", "budget_per_day"),
+        ];
+        let mut changes: Vec<(String, Value)> = fields
+            .iter()
+            .filter_map(|(input, column)| {
+                body.get(*input)
+                    .filter(|value| !value.is_null())
+                    .map(|value| ((*column).to_string(), value.clone()))
+            })
+            .collect();
+        if let Some(health) = body.get("healthConditions") {
+            changes.push((
+                "health_conditions".into(),
+                Value::String(health.to_string()),
+            ));
+        }
+        let profile = dynamo_user::update_profile(store, &user.id, &changes)
+            .await
+            .map_err(|_| account_error())?;
+        return Ok(Json(user_profile_payload(&user, Some(&profile))));
+    }
 
     let user = fetch_user(&state.pool, &auth_user.user_id)
         .await
@@ -177,6 +254,25 @@ pub async fn update_protein_target(
     let auth_user = auth::require_user(&headers, &state.config)?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    if state.config.database_backend == "dynamodb" {
+        let store = dynamo_store(&state)?;
+        let (user, _) = dynamo_user::find_user(store, &auth_user.user_id)
+            .await
+            .map_err(|_| account_error())?
+            .ok_or_else(account_error)?;
+        let protein = body.get("proteinG").and_then(Value::as_i64);
+        dynamo_user::ensure_profile(store, &user.id)
+            .await
+            .map_err(|_| account_error())?;
+        dynamo_user::update_profile(
+            store,
+            &user.id,
+            &[("custom_protein_g".into(), json!(protein))],
+        )
+        .await
+        .map_err(|_| account_error())?;
+        return Ok(Json(json!({ "data": { "user": user.to_json() } })));
+    }
     let user = fetch_user(&state.pool, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("user not found".into()))?;
@@ -204,6 +300,17 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     let name = body.get("name").and_then(Value::as_str).unwrap_or("");
     if cf_sub.is_empty() || email.is_empty() {
         return Err(ApiError::BadRequest("missing cf_sub or email".into()));
+    }
+
+    if state.config.database_backend == "dynamodb" {
+        let user = dynamo_user::upsert_user(dynamo_store(&state)?, cf_sub, email, Some(name))
+            .await
+            .map_err(|_| account_error())?;
+        return Ok(Json(json!({
+            "ok": true,
+            "session_id": Uuid::new_v4().to_string(),
+            "user": { "id": user.id, "cf_sub": user.cf_access_sub, "email": user.email }
+        })));
     }
 
     let new_id = Uuid::new_v4().to_string();

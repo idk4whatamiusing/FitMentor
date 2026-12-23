@@ -1,5 +1,6 @@
 //! Polar.sh payments: checkout sessions, subscription lookup, webhooks.
 
+use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -14,6 +15,8 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth;
 use crate::config::Config;
+use crate::dynamo::DynamoStore;
+use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -106,7 +109,7 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
     Ok(Json(json!({ "checkout_url": checkout_url })))
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(serde::Deserialize, sqlx::FromRow)]
 struct SubscriptionRow {
     tier: String,
     status: String,
@@ -118,6 +121,46 @@ struct SubscriptionRow {
 /// GET /v1/user/subscription
 pub async fn get_subscription(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
+    if state.config.database_backend == "dynamodb" {
+        let store = state
+            .dynamo
+            .as_deref()
+            .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?;
+        let user_id = dynamo_user::find_user(store, &auth_user.user_id)
+            .await
+            .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+            .map(|(user, _)| user.id);
+        let Some(user_id) = user_id else {
+            return Ok(Json(json!({ "data": { "subscription": null } })));
+        };
+        let mut rows = store
+            .list("subscriptions")
+            .await
+            .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?;
+        rows.retain(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(&user_id));
+        rows.sort_by(|a, b| {
+            b.payload["updated_at"]
+                .as_str()
+                .cmp(&a.payload["updated_at"].as_str())
+        });
+        let row: Option<SubscriptionRow> = rows
+            .first()
+            .map(|row| serde_json::from_value(row.payload.clone()))
+            .transpose()
+            .map_err(|_| ApiError::Internal("subscription data is invalid".into()))?;
+        return match row {
+            Some(row) => Ok(Json(json!({
+                "data": { "subscription": {
+                    "tier": row.tier,
+                    "status": row.status,
+                    "currentPeriodStart": row.current_period_start,
+                    "currentPeriodEnd": row.current_period_end,
+                    "cancelAtPeriodEnd": row.cancel_at_period_end != 0,
+                }}
+            }))),
+            None => Ok(Json(json!({ "data": { "subscription": null } }))),
+        };
+    }
     let row = sqlx::query_as::<_, SubscriptionRow>(
         "SELECT s.tier, s.status, s.current_period_start, s.current_period_end,
                 s.cancel_at_period_end
@@ -228,19 +271,50 @@ async fn process_subscription(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let Some(user_id) = resolve_user(&state.pool, data).await? else {
+    let resolved = if state.config.database_backend == "dynamodb" {
+        resolve_user_dynamo(
+            state
+                .dynamo
+                .as_deref()
+                .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?,
+            data,
+        )
+        .await?
+    } else {
+        resolve_user(&state.pool, data).await?
+    };
+    let Some(user_id) = resolved else {
         tracing::warn!("Polar event could not resolve a FitMentor user");
         return Ok(());
     };
 
-    let existing = sqlx::query_as::<_, ExistingSubscription>(
-        "SELECT tier, polar_product_id, polar_price_id
-         FROM subscriptions WHERE user_id = $1 OR polar_sub_id = $2 LIMIT 1",
-    )
-    .bind(&user_id)
-    .bind(polar_sub_id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let existing = if state.config.database_backend == "dynamodb" {
+        let store = state
+            .dynamo
+            .as_deref()
+            .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?;
+        store
+            .list("subscriptions")
+            .await
+            .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?
+            .into_iter()
+            .find(|row| {
+                row.payload.get("user_id").and_then(Value::as_str) == Some(&user_id)
+                    || row.payload.get("polar_sub_id").and_then(Value::as_str) == Some(polar_sub_id)
+            })
+            .map(|row| serde_json::from_value::<ExistingSubscription>(row.payload))
+            .transpose()
+            .map_err(|_| ApiError::Internal("subscription data is invalid".into()))?
+    } else {
+        sqlx::query_as::<_, ExistingSubscription>(
+            "SELECT tier, polar_product_id, polar_price_id
+             FROM subscriptions WHERE user_id = $1 OR polar_sub_id = $2 LIMIT 1",
+        )
+        .bind(&user_id)
+        .bind(polar_sub_id)
+        .fetch_optional(&state.pool)
+        .await?
+    };
 
     let product_id = if product_id.is_empty() {
         existing
@@ -267,6 +341,24 @@ async fn process_subscription(
         }
     }
 
+    if state.config.database_backend == "dynamodb" {
+        return upsert_subscription_dynamo(
+            state
+                .dynamo
+                .as_deref()
+                .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?,
+            &user_id,
+            polar_sub_id,
+            product_id,
+            price_id,
+            &tier,
+            status,
+            period_start,
+            period_end,
+            cancel,
+        )
+        .await;
+    }
     upsert_subscription(
         &state.pool,
         &user_id,
@@ -284,11 +376,204 @@ async fn process_subscription(
     Ok(())
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(serde::Deserialize, sqlx::FromRow)]
 struct ExistingSubscription {
     tier: String,
     polar_product_id: String,
     polar_price_id: String,
+}
+
+async fn resolve_user_dynamo(
+    store: &DynamoStore,
+    data: &Value,
+) -> Result<Option<String>, ApiError> {
+    let subject = data
+        .get("metadata")
+        .and_then(|metadata| metadata.get("user_id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !subject.is_empty() {
+        if let Some((user, _)) = dynamo_user::find_user(store, subject)
+            .await
+            .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        {
+            return Ok(Some(user.id));
+        }
+    }
+    let email = data
+        .get("customer")
+        .and_then(|customer| customer.get("email"))
+        .and_then(Value::as_str)
+        .or_else(|| data.get("user_email").and_then(Value::as_str))
+        .or_else(|| data.get("customer_email").and_then(Value::as_str))
+        .unwrap_or("");
+    if !email.is_empty() {
+        return dynamo_user::find_user_by_email(store, email)
+            .await
+            .map(|user| user.map(|user| user.id))
+            .map_err(|_| ApiError::Internal("account lookup failed".into()));
+    }
+    Ok(None)
+}
+
+fn polar_guard_put(
+    store: &DynamoStore,
+    polar_sub_id: &str,
+    user_id: &str,
+) -> Result<TransactWriteItem, ApiError> {
+    let put = Put::builder()
+        .table_name(store.table_name())
+        .item("pk", AttributeValue::S(format!("POLAR#SUB#{polar_sub_id}")))
+        .item("sk", AttributeValue::S("LOOKUP".into()))
+        .item(
+            "payload",
+            AttributeValue::S(json!({ "user_id": user_id }).to_string()),
+        )
+        .condition_expression("attribute_not_exists(pk)")
+        .build()
+        .map_err(|_| ApiError::Internal("subscription update failed".into()))?;
+    Ok(TransactWriteItem::builder().put(put).build())
+}
+
+fn subscription_put(
+    store: &DynamoStore,
+    key: &str,
+    payload: &Value,
+    old: Option<&str>,
+) -> Result<TransactWriteItem, ApiError> {
+    let mut put = Put::builder()
+        .table_name(store.table_name())
+        .item("pk", AttributeValue::S("TABLE#subscriptions".into()))
+        .item("sk", AttributeValue::S(key.into()))
+        .item("payload", AttributeValue::S(payload.to_string()));
+    put = match old {
+        Some(value) => put
+            .condition_expression("payload = :old")
+            .expression_attribute_values(":old", AttributeValue::S(value.into())),
+        None => put.condition_expression("attribute_not_exists(pk)"),
+    };
+    Ok(TransactWriteItem::builder()
+        .put(
+            put.build()
+                .map_err(|_| ApiError::Internal("subscription update failed".into()))?,
+        )
+        .build())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upsert_subscription_dynamo(
+    store: &DynamoStore,
+    user_id: &str,
+    polar_sub_id: &str,
+    product_id: &str,
+    price_id: &str,
+    tier: &str,
+    status: &str,
+    period_start: Option<&str>,
+    period_end: Option<&str>,
+    cancel: bool,
+) -> Result<(), ApiError> {
+    for _ in 0..5 {
+        let rows = store
+            .list("subscriptions")
+            .await
+            .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?;
+        let old = rows.into_iter().find(|row| {
+            row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
+                || row.payload.get("polar_sub_id").and_then(Value::as_str) == Some(polar_sub_id)
+        });
+        if old
+            .as_ref()
+            .is_some_and(|row| row.payload["user_id"].as_str() != Some(user_id))
+        {
+            return Err(ApiError::Unauthorized);
+        }
+        let id = old
+            .as_ref()
+            .and_then(|row| row.payload["id"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("subscription:{user_id}"));
+        let now = crate::db::now_text();
+        let created_at = old
+            .as_ref()
+            .and_then(|row| row.payload.get("created_at"))
+            .cloned()
+            .unwrap_or_else(|| json!(now));
+        let payload = json!({
+            "id": id,
+            "user_id": user_id,
+            "polar_sub_id": polar_sub_id,
+            "polar_product_id": product_id,
+            "polar_price_id": price_id,
+            "tier": tier,
+            "status": status,
+            "current_period_start": period_start,
+            "current_period_end": period_end,
+            "cancel_at_period_end": i64::from(cancel),
+            "created_at": created_at,
+            "updated_at": now,
+        });
+        let key = old
+            .as_ref()
+            .map(|row| row.key.clone())
+            .unwrap_or_else(|| DynamoStore::key_for_id(&id));
+        let previous_sub = old
+            .as_ref()
+            .and_then(|row| row.payload["polar_sub_id"].as_str());
+        if previous_sub == Some(polar_sub_id) {
+            let guard = store
+                .get(&format!("POLAR#SUB#{polar_sub_id}"), "LOOKUP")
+                .await
+                .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?
+                .ok_or_else(|| ApiError::Internal("subscription lookup is missing".into()))?;
+            if guard.payload["user_id"].as_str() != Some(user_id) {
+                return Err(ApiError::Unauthorized);
+            }
+            if store
+                .put(
+                    "subscriptions",
+                    &key,
+                    &payload,
+                    old.as_ref().map(|row| row.raw_payload.as_str()),
+                )
+                .await
+                .is_ok()
+            {
+                return Ok(());
+            }
+            continue;
+        }
+        let mut actions = vec![polar_guard_put(store, polar_sub_id, user_id)?];
+        if let Some(previous_sub) = previous_sub {
+            let guard = store
+                .get(&format!("POLAR#SUB#{previous_sub}"), "LOOKUP")
+                .await
+                .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?
+                .ok_or_else(|| ApiError::Internal("subscription lookup is missing".into()))?;
+            if guard.payload["user_id"].as_str() != Some(user_id) {
+                return Err(ApiError::Internal("subscription lookup is invalid".into()));
+            }
+            let delete = Delete::builder()
+                .table_name(store.table_name())
+                .key("pk", AttributeValue::S(format!("POLAR#SUB#{previous_sub}")))
+                .key("sk", AttributeValue::S("LOOKUP".into()))
+                .condition_expression("payload = :old")
+                .expression_attribute_values(":old", AttributeValue::S(guard.raw_payload))
+                .build()
+                .map_err(|_| ApiError::Internal("subscription update failed".into()))?;
+            actions.push(TransactWriteItem::builder().delete(delete).build());
+        }
+        actions.push(subscription_put(
+            store,
+            &key,
+            &payload,
+            old.as_ref().map(|row| row.raw_payload.as_str()),
+        )?);
+        if store.transact(actions).await.is_ok() {
+            return Ok(());
+        }
+    }
+    Err(ApiError::Internal("subscription update failed".into()))
 }
 
 async fn resolve_user(pool: &PgPool, data: &Value) -> Result<Option<String>, ApiError> {
