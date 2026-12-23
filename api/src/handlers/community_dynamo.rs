@@ -1,4 +1,4 @@
-//! DynamoDB community operations. Rows retain the Neon payload shape so the
+//! DynamoDB community operations. Rows use the JSON payload shape so the
 //! existing API and migrated history use the same representation.
 
 use chrono::{Duration, Utc};
@@ -171,7 +171,7 @@ fn clean_string(value: Option<&Value>, max: usize) -> Option<String> {
     }
 }
 
-fn sanitize_card(value: Option<&Value>) -> Result<Option<Value>, String> {
+pub(crate) fn sanitize_card(value: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(card) = value.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -456,7 +456,7 @@ async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), S
             .await?;
         }
     }
-    // Children are removed before parents, like PostgreSQL's ON DELETE CASCADE.
+    // Children are removed before parents.
     for id in removed.iter().rev() {
         let row = if id == s(&root.payload, "id") {
             root

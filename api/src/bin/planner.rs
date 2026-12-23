@@ -10,15 +10,7 @@ async fn handler(state: AppState, _event: LambdaEvent<Value>) -> Result<Value, E
     // Piggyback daily maintenance on the existing schedule. A cleanup failure
     // must not stop plan generation, so it is logged and retried tomorrow.
     if Utc::now().hour() == 0 {
-        let result = if let Some(store) = &state.dynamo {
-            fitmentor_api::media::cleanup_dynamo(store, &state.config)
-                .await
-                .map_err(|error| error.to_string())
-        } else {
-            fitmentor_api::media::cleanup(&state.pool, &state.config)
-                .await
-                .map_err(|error| error.to_string())
-        };
+        let result = fitmentor_api::media::cleanup_dynamo(&state.dynamo, &state.config).await;
         match result {
             Ok(report) => tracing::info!(
                 purged = report.purged,

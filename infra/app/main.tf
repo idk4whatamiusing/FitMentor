@@ -25,34 +25,6 @@ variable "aws_region" {
   default = "ap-south-1"
 }
 
-variable "database_url" {
-  type      = string
-  sensitive = true
-  default   = ""
-}
-
-variable "database_backend" {
-  type    = string
-  default = "dynamodb"
-
-  validation {
-    condition     = contains(["neon", "dynamodb"], var.database_backend)
-    error_message = "database_backend must be neon or dynamodb."
-  }
-}
-
-variable "dsql_cluster_arn" {
-  type        = string
-  description = "Aurora DSQL cluster ARN. Leave empty while DATABASE_URL still points to Neon."
-  default     = ""
-}
-
-variable "create_dsql_cluster" {
-  type        = bool
-  description = "Create a single-region Aurora DSQL cluster in aws_region. Keep false until migration validation and cost monitoring are ready."
-  default     = false
-}
-
 variable "r2_bucket" {
   type        = string
   description = "Private R2 bucket for community media. Empty disables uploads."
@@ -207,11 +179,8 @@ variable "log_retention_days" {
 }
 
 locals {
-  effective_dsql_cluster_arn = var.create_dsql_cluster ? aws_dsql_cluster.fitmentor[0].arn : var.dsql_cluster_arn
   environment = {
     RUST_LOG                 = "info"
-    DATABASE_URL             = var.database_url
-    DATABASE_BACKEND         = var.database_backend
     DYNAMODB_TABLE           = aws_dynamodb_table.app_data.name
     R2_BUCKET                = var.r2_bucket
     R2_ACCESS_KEY_ID         = var.r2_access_key_id
@@ -242,23 +211,6 @@ locals {
   }
 }
 
-resource "aws_dsql_cluster" "fitmentor" {
-  count                       = var.create_dsql_cluster ? 1 : 0
-  deletion_protection_enabled = true
-  kms_encryption_key          = "AWS_OWNED_KMS_KEY"
-  tags = {
-    Name = "fitmentor"
-  }
-}
-
-output "dsql_cluster_arn" {
-  value = local.effective_dsql_cluster_arn
-}
-
-output "dsql_cluster_endpoint" {
-  value = var.create_dsql_cluster ? "${aws_dsql_cluster.fitmentor[0].identifier}.dsql.${var.aws_region}.on.aws" : ""
-}
-
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -277,20 +229,6 @@ resource "aws_iam_role" "lambda" {
 resource "aws_iam_role_policy_attachment" "lambda_basic" {
   role       = aws_iam_role.lambda.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-}
-
-resource "aws_iam_role_policy" "dsql_connect" {
-  count = var.create_dsql_cluster || var.dsql_cluster_arn != "" ? 1 : 0
-  name  = "fitmentor-dsql-connect"
-  role  = aws_iam_role.lambda.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["dsql:DbConnect"]
-      Resource = local.effective_dsql_cluster_arn
-    }]
-  })
 }
 
 resource "aws_cloudwatch_log_group" "api" {

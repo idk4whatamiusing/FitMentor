@@ -1,7 +1,6 @@
-//! Access to the staged DynamoDB row store.
+//! Access to the DynamoDB row store.
 //!
-//! Rows retain their original PostgreSQL payload until each API domain has
-//! been ported. The table uses `TABLE#name` / `KEY#[primary key values]`.
+//! Rows are JSON payloads addressed by `TABLE#name` / `KEY#[primary key values]`.
 
 use aws_sdk_dynamodb::types::{AttributeValue, TransactWriteItem};
 use aws_sdk_dynamodb::Client;
@@ -169,7 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn key_matches_neon_copy_format() {
+    fn key_matches_expected_format() {
         assert_eq!(DynamoStore::key_for_id("abc"), "KEY#[\"abc\"]");
     }
 }

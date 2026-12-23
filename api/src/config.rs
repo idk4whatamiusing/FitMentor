@@ -4,8 +4,6 @@ use std::env;
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub database_url: String,
-    pub database_backend: String,
     pub dynamodb_table: String,
     pub api_shared_secret: String,
     pub ai_shared_secret: String,
@@ -37,15 +35,6 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let database_backend = env::var("DATABASE_BACKEND").unwrap_or_else(|_| "neon".to_string());
-        if database_backend != "neon" && database_backend != "dynamodb" {
-            return Err("DATABASE_BACKEND must be neon or dynamodb".into());
-        }
-        let database_url = env::var("DATABASE_URL").unwrap_or_default();
-        if database_backend == "neon" && database_url.is_empty() {
-            return Err("DATABASE_URL is not set".into());
-        }
-
         let google_web_client_id = env::var("GOOGLE_WEB_CLIENT_ID").unwrap_or_default();
         let mut google_client_ids: Vec<String> = env::var("GOOGLE_CLIENT_IDS")
             .or_else(|_| env::var("GOOGLE_CLIENT_ID"))
@@ -63,8 +52,6 @@ impl Config {
         let ai_worker_url = env::var("AI_WORKER_URL").unwrap_or_default();
         let api_shared_secret = env::var("API_SHARED_SECRET").unwrap_or_default();
         Ok(Self {
-            database_url,
-            database_backend,
             dynamodb_table: env::var("DYNAMODB_TABLE").unwrap_or_default(),
             ai_shared_secret: env::var("AI_SHARED_SECRET")
                 .ok().filter(|value| !value.is_empty())

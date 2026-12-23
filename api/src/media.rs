@@ -8,7 +8,6 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 
 use crate::config::Config;
 
@@ -276,49 +275,6 @@ pub struct CleanupReport {
     pub skipped: bool,
     pub purged: usize,
     pub failed: usize,
-}
-
-/// Delete orphaned R2 objects and free their metadata rows.
-///
-/// Two kinds of rows are eligible: uploads still `pending` after 24 hours
-/// (the PUT URL expired long ago), and rows marked `deleted` at least an hour
-/// ago (long enough for any signed GET already handed out to expire). A row is
-/// removed only after R2 confirms the delete, so failures retry the next day.
-pub async fn cleanup(pool: &PgPool, config: &Config) -> Result<CleanupReport, sqlx::Error> {
-    let Some(store) = R2::from_config(config) else {
-        return Ok(CleanupReport {
-            skipped: true,
-            ..CleanupReport::default()
-        });
-    };
-    let keys = sqlx::query_scalar::<_, String>(
-        "SELECT object_key FROM media_uploads
-         WHERE (status = 'pending' AND created_at < now() - INTERVAL '24 hours')
-            OR (status = 'deleted'
-                AND COALESCE(deleted_at, created_at) < now() - INTERVAL '1 hour')
-         ORDER BY created_at ASC
-         LIMIT 200",
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut report = CleanupReport::default();
-    for key in keys {
-        match store.delete_object(&key).await {
-            Ok(()) => {
-                sqlx::query("DELETE FROM media_uploads WHERE object_key = $1")
-                    .bind(&key)
-                    .execute(pool)
-                    .await?;
-                report.purged += 1;
-            }
-            Err(error) => {
-                tracing::warn!(%error, %key, "failed to delete orphaned R2 object");
-                report.failed += 1;
-            }
-        }
-    }
-    Ok(report)
 }
 
 /// DynamoDB equivalent of orphaned upload cleanup. The payload comparison

@@ -92,7 +92,6 @@ jobs:
       - name: Terraform apply
         working-directory: infra/app
         env:
-          TF_VAR_database_url: ${{ secrets.NEON_DATABASE_URL || secrets.DATABASE_URL }}
           TF_VAR_r2_bucket: ${{ secrets.R2_BUCKET }}
           TF_VAR_r2_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
           TF_VAR_r2_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}

@@ -10,7 +10,6 @@ use chrono::{Datelike, Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
-use uuid::Uuid;
 
 use crate::app::AppState;
 
@@ -146,61 +145,7 @@ struct PlanRequest<'a> {
     max_tokens: i64,
 }
 
-async fn ensure_plan(
-    state: &AppState,
-    user_id: &str,
-    date: &str,
-    request: PlanRequest<'_>,
-    normalize: impl Fn(Value) -> Value,
-) -> Result<bool, sqlx::Error> {
-    let table = request.table;
-    let select = format!("SELECT plan FROM {table} WHERE user_id = $1 AND date = $2");
-    let old = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(select))
-        .bind(user_id)
-        .bind(date)
-        .fetch_optional(&state.pool)
-        .await?;
-    if old
-        .as_deref()
-        .and_then(parse_plan)
-        .is_some_and(|plan| usable_plan(table, &plan))
-    {
-        return Ok(true);
-    }
-    // The hourly scheduler will retry missing plans on its next run. Avoid
-    // spending capacity on three attempts at once.
-    let Some(plan) = call_ai_request(
-        state,
-        request.system,
-        &request.prompt,
-        request.max_tokens,
-        Duration::from_secs(20),
-    )
-    .await
-    .as_deref()
-    .and_then(parse_plan)
-    .map(&normalize)
-    .filter(|plan| usable_plan(table, plan)) else {
-        return Ok(false);
-    };
-    let id = Uuid::new_v4().to_string();
-    let insert = format!(
-            "INSERT INTO {table} (id, user_id, date, plan) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (user_id, date) DO UPDATE SET plan = excluded.plan, updated_at = now()::text
-             WHERE {table}.plan = $5"
-        );
-    sqlx::query(sqlx::AssertSqlSafe(insert))
-        .bind(id)
-        .bind(user_id)
-        .bind(date)
-        .bind(plan.to_string())
-        .bind(old)
-        .execute(&state.pool)
-        .await?;
-    Ok(true)
-}
-
-#[derive(serde::Deserialize, sqlx::FromRow)]
+#[derive(serde::Deserialize)]
 struct Profile {
     diet: Option<String>,
     budget_per_day: Option<i64>,
@@ -214,25 +159,12 @@ struct Profile {
 }
 
 async fn profile_for(state: &AppState, cf_sub: &str) -> Option<Profile> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref()?;
-        let (user, _) = crate::dynamo_user::find_user(store, cf_sub).await.ok()??;
-        let (profile, _) = crate::dynamo_user::find_profile(store, &user.id)
-            .await
-            .ok()??;
-        return serde_json::from_value(serde_json::to_value(profile).ok()?).ok();
-    }
-    sqlx::query_as::<_, Profile>(
-        "SELECT p.diet, p.budget_per_day, p.goal, p.place, p.experience,
-                p.days_per_week, p.health_conditions, p.weight_kg, p.height_cm
-         FROM profiles p JOIN users u ON u.id = p.user_id
-         WHERE u.cf_access_sub = $1",
-    )
-    .bind(cf_sub)
-    .fetch_optional(&state.pool)
-    .await
-    .ok()
-    .flatten()
+    let store = &state.dynamo;
+    let (user, _) = crate::dynamo_user::find_user(store, cf_sub).await.ok()??;
+    let (profile, _) = crate::dynamo_user::find_profile(store, &user.id)
+        .await
+        .ok()??;
+    serde_json::from_value(serde_json::to_value(profile).ok()?).ok()
 }
 
 async fn ensure_plan_dynamo(
@@ -242,10 +174,7 @@ async fn ensure_plan_dynamo(
     request: PlanRequest<'_>,
     normalize: impl Fn(Value) -> Value,
 ) -> Result<bool, String> {
-    let store = state
-        .dynamo
-        .as_deref()
-        .ok_or("DynamoDB is not configured")?;
+    let store = &state.dynamo;
     let table = request.table;
     let old = store.list(table).await?.into_iter().find(|row| {
         row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
@@ -417,57 +346,25 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
             }
             plan
         };
-        if state.config.database_backend == "dynamodb" {
-            match ensure_plan_dynamo(state, cf_sub, &date, request, normalize).await {
-                Ok(true) => {}
-                Ok(false) => tracing::warn!(table, "planner returned no usable result"),
-                Err(_) => tracing::warn!(table, "planner could not persist plan"),
-            }
-            continue;
-        }
-        match ensure_plan(state, cf_sub, &date, request, normalize).await {
+        match ensure_plan_dynamo(state, cf_sub, &date, request, normalize).await {
             Ok(true) => {}
             Ok(false) => tracing::warn!(table, "planner returned no usable result"),
-            Err(error) => {
-                tracing::warn!(table, code = ?error.as_database_error().and_then(|error| error.code()), "planner could not persist plan")
-            }
+            Err(_) => tracing::warn!(table, "planner could not persist plan"),
         }
     }
 }
 
 /// Cron: iterate every user.
 pub async fn run_batch(state: &AppState) {
-    if state.config.database_backend == "dynamodb" {
-        let Some(store) = state.dynamo.as_deref() else {
-            tracing::error!("planner: DynamoDB is not configured");
-            return;
-        };
-        match store.list("users").await {
-            Ok(users) => {
-                for row in users {
-                    if let Some(subject) = row.payload.get("cf_access_sub").and_then(Value::as_str)
-                    {
-                        run_for_user(state, subject).await;
-                    }
+    match state.dynamo.list("users").await {
+        Ok(users) => {
+            for row in users {
+                if let Some(subject) = row.payload.get("cf_access_sub").and_then(Value::as_str) {
+                    run_for_user(state, subject).await;
                 }
             }
-            Err(_) => tracing::error!("planner: failed to list users"),
         }
-        return;
-    }
-    let rows = match sqlx::query_scalar::<_, String>("SELECT cf_access_sub FROM users")
-        .fetch_all(&state.pool)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(%error, "planner: failed to list users");
-            return;
-        }
-    };
-
-    for cf_sub in rows {
-        run_for_user(state, &cf_sub).await;
+        Err(_) => tracing::error!("planner: failed to list users"),
     }
 }
 

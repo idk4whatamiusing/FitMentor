@@ -1,50 +1,42 @@
 # DynamoDB application data
 
-The API and scheduled planner use `DATABASE_BACKEND=dynamodb` and the
-`fitmentor-data-v1` table in `ap-south-1`. Neon was copied, not deleted. The
-initial verified copy contained 119 rows across 26 application tables, plus
-eight identity lookup items for the four accounts. The post-cutover read-only
-comparison found all 127 items unchanged and no missing items.
+The API and scheduled planner use AWS DynamoDB exclusively. Data lives in the
+`fitmentor-data-v1` table in `ap-south-1`, provisioned at 5 RCU / 5 WCU with
+server-side encryption and TTL enabled for OAuth state.
 
-The table uses provisioned 5 RCU / 5 WCU, server-side encryption, and TTL for
-OAuth state. This is within the DynamoDB provisioned free allowance if the
-account's other provisioned capacity stays below the allowance. There is no
-vector index. Photos and videos remain in Cloudflare R2, since DynamoDB has a
-400 KB item limit.
+The table stores JSON payloads keyed by `pk` / `sk` and is shared by all
+application domains: identity, profiles, subscriptions, daily logs, meal
+entries, workout completions, plans/advice, milestones, AI quota, coach
+sessions/messages/facts/summaries, media-upload metadata, and community
+posts/likes/notifications/reports/blocks.
+
+The table was populated from the legacy managed Postgres database before it
+was decommissioned in December 2026. There is no vector index and no
+SQL database fallback: coach recall uses bounded keyword and recent-message
+lookups over the stored messages. Photos and videos remain in
+Cloudflare R2, since DynamoDB has a 400 KB item limit.
 
 ## Code and access
 
-`api/src/dynamo.rs` reads and writes the copied JSON payloads. Domain modules
-handle identity, profiles, logs, plans, meals, quotas, coach memory, payments,
-and community. The API can start in DynamoDB mode without a `DATABASE_URL`.
-The Neon URL remains in Lambda configuration for access to the preserved
-snapshot; it is not used by the DynamoDB code path.
+`api/src/dynamo.rs` reads and writes the JSON payloads; domain modules in
+`api/src/dynamo_*.rs` and `api/src/handlers/*` implement the access patterns.
+The table name comes from `DYNAMODB_TABLE`; AWS credentials come from the
+Lambda execution role (DynamoDB data policy is managed in
+`infra/app/dynamodb.tf`).
 
-Some feed, notification, and historical queries currently read an entire
-table partition and filter in the API. That is acceptable for the present tiny
-dataset but will consume read capacity as users grow. Add access-pattern keys
-or indexes before increasing traffic; monitor throttling and consumed capacity.
+Some feed, notification, and historical queries read a table partition and
+filter in the API. That is acceptable for the present small dataset but will
+consume read capacity as users grow. Add access-pattern keys or indexes before
+increasing traffic; monitor throttling and consumed capacity.
 
-## Verification and recovery
+## Verification
 
-Run the read-only comparison with the AWS `personal` profile:
-
-```sh
-python3 scripts/copy_neon_to_dynamodb.py --verify
-```
-
-`--copy` and `--sync` refuse to run after the live Lambda is set to DynamoDB.
-They must not overwrite records written since cutover. The preserved Neon
-database is a point-in-time archive, not a current rollback target once new
-DynamoDB writes occur. Any rollback to Neon requires a reviewed reverse
-migration of post-cutover changes first.
-
-The Lambda switch was made with a Terraform plan that changed only
-`aws_lambda_function.api` and `aws_lambda_function.planner`. A temporary
-staging function verified startup without Neon, read endpoints, and synthetic
-account creation. The synthetic rows were removed.
+- `cargo test` in `api/` runs unit tests that cover DynamoDB helper logic
+  without network access.
+- Live tests are marked `#[ignore]` and require AWS credentials plus
+  `FITMENTOR_DYNAMO_TABLE`; they create and remove synthetic rows.
+- `GET /v1/health` verifies the deployed Lambda starts and responds.
 
 For ongoing deployment, build with `cargo lambda build --release
---output-format zip` in `api/` and apply `infra/app/` Terraform. The
-`database_backend` default is `dynamodb`; preserve the provisioned table and
-existing Lambda environment secrets. Never print database URLs or API keys.
+--output-format zip` in `api/` and apply `infra/app/` Terraform. Never print
+API keys or other secrets.

@@ -141,19 +141,9 @@ pub async fn analyze(
             return Err(bad_photo());
         }
     }
-    let budget = if state.config.database_backend == "dynamodb" {
-        quota::check_and_consume_dynamo(
-            state.dynamo.as_deref().ok_or_else(unavailable)?,
-            &user.user_id,
-            "free",
-        )
+    let budget = quota::check_and_consume_dynamo(&state.dynamo, &user.user_id, "free")
         .await
-        .map_err(|_| unavailable())?
-    } else {
-        quota::check_and_consume_inner(&state.pool, &user.user_id, "free")
-            .await
-            .map_err(|_| unavailable())?
-    };
+        .map_err(|_| unavailable())?;
     if !budget.allowed {
         return Err(ApiError::BadRequest("Daily AI limit reached.".into()));
     }

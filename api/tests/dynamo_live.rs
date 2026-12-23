@@ -3,7 +3,7 @@ use fitmentor_api::dynamo_user;
 
 #[tokio::test]
 #[ignore = "requires the staged AWS table and credentials"]
-async fn copied_neon_rows_are_readable_by_rust_store() {
+async fn staged_rows_are_readable_by_rust_store() {
     let table = std::env::var("FITMENTOR_DYNAMO_TABLE").expect("FITMENTOR_DYNAMO_TABLE");
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
     let store = DynamoStore::new(aws_sdk_dynamodb::Client::new(&config), table);

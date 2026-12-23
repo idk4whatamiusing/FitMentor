@@ -102,38 +102,14 @@ async fn issue_for_identity(
     identity: &GoogleIdentity,
 ) -> Result<(String, UserRow), ApiError> {
     let cf_sub = format!("google:{}", identity.sub);
-    if state.config.database_backend == "dynamodb" {
-        let store = state
-            .dynamo
-            .as_deref()
-            .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?;
-        let user = dynamo_user::upsert_user(store, &cf_sub, &identity.email, Some(&identity.name))
-            .await
-            .map_err(|_| ApiError::Internal("account storage failed".into()))?;
-        let token = auth::issue_token(&state.config, &cf_sub, &identity.email)?;
-        return Ok((token, user));
-    }
-    let new_id = Uuid::new_v4().to_string();
-    sqlx::query(
-        "INSERT INTO users (id, cf_access_sub, email, name) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (cf_access_sub) DO UPDATE SET email = excluded.email,
-         name = CASE WHEN excluded.name = '' THEN users.name ELSE excluded.name END,
-         updated_at = now()::text",
+    let user = dynamo_user::upsert_user(
+        &state.dynamo,
+        &cf_sub,
+        &identity.email,
+        Some(&identity.name),
     )
-    .bind(&new_id)
-    .bind(&cf_sub)
-    .bind(&identity.email)
-    .bind(&identity.name)
-    .execute(&state.pool)
-    .await?;
-
-    let user = sqlx::query_as::<_, UserRow>(
-        "SELECT id, cf_access_sub, email, name, created_at FROM users WHERE cf_access_sub = $1",
-    )
-    .bind(&cf_sub)
-    .fetch_one(&state.pool)
-    .await?;
-
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
     let token = auth::issue_token(&state.config, &cf_sub, &identity.email)?;
     Ok((token, user))
 }
@@ -233,34 +209,10 @@ pub async fn google_device(State(state): State<AppState>, body: Bytes) -> ApiRes
 /// POST /v1/auth/me — validates a mobile token and returns its user.
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    if state.config.database_backend == "dynamodb" {
-        let store = state
-            .dynamo
-            .as_deref()
-            .ok_or_else(|| ApiError::Internal("DynamoDB is not configured".into()))?;
-        let user = dynamo_user::find_user(store, &auth_user.user_id)
-            .await
-            .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-            .map(|(user, _)| user);
-        return match user {
-            Some(user) => Ok(Json(json!({
-                "user": {
-                    "id": user.id,
-                    "sub": user.cf_access_sub,
-                    "email": user.email,
-                    "name": user.name,
-                }
-            }))),
-            None => Err(ApiError::Unauthorized),
-        };
-    }
-    let user = sqlx::query_as::<_, UserRow>(
-        "SELECT id, cf_access_sub, email, name, created_at FROM users WHERE cf_access_sub = $1",
-    )
-    .bind(&auth_user.user_id)
-    .fetch_optional(&state.pool)
-    .await?;
-
+    let user = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .map(|(user, _)| user);
     match user {
         Some(user) => Ok(Json(json!({
             "user": {
@@ -293,7 +245,7 @@ pub struct CallbackQuery {
     pub error: Option<String>,
 }
 
-#[derive(Deserialize, sqlx::FromRow)]
+#[derive(Deserialize)]
 struct AuthStateRow {
     status: String,
     token: Option<String>,
@@ -307,74 +259,49 @@ fn auth_state_error() -> ApiError {
 }
 
 async fn get_auth_state(state: &AppState, id: &str) -> Result<Option<AuthStateRow>, ApiError> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(auth_state_error)?;
-        let row = store
-            .get(
-                "TABLE#google_auth_states",
-                &crate::dynamo::DynamoStore::key_for_id(id),
-            )
-            .await
-            .map_err(|_| auth_state_error())?;
-        return row
-            .map(|row| serde_json::from_value(row.payload).map_err(|_| auth_state_error()))
-            .transpose();
-    }
-    sqlx::query_as::<_, AuthStateRow>(
-        "SELECT status, token, user_json, error, expires_at FROM google_auth_states WHERE state = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| auth_state_error())
+    let row = state
+        .dynamo
+        .get(
+            "TABLE#google_auth_states",
+            &crate::dynamo::DynamoStore::key_for_id(id),
+        )
+        .await
+        .map_err(|_| auth_state_error())?;
+    row.map(|row| serde_json::from_value(row.payload).map_err(|_| auth_state_error()))
+        .transpose()
 }
 
 async fn insert_auth_state(state: &AppState, id: &str, expires_at: i64) -> Result<(), ApiError> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(auth_state_error)?;
-        let key = crate::dynamo::DynamoStore::key_for_id(id);
-        for _ in 0..4 {
-            let old = store
-                .get("TABLE#google_auth_states", &key)
-                .await
-                .map_err(|_| auth_state_error())?;
-            let payload = json!({
-                "state": id,
-                "status": "pending",
-                "token": null,
-                "user_json": null,
-                "error": null,
-                "created_at": crate::db::now_text(),
-                "expires_at": expires_at,
-            });
-            if store
-                .put(
-                    "google_auth_states",
-                    &key,
-                    &payload,
-                    old.as_ref().map(|row| row.raw_payload.as_str()),
-                )
-                .await
-                .is_ok()
-            {
-                return Ok(());
-            }
+    let store = &state.dynamo;
+    let key = crate::dynamo::DynamoStore::key_for_id(id);
+    for _ in 0..4 {
+        let old = store
+            .get("TABLE#google_auth_states", &key)
+            .await
+            .map_err(|_| auth_state_error())?;
+        let payload = json!({
+            "state": id,
+            "status": "pending",
+            "token": null,
+            "user_json": null,
+            "error": null,
+            "created_at": crate::db::now_text(),
+            "expires_at": expires_at,
+        });
+        if store
+            .put(
+                "google_auth_states",
+                &key,
+                &payload,
+                old.as_ref().map(|row| row.raw_payload.as_str()),
+            )
+            .await
+            .is_ok()
+        {
+            return Ok(());
         }
-        return Err(auth_state_error());
     }
-    sqlx::query(
-        "INSERT INTO google_auth_states (state, status, expires_at)
-         VALUES ($1, 'pending', $2)
-         ON CONFLICT (state) DO UPDATE SET
-            status = 'pending', token = NULL, user_json = NULL, error = NULL,
-            created_at = now()::text, expires_at = excluded.expires_at",
-    )
-    .bind(id)
-    .bind(expires_at)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| auth_state_error())?;
-    Ok(())
+    Err(auth_state_error())
 }
 
 async fn update_auth_state(
@@ -385,68 +312,46 @@ async fn update_auth_state(
     user_json: Option<&str>,
     error: Option<&str>,
 ) -> Result<(), ApiError> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(auth_state_error)?;
-        let key = crate::dynamo::DynamoStore::key_for_id(id);
-        for _ in 0..4 {
-            let Some(old) = store
-                .get("TABLE#google_auth_states", &key)
-                .await
-                .map_err(|_| auth_state_error())?
-            else {
-                return Err(auth_state_error());
-            };
-            let mut payload = old.payload;
-            payload["status"] = json!(status);
-            payload["token"] = json!(token);
-            payload["user_json"] = json!(user_json);
-            payload["error"] = json!(error);
-            if store
-                .put("google_auth_states", &key, &payload, Some(&old.raw_payload))
-                .await
-                .is_ok()
-            {
-                return Ok(());
-            }
-        }
-        return Err(auth_state_error());
-    }
-    sqlx::query(
-        "UPDATE google_auth_states SET status = $2, token = $3, user_json = $4, error = $5 WHERE state = $1",
-    )
-    .bind(id)
-    .bind(status)
-    .bind(token)
-    .bind(user_json)
-    .bind(error)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| auth_state_error())?;
-    Ok(())
-}
-
-async fn delete_auth_state(state: &AppState, id: &str) -> Result<(), ApiError> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(auth_state_error)?;
-        let key = crate::dynamo::DynamoStore::key_for_id(id);
+    let store = &state.dynamo;
+    let key = crate::dynamo::DynamoStore::key_for_id(id);
+    for _ in 0..4 {
         let Some(old) = store
             .get("TABLE#google_auth_states", &key)
             .await
             .map_err(|_| auth_state_error())?
         else {
-            return Ok(());
+            return Err(auth_state_error());
         };
-        return store
-            .delete_if_unchanged("google_auth_states", &key, &old.raw_payload)
+        let mut payload = old.payload;
+        payload["status"] = json!(status);
+        payload["token"] = json!(token);
+        payload["user_json"] = json!(user_json);
+        payload["error"] = json!(error);
+        if store
+            .put("google_auth_states", &key, &payload, Some(&old.raw_payload))
             .await
-            .map_err(|_| auth_state_error());
+            .is_ok()
+        {
+            return Ok(());
+        }
     }
-    sqlx::query("DELETE FROM google_auth_states WHERE state = $1")
-        .bind(id)
-        .execute(&state.pool)
+    Err(auth_state_error())
+}
+
+async fn delete_auth_state(state: &AppState, id: &str) -> Result<(), ApiError> {
+    let store = &state.dynamo;
+    let key = crate::dynamo::DynamoStore::key_for_id(id);
+    let Some(old) = store
+        .get("TABLE#google_auth_states", &key)
         .await
-        .map_err(|_| auth_state_error())?;
-    Ok(())
+        .map_err(|_| auth_state_error())?
+    else {
+        return Ok(());
+    };
+    store
+        .delete_if_unchanged("google_auth_states", &key, &old.raw_payload)
+        .await
+        .map_err(|_| auth_state_error())
 }
 
 fn html_escape(value: &str) -> String {
@@ -503,12 +408,6 @@ pub async fn google_start(State(state): State<AppState>, body: Bytes) -> ApiResu
     }
 
     let expires_at = Utc::now().timestamp() + 600;
-    if state.config.database_backend != "dynamodb" {
-        let _ = sqlx::query("DELETE FROM google_auth_states WHERE expires_at < $1")
-            .bind(Utc::now().timestamp())
-            .execute(&state.pool)
-            .await;
-    }
     insert_auth_state(&state, &state_id, expires_at).await?;
 
     let mut auth_url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")

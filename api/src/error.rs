@@ -40,11 +40,4 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<sqlx::Error> for ApiError {
-    fn from(error: sqlx::Error) -> Self {
-        tracing::error!(%error, "database error");
-        ApiError::Internal("A database request failed".into())
-    }
-}
-
 pub type ApiResult<T = Json<serde_json::Value>> = Result<T, ApiError>;

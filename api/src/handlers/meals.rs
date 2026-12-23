@@ -9,7 +9,6 @@ use base64::Engine as _;
 use chrono::{NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -39,7 +38,7 @@ struct MealInput {
     imported: bool,
 }
 
-#[derive(Deserialize, sqlx::FromRow)]
+#[derive(Deserialize)]
 struct MealRow {
     id: String,
     date: String,
@@ -269,14 +268,6 @@ impl MealRow {
     }
 }
 
-async fn user_id_for(pool: &PgPool, cf_sub: &str) -> ApiResult<String> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE cf_access_sub = $1")
-        .bind(cf_sub)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(ApiError::Unauthorized)
-}
-
 fn valid_date(value: &str) -> ApiResult<()> {
     let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .map_err(|_| ApiError::BadRequest("invalid meal date".into()))?;
@@ -299,8 +290,6 @@ fn valid_preview(photo: &str) -> bool {
     bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9])
 }
 
-const COLUMNS: &str = "id, date, name, calories, protein_g, carbs_g, fat_g, photo_thumbnail";
-
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -311,132 +300,18 @@ pub async fn list(
         .date
         .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
     valid_date(&date)?;
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(storage_error)?;
-        let uid = dynamo_user_id(store, &auth_user.user_id).await?;
-        let rows = dynamo_meals(store, &uid, &date)
-            .await
-            .map_err(|_| storage_error())?;
-        let meals = rows
-            .iter()
-            .take(12)
-            .map(|row| meal_from_row(row).map(|meal| meal.to_json()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| storage_error())?;
-        return Ok(Json(json!({ "data": { "meals": meals } })));
-    }
-    let uid = user_id_for(&state.pool, &auth_user.user_id).await?;
-    let rows = sqlx::query_as::<_, MealRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM meal_entries WHERE user_id = $1 AND date = $2 ORDER BY created_at, id LIMIT 12"
-    )))
-    .bind(&uid)
-    .bind(&date)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(Json(
-        json!({ "data": { "meals": rows.iter().map(MealRow::to_json).collect::<Vec<_>>() } }),
-    ))
-}
-
-async fn create_once(
-    state: &AppState,
-    uid: &str,
-    input: &MealInput,
-) -> Result<Option<MealRow>, sqlx::Error> {
-    let dsql = db::is_dsql(&state.config.database_url);
-    let mut tx = state.pool.begin().await?;
-    if !dsql {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-            .bind(format!("meal:{uid}:{}", input.date))
-            .execute(&mut *tx)
-            .await?;
-    }
-    let existing = sqlx::query_as::<_, MealRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM meal_entries WHERE id = $1 AND user_id = $2"
-    )))
-    .bind(&input.id)
-    .bind(uid)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(row) = existing {
-        return Ok(Some(row));
-    }
-    if dsql {
-        sqlx::query(
-            "INSERT INTO meal_log_days (user_id, date, used) VALUES ($1, $2, 0)
-             ON CONFLICT (user_id, date) DO NOTHING",
-        )
-        .bind(uid)
-        .bind(&input.date)
-        .execute(&mut *tx)
-        .await?;
-        // FOR UPDATE makes the read conflict with another writer under DSQL
-        // OCC. The connector retries the complete transaction on OC000.
-        let used: i64 = sqlx::query_scalar(
-            "SELECT used FROM meal_log_days WHERE user_id = $1 AND date = $2 FOR UPDATE",
-        )
-        .bind(uid)
-        .bind(&input.date)
-        .fetch_one(&mut *tx)
-        .await?;
-        if used >= 12 {
-            return Ok(None);
-        }
-        sqlx::query("UPDATE meal_log_days SET used = used + 1 WHERE user_id = $1 AND date = $2")
-            .bind(uid)
-            .bind(&input.date)
-            .execute(&mut *tx)
-            .await?;
-    } else {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM meal_entries WHERE user_id = $1 AND date = $2",
-        )
-        .bind(uid)
-        .bind(&input.date)
-        .fetch_one(&mut *tx)
-        .await?;
-        if count >= 12 {
-            return Ok(None);
-        }
-    }
-    sqlx::query(
-        "INSERT INTO meal_entries (id, user_id, date, name, calories, protein_g, carbs_g, fat_g, photo_thumbnail)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-    )
-    .bind(&input.id)
-    .bind(uid)
-    .bind(&input.date)
-    .bind(input.name.trim())
-    .bind(input.calories)
-    .bind(input.protein)
-    .bind(input.carbs)
-    .bind(input.fat)
-    .bind(&input.photo_thumbnail)
-    .execute(&mut *tx)
-    .await?;
-    if !input.imported {
-        sqlx::query(
-            "INSERT INTO daily_logs (id, user_id, date, protein_g) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (user_id, date) DO UPDATE SET protein_g = daily_logs.protein_g + EXCLUDED.protein_g, updated_at = now()::text",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(uid)
-        .bind(&input.date)
-        .bind(input.protein)
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
-    Ok(Some(MealRow {
-        id: input.id.clone(),
-        date: input.date.clone(),
-        name: input.name.trim().to_string(),
-        calories: input.calories,
-        protein_g: input.protein,
-        carbs_g: input.carbs,
-        fat_g: input.fat,
-        photo_thumbnail: input.photo_thumbnail.clone(),
-    }))
+    let store = &state.dynamo;
+    let uid = dynamo_user_id(store, &auth_user.user_id).await?;
+    let rows = dynamo_meals(store, &uid, &date)
+        .await
+        .map_err(|_| storage_error())?;
+    let meals = rows
+        .iter()
+        .take(12)
+        .map(|row| meal_from_row(row).map(|meal| meal.to_json()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| storage_error())?;
+    Ok(Json(json!({ "data": { "meals": meals } })))
 }
 
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -459,66 +334,13 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, body: Byt
         return Err(ApiError::BadRequest("invalid meal amounts".into()));
     }
 
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(storage_error)?;
-        let uid = dynamo_user_id(store, &auth_user.user_id).await?;
-        let row = create_dynamo(store, &uid, &input)
-            .await
-            .map_err(|_| storage_error())?
-            .ok_or_else(|| ApiError::BadRequest("today's meal log is full".into()))?;
-        return Ok(Json(json!({ "data": { "meal": row.to_json() } })));
-    }
-    let uid = user_id_for(&state.pool, &auth_user.user_id).await?;
-
-    let row = if db::is_dsql(&state.config.database_url) {
-        aurora_dsql_sqlx_connector::retry_on_occ(
-            &aurora_dsql_sqlx_connector::OCCRetryConfig::default(),
-            || create_once(&state, &uid, &input),
-        )
+    let store = &state.dynamo;
+    let uid = dynamo_user_id(store, &auth_user.user_id).await?;
+    let row = create_dynamo(store, &uid, &input)
         .await
-        .map_err(|error| {
-            tracing::error!(%error, "meal save failed");
-            ApiError::Internal("Could not save meal".into())
-        })?
-    } else {
-        create_once(&state, &uid, &input).await?
-    };
-    let row = row.ok_or_else(|| ApiError::BadRequest("today's meal log is full".into()))?;
+        .map_err(|_| storage_error())?
+        .ok_or_else(|| ApiError::BadRequest("today's meal log is full".into()))?;
     Ok(Json(json!({ "data": { "meal": row.to_json() } })))
-}
-
-async fn delete_once(state: &AppState, uid: &str, id: &str) -> Result<bool, sqlx::Error> {
-    let mut tx = state.pool.begin().await?;
-    let removed = sqlx::query_as::<_, (String, i64)>(
-        "DELETE FROM meal_entries WHERE id = $1 AND user_id = $2 RETURNING date, protein_g",
-    )
-    .bind(id)
-    .bind(uid)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(removed) = removed else {
-        return Ok(false);
-    };
-    if db::is_dsql(&state.config.database_url) {
-        sqlx::query("SELECT used FROM meal_log_days WHERE user_id = $1 AND date = $2 FOR UPDATE")
-            .bind(uid)
-            .bind(&removed.0)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE meal_log_days SET used = used - 1 WHERE user_id = $1 AND date = $2 AND used > 0")
-            .bind(uid)
-            .bind(&removed.0)
-            .execute(&mut *tx)
-            .await?;
-    }
-    sqlx::query("UPDATE daily_logs SET protein_g = GREATEST(0, protein_g - $1), updated_at = now()::text WHERE user_id = $2 AND date = $3")
-        .bind(removed.1)
-        .bind(uid)
-        .bind(&removed.0)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(true)
 }
 
 pub async fn delete(
@@ -527,32 +349,12 @@ pub async fn delete(
     Path(id): Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref().ok_or_else(storage_error)?;
-        let uid = dynamo_user_id(store, &auth_user.user_id).await?;
-        if !delete_dynamo(store, &uid, &id)
-            .await
-            .map_err(|_| storage_error())?
-        {
-            return Err(ApiError::NotFound);
-        }
-        return Ok(Json(json!({ "ok": true })));
-    }
-    let uid = user_id_for(&state.pool, &auth_user.user_id).await?;
-    let deleted = if db::is_dsql(&state.config.database_url) {
-        aurora_dsql_sqlx_connector::retry_on_occ(
-            &aurora_dsql_sqlx_connector::OCCRetryConfig::default(),
-            || delete_once(&state, &uid, &id),
-        )
+    let store = &state.dynamo;
+    let uid = dynamo_user_id(store, &auth_user.user_id).await?;
+    if !delete_dynamo(store, &uid, &id)
         .await
-        .map_err(|error| {
-            tracing::error!(%error, "meal delete failed");
-            ApiError::Internal("Could not delete meal".into())
-        })?
-    } else {
-        delete_once(&state, &uid, &id).await?
-    };
-    if !deleted {
+        .map_err(|_| storage_error())?
+    {
         return Err(ApiError::NotFound);
     }
     Ok(Json(json!({ "ok": true })))

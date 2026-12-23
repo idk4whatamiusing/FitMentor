@@ -1,5 +1,5 @@
 # Provisioned capacity keeps the application table within the intended free
-# allowance. Neon remains available as a rollback source during cutover.
+# allowance.
 resource "aws_dynamodb_table" "app_data" {
   name           = "fitmentor-data-v1"
   billing_mode   = "PROVISIONED"

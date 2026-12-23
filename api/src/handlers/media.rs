@@ -15,15 +15,11 @@ use crate::media;
 
 pub async fn cleanup(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     auth::require_api_key(&headers, &state.config)?;
-    let report = if let Some(store) = &state.dynamo {
-        media::cleanup_dynamo(store, &state.config)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "DynamoDB media cleanup failed");
-                ApiError::Internal("Media cleanup failed".into())
-            })?
-    } else {
-        media::cleanup(&state.pool, &state.config).await?
-    };
+    let report = media::cleanup_dynamo(&state.dynamo, &state.config)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "DynamoDB media cleanup failed");
+            ApiError::Internal("Media cleanup failed".into())
+        })?;
     Ok(Json(json!({ "data": report })))
 }

@@ -1,9 +1,8 @@
-//! Row types. Postgres columns are TEXT/BIGINT/DOUBLE PRECISION so the
-//! Rust types (and API response shapes) match the previous D1 implementation.
+//! Row types. Field values mirror the stored JSON payloads.
 
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct UserRow {
     pub id: String,
     pub cf_access_sub: String,
@@ -12,7 +11,7 @@ pub struct UserRow {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct ProfileRow {
     pub id: String,
     pub user_id: String,
@@ -33,7 +32,7 @@ pub struct ProfileRow {
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct DailyLogRow {
     pub id: String,
     pub user_id: String,
@@ -48,7 +47,7 @@ pub struct DailyLogRow {
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct SessionRow {
     pub id: String,
     pub user_id: String,

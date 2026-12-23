@@ -7,7 +7,6 @@ use axum::http::HeaderMap;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
@@ -18,10 +17,7 @@ use crate::handlers::{
 
 #[derive(Clone)]
 pub struct AppState {
-    /// Legacy PostgreSQL pool. In DynamoDB mode this is a lazy, unused pool;
-    /// no PostgreSQL connection or DATABASE_URL is required at startup.
-    pub pool: PgPool,
-    pub dynamo: Option<Arc<crate::dynamo::DynamoStore>>,
+    pub dynamo: crate::dynamo::DynamoStore,
     pub config: Arc<Config>,
     pub http: reqwest::Client,
 }
@@ -29,34 +25,17 @@ pub struct AppState {
 impl AppState {
     pub async fn from_env() -> Result<Self, String> {
         let config = Config::from_env()?;
-        let pool = if config.database_backend == "dynamodb" {
-            sqlx::postgres::PgPoolOptions::new()
-                .connect_lazy("postgres://127.0.0.1/unused")
-                .map_err(|error| format!("lazy pool setup failed: {error}"))?
-        } else {
-            crate::db::connect(&config.database_url)
-                .await
-                .map_err(|error| format!("database connect failed: {error}"))?
-        };
+        if config.dynamodb_table.is_empty() {
+            return Err("DYNAMODB_TABLE is not set".into());
+        }
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()
             .map_err(|error| format!("http client failed: {error}"))?;
-        let dynamo = if config.database_backend != "dynamodb" {
-            None
-        } else {
-            if config.dynamodb_table.is_empty() {
-                return Err("DYNAMODB_TABLE is required for the DynamoDB backend".into());
-            }
-            let sdk_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-            let client = aws_sdk_dynamodb::Client::new(&sdk_config);
-            Some(Arc::new(crate::dynamo::DynamoStore::new(
-                client,
-                config.dynamodb_table.clone(),
-            )))
-        };
+        let sdk_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+        let client = aws_sdk_dynamodb::Client::new(&sdk_config);
+        let dynamo = crate::dynamo::DynamoStore::new(client, config.dynamodb_table.clone());
         Ok(Self {
-            pool,
             dynamo,
             config: Arc::new(config),
             http,

@@ -53,108 +53,58 @@ fn trim(value: &str, max_chars: usize) -> String {
 }
 
 async fn load_facts(state: &AppState, user_id: &str) -> Vec<String> {
-    if state.config.database_backend == "dynamodb" {
-        let Some(store) = state.dynamo.as_deref() else {
-            return Vec::new();
-        };
-        let Ok(mut rows) = store.list("coach_facts").await else {
-            return Vec::new();
-        };
-        rows.retain(|row| {
-            row.payload["user_id"].as_str() == Some(user_id)
-                && row.payload["active"].as_bool().unwrap_or(true)
-        });
-        rows.sort_by(|a, b| {
-            b.payload["updated_at"]
-                .as_str()
-                .cmp(&a.payload["updated_at"].as_str())
-        });
-        return rows
-            .into_iter()
-            .take(FACT_LIMIT as usize)
-            .filter_map(|row| row.payload["fact"].as_str().map(str::to_owned))
-            .collect();
-    }
-    sqlx::query_scalar::<_, String>(
-        "SELECT fact FROM coach_facts
-         WHERE user_id = $1 AND active
-         ORDER BY updated_at DESC
-         LIMIT $2",
-    )
-    .bind(user_id)
-    .bind(FACT_LIMIT)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default()
+    let Ok(mut rows) = state.dynamo.list("coach_facts").await else {
+        return Vec::new();
+    };
+    rows.retain(|row| {
+        row.payload["user_id"].as_str() == Some(user_id)
+            && row.payload["active"].as_bool().unwrap_or(true)
+    });
+    rows.sort_by(|a, b| {
+        b.payload["updated_at"]
+            .as_str()
+            .cmp(&a.payload["updated_at"].as_str())
+    });
+    rows.into_iter()
+        .take(FACT_LIMIT as usize)
+        .filter_map(|row| row.payload["fact"].as_str().map(str::to_owned))
+        .collect()
 }
 
 async fn load_current_summary(state: &AppState, user_id: &str, session_id: &str) -> Option<String> {
-    if state.config.database_backend == "dynamodb" {
-        let store = state.dynamo.as_deref()?;
-        let row = store
-            .get(
-                "TABLE#coach_summaries",
-                &crate::dynamo::DynamoStore::key_for_id(session_id),
-            )
-            .await
-            .ok()??;
-        return (row.payload["user_id"].as_str() == Some(user_id))
-            .then(|| row.payload["summary"].as_str().map(str::to_owned))
-            .flatten();
-    }
-    sqlx::query_scalar::<_, String>(
-        "SELECT summary FROM coach_summaries WHERE session_id = $1 AND user_id = $2",
-    )
-    .bind(session_id)
-    .bind(user_id)
-    .fetch_optional(&state.pool)
-    .await
-    .ok()
-    .flatten()
+    let row = state
+        .dynamo
+        .get(
+            "TABLE#coach_summaries",
+            &crate::dynamo::DynamoStore::key_for_id(session_id),
+        )
+        .await
+        .ok()??;
+    (row.payload["user_id"].as_str() == Some(user_id))
+        .then(|| row.payload["summary"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 async fn load_other_summaries(state: &AppState, user_id: &str, session_id: &str) -> Vec<String> {
-    if state.config.database_backend == "dynamodb" {
-        let Some(store) = state.dynamo.as_deref() else {
-            return Vec::new();
-        };
-        let Ok(mut rows) = store.list("coach_summaries").await else {
-            return Vec::new();
-        };
-        rows.retain(|row| {
-            row.payload["user_id"].as_str() == Some(user_id)
-                && row.payload["session_id"].as_str() != Some(session_id)
-        });
-        rows.sort_by(|a, b| {
-            b.payload["updated_at"]
-                .as_str()
-                .cmp(&a.payload["updated_at"].as_str())
-        });
-        return rows
-            .into_iter()
-            .take(SUMMARY_LIMIT as usize)
-            .filter_map(|row| {
-                row.payload["summary"]
-                    .as_str()
-                    .map(|value| trim(value, SUMMARY_MAX_CHARS))
-            })
-            .collect();
-    }
-    let rows = sqlx::query_scalar::<_, String>(
-        "SELECT summary FROM coach_summaries
-         WHERE user_id = $1 AND session_id <> $2
-         ORDER BY updated_at DESC
-         LIMIT $3",
-    )
-    .bind(user_id)
-    .bind(session_id)
-    .bind(SUMMARY_LIMIT)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
-
+    let Ok(mut rows) = state.dynamo.list("coach_summaries").await else {
+        return Vec::new();
+    };
+    rows.retain(|row| {
+        row.payload["user_id"].as_str() == Some(user_id)
+            && row.payload["session_id"].as_str() != Some(session_id)
+    });
+    rows.sort_by(|a, b| {
+        b.payload["updated_at"]
+            .as_str()
+            .cmp(&a.payload["updated_at"].as_str())
+    });
     rows.into_iter()
-        .map(|summary| trim(&summary, SUMMARY_MAX_CHARS))
+        .take(SUMMARY_LIMIT as usize)
+        .filter_map(|row| {
+            row.payload["summary"]
+                .as_str()
+                .map(|value| trim(value, SUMMARY_MAX_CHARS))
+        })
         .collect()
 }
 
@@ -203,68 +153,32 @@ async fn load_keyword_lines(
     session_id: &str,
     message: &str,
 ) -> Vec<(String, String)> {
-    if state.config.database_backend == "dynamodb" {
-        let Some(store) = state.dynamo.as_deref() else {
-            return Vec::new();
-        };
-        let Ok(mut rows) = store.list("chat_messages").await else {
-            return Vec::new();
-        };
-        rows.retain(|row| {
-            row.payload["user_id"].as_str() == Some(user_id)
-                && row.payload["session_id"].as_str() != Some(session_id)
-        });
-        rows.sort_by(|a, b| b.payload["seq"].as_i64().cmp(&a.payload["seq"].as_i64()));
-        let mut out = Vec::new();
-        for keyword in keywords(message) {
-            for row in rows
-                .iter()
-                .filter(|row| {
-                    row.payload["content"]
-                        .as_str()
-                        .is_some_and(|content| content.to_lowercase().contains(&keyword))
-                })
-                .take(KEYWORD_LINES as usize)
-            {
-                let pair = (
-                    row.payload["role"].as_str().unwrap_or("user").to_string(),
-                    row.payload["content"].as_str().unwrap_or("").to_string(),
-                );
-                if !out.contains(&pair) {
-                    out.push(pair);
-                }
-            }
-            if out.len() >= MERGED_LINES_LIMIT {
-                break;
-            }
-        }
-        return out;
-    }
-    let mut out: Vec<(String, String)> = Vec::new();
+    let Ok(mut rows) = state.dynamo.list("chat_messages").await else {
+        return Vec::new();
+    };
+    rows.retain(|row| {
+        row.payload["user_id"].as_str() == Some(user_id)
+            && row.payload["session_id"].as_str() != Some(session_id)
+    });
+    rows.sort_by(|a, b| b.payload["seq"].as_i64().cmp(&a.payload["seq"].as_i64()));
+    let mut out = Vec::new();
     for keyword in keywords(message) {
-        let pattern = format!("%{keyword}%");
-        let rows = sqlx::query_as::<_, (String, String)>(
-            "SELECT role, content FROM chat_messages
-             WHERE user_id = $1 AND session_id <> $2 AND content ILIKE $3
-             ORDER BY seq DESC
-             LIMIT $4",
-        )
-        .bind(user_id)
-        .bind(session_id)
-        .bind(&pattern)
-        .bind(KEYWORD_LINES)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
-
-        for (role, content) in rows {
-            if out
-                .iter()
-                .any(|(existing_role, existing)| existing_role == &role && existing == &content)
-            {
-                continue;
+        for row in rows
+            .iter()
+            .filter(|row| {
+                row.payload["content"]
+                    .as_str()
+                    .is_some_and(|content| content.to_lowercase().contains(&keyword))
+            })
+            .take(KEYWORD_LINES as usize)
+        {
+            let pair = (
+                row.payload["role"].as_str().unwrap_or("user").to_string(),
+                row.payload["content"].as_str().unwrap_or("").to_string(),
+            );
+            if !out.contains(&pair) {
+                out.push(pair);
             }
-            out.push((role, content));
         }
         if out.len() >= MERGED_LINES_LIMIT {
             break;
@@ -391,33 +305,20 @@ fn parse_json(raw: &str) -> Option<Value> {
 
 /// Runs maintenance when the session crosses another block of messages.
 pub async fn maybe_maintain(state: &AppState, user_id: &str, session_id: &str) {
-    let total: i64 = if state.config.database_backend == "dynamodb" {
-        match state.dynamo.as_deref() {
-            Some(store) => store
-                .list("chat_messages")
-                .await
-                .ok()
-                .map(|rows| {
-                    rows.iter()
-                        .filter(|row| {
-                            row.payload["user_id"].as_str() == Some(user_id)
-                                && row.payload["session_id"].as_str() == Some(session_id)
-                        })
-                        .count() as i64
-                })
-                .unwrap_or(0),
-            None => 0,
-        }
-    } else {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM chat_messages WHERE session_id = $1 AND user_id = $2",
-        )
-        .bind(session_id)
-        .bind(user_id)
-        .fetch_one(&state.pool)
+    let total: i64 = state
+        .dynamo
+        .list("chat_messages")
         .await
-        .unwrap_or(0)
-    };
+        .ok()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    row.payload["user_id"].as_str() == Some(user_id)
+                        && row.payload["session_id"].as_str() == Some(session_id)
+                })
+                .count() as i64
+        })
+        .unwrap_or(0);
 
     // Turns add two messages, but a failed half-turn can leave an odd count.
     // Treat the first message past a block boundary as the trigger too.
@@ -429,83 +330,49 @@ pub async fn maybe_maintain(state: &AppState, user_id: &str, session_id: &str) {
 
 /// One AI call that refreshes the session summary and extracts new facts.
 pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
-    let existing = if state.config.database_backend == "dynamodb" {
-        match state.dynamo.as_deref() {
-            Some(store) => store
-                .get(
-                    "TABLE#coach_summaries",
-                    &crate::dynamo::DynamoStore::key_for_id(session_id),
-                )
-                .await
-                .ok()
-                .flatten()
-                .filter(|row| row.payload["user_id"].as_str() == Some(user_id))
-                .map(|row| {
-                    (
-                        row.payload["summary"].as_str().unwrap_or("").to_string(),
-                        row.payload["covered_until_seq"].as_i64().unwrap_or(0),
-                    )
-                }),
-            None => None,
-        }
-    } else {
-        sqlx::query_as::<_, (String, i64)>(
-            "SELECT summary, covered_until_seq FROM coach_summaries
-             WHERE session_id = $1 AND user_id = $2",
+    let existing = state
+        .dynamo
+        .get(
+            "TABLE#coach_summaries",
+            &crate::dynamo::DynamoStore::key_for_id(session_id),
         )
-        .bind(session_id)
-        .bind(user_id)
-        .fetch_optional(&state.pool)
         .await
         .ok()
         .flatten()
-    };
+        .filter(|row| row.payload["user_id"].as_str() == Some(user_id))
+        .map(|row| {
+            (
+                row.payload["summary"].as_str().unwrap_or("").to_string(),
+                row.payload["covered_until_seq"].as_i64().unwrap_or(0),
+            )
+        });
 
     let (previous, covered) = existing.unwrap_or_default();
 
-    let known_facts: Vec<(String, String)> = if state.config.database_backend == "dynamodb" {
-        match state.dynamo.as_deref() {
-            Some(store) => {
-                let mut rows = store.list("coach_facts").await.unwrap_or_default();
-                rows.retain(|row| {
-                    row.payload["user_id"].as_str() == Some(user_id)
-                        && row.payload["active"].as_bool().unwrap_or(true)
-                });
-                rows.sort_by(|a, b| {
-                    b.payload["updated_at"]
-                        .as_str()
-                        .cmp(&a.payload["updated_at"].as_str())
-                });
-                rows.into_iter()
-                    .take(FACT_LIMIT as usize)
-                    .filter_map(|row| {
-                        Some((
-                            row.payload["id"].as_str()?.to_string(),
-                            row.payload["fact"].as_str()?.to_string(),
-                        ))
-                    })
-                    .collect()
-            }
-            None => Vec::new(),
-        }
-    } else {
-        sqlx::query_as(
-            "SELECT id, fact FROM coach_facts
-             WHERE user_id = $1 AND active
-             ORDER BY updated_at DESC LIMIT $2",
-        )
-        .bind(user_id)
-        .bind(FACT_LIMIT)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default()
+    let known_facts: Vec<(String, String)> = {
+        let mut rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        rows.retain(|row| {
+            row.payload["user_id"].as_str() == Some(user_id)
+                && row.payload["active"].as_bool().unwrap_or(true)
+        });
+        rows.sort_by(|a, b| {
+            b.payload["updated_at"]
+                .as_str()
+                .cmp(&a.payload["updated_at"].as_str())
+        });
+        rows.into_iter()
+            .take(FACT_LIMIT as usize)
+            .filter_map(|row| {
+                Some((
+                    row.payload["id"].as_str()?.to_string(),
+                    row.payload["fact"].as_str()?.to_string(),
+                ))
+            })
+            .collect()
     };
 
-    let rows: Vec<(i64, String, String)> = if state.config.database_backend == "dynamodb" {
-        let mut messages = match state.dynamo.as_deref() {
-            Some(store) => store.list("chat_messages").await.unwrap_or_default(),
-            None => Vec::new(),
-        };
+    let rows: Vec<(i64, String, String)> = {
+        let mut messages = state.dynamo.list("chat_messages").await.unwrap_or_default();
         messages.retain(|row| {
             row.payload["user_id"].as_str() == Some(user_id)
                 && row.payload["session_id"].as_str() == Some(session_id)
@@ -531,35 +398,6 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
                 ))
             })
             .collect()
-    } else if previous.is_empty() {
-        // First pass: summarise the latest block, which is the most useful.
-        let mut rows = sqlx::query_as::<_, (i64, String, String)>(
-            "SELECT seq, role, content FROM chat_messages
-             WHERE session_id = $1 AND user_id = $2
-             ORDER BY seq DESC LIMIT $3",
-        )
-        .bind(session_id)
-        .bind(user_id)
-        .bind(MAINTENANCE_MAX_MESSAGES)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
-        rows.reverse();
-        rows
-    } else {
-        // Later passes: only what the summary has not seen yet.
-        sqlx::query_as::<_, (i64, String, String)>(
-            "SELECT seq, role, content FROM chat_messages
-             WHERE session_id = $1 AND user_id = $2 AND seq > $3
-             ORDER BY seq ASC LIMIT $4",
-        )
-        .bind(session_id)
-        .bind(user_id)
-        .bind(covered)
-        .bind(MAINTENANCE_MAX_MESSAGES)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default()
     };
 
     if rows.is_empty() {
@@ -660,52 +498,34 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
         .to_string();
 
     if !summary.is_empty() {
-        if state.config.database_backend == "dynamodb" {
-            if let Some(store) = state.dynamo.as_deref() {
-                let key = crate::dynamo::DynamoStore::key_for_id(session_id);
-                for _ in 0..4 {
-                    let old = store
-                        .get("TABLE#coach_summaries", &key)
-                        .await
-                        .ok()
-                        .flatten();
-                    let payload = serde_json::json!({
-                        "session_id": session_id,
-                        "user_id": user_id,
-                        "summary": summary,
-                        "covered_until_seq": last_seq,
-                        "updated_at": crate::db::now_text(),
-                    });
-                    if store
-                        .put(
-                            "coach_summaries",
-                            &key,
-                            &payload,
-                            old.as_ref().map(|row| row.raw_payload.as_str()),
-                        )
-                        .await
-                        .is_ok()
-                    {
-                        break;
-                    }
-                }
+        let key = crate::dynamo::DynamoStore::key_for_id(session_id);
+        for _ in 0..4 {
+            let old = state
+                .dynamo
+                .get("TABLE#coach_summaries", &key)
+                .await
+                .ok()
+                .flatten();
+            let payload = serde_json::json!({
+                "session_id": session_id,
+                "user_id": user_id,
+                "summary": summary,
+                "covered_until_seq": last_seq,
+                "updated_at": crate::db::now_text(),
+            });
+            if state
+                .dynamo
+                .put(
+                    "coach_summaries",
+                    &key,
+                    &payload,
+                    old.as_ref().map(|row| row.raw_payload.as_str()),
+                )
+                .await
+                .is_ok()
+            {
+                break;
             }
-        } else {
-            let _ = sqlx::query(
-                "INSERT INTO coach_summaries
-                    (session_id, user_id, summary, covered_until_seq, updated_at)
-                 VALUES ($1, $2, $3, $4, now()::text)
-                 ON CONFLICT (session_id) DO UPDATE SET
-                    summary = excluded.summary,
-                    covered_until_seq = excluded.covered_until_seq,
-                    updated_at = excluded.updated_at",
-            )
-            .bind(session_id)
-            .bind(user_id)
-            .bind(&summary)
-            .bind(last_seq)
-            .execute(&state.pool)
-            .await;
         }
     }
 
@@ -727,28 +547,17 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
 
     for index in retire {
         if let Some((id, _)) = known_facts.get(index.saturating_sub(1)) {
-            if state.config.database_backend == "dynamodb" {
-                if let Some(store) = state.dynamo.as_deref() {
-                    let key = crate::dynamo::DynamoStore::key_for_id(id);
-                    if let Ok(Some(old)) = store.get("TABLE#coach_facts", &key).await {
-                        if old.payload["user_id"].as_str() == Some(user_id) {
-                            let mut payload = old.payload.clone();
-                            payload["active"] = serde_json::json!(false);
-                            payload["updated_at"] = serde_json::json!(crate::db::now_text());
-                            let _ = store
-                                .put("coach_facts", &key, &payload, Some(&old.raw_payload))
-                                .await;
-                        }
-                    }
+            let key = crate::dynamo::DynamoStore::key_for_id(id);
+            if let Ok(Some(old)) = state.dynamo.get("TABLE#coach_facts", &key).await {
+                if old.payload["user_id"].as_str() == Some(user_id) {
+                    let mut payload = old.payload.clone();
+                    payload["active"] = serde_json::json!(false);
+                    payload["updated_at"] = serde_json::json!(crate::db::now_text());
+                    let _ = state
+                        .dynamo
+                        .put("coach_facts", &key, &payload, Some(&old.raw_payload))
+                        .await;
                 }
-            } else {
-                let _ = sqlx::query(
-                    "UPDATE coach_facts SET active = false WHERE id = $1 AND user_id = $2",
-                )
-                .bind(id)
-                .bind(user_id)
-                .execute(&state.pool)
-                .await;
             }
         }
     }
@@ -772,142 +581,80 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     }
 
     for fact in &new_facts {
-        if state.config.database_backend == "dynamodb" {
-            if let Some(store) = state.dynamo.as_deref() {
-                let rows = store.list("coach_facts").await.unwrap_or_default();
-                let existing = rows.into_iter().find(|row| {
-                    row.payload["user_id"].as_str() == Some(user_id)
-                        && row.payload["active"].as_bool().unwrap_or(true)
-                        && row.payload["fact"]
-                            .as_str()
-                            .is_some_and(|value| value.eq_ignore_ascii_case(fact))
-                });
-                if let Some(old) = existing {
-                    let mut payload = old.payload.clone();
-                    payload["updated_at"] = serde_json::json!(crate::db::now_text());
-                    let _ = store
-                        .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
-                        .await;
-                } else {
-                    let id = uuid::Uuid::new_v4().to_string();
-                    let now = crate::db::now_text();
-                    let payload = serde_json::json!({
-                        "id": id,
-                        "user_id": user_id,
-                        "fact": fact,
-                        "source_session": session_id,
-                        "active": true,
-                        "created_at": now,
-                        "updated_at": now,
-                    });
-                    let _ = store
-                        .put(
-                            "coach_facts",
-                            &crate::dynamo::DynamoStore::key_for_id(&id),
-                            &payload,
-                            None,
-                        )
-                        .await;
-                }
-            }
-            continue;
+        let rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        let existing = rows.into_iter().find(|row| {
+            row.payload["user_id"].as_str() == Some(user_id)
+                && row.payload["active"].as_bool().unwrap_or(true)
+                && row.payload["fact"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(fact))
+        });
+        if let Some(old) = existing {
+            let mut payload = old.payload.clone();
+            payload["updated_at"] = serde_json::json!(crate::db::now_text());
+            let _ = state
+                .dynamo
+                .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
+                .await;
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            let now = crate::db::now_text();
+            let payload = serde_json::json!({
+                "id": id,
+                "user_id": user_id,
+                "fact": fact,
+                "source_session": session_id,
+                "active": true,
+                "created_at": now,
+                "updated_at": now,
+            });
+            let _ = state
+                .dynamo
+                .put(
+                    "coach_facts",
+                    &crate::dynamo::DynamoStore::key_for_id(&id),
+                    &payload,
+                    None,
+                )
+                .await;
         }
-        let existing: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM coach_facts
-             WHERE user_id = $1 AND active AND lower(fact) = lower($2)
-             LIMIT 1",
-        )
-        .bind(user_id)
-        .bind(fact)
-        .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten();
-        if let Some(id) = existing {
-            let _ = sqlx::query(
-                "UPDATE coach_facts SET updated_at = now()::text WHERE id = $1 AND user_id = $2",
-            )
-            .bind(&id)
-            .bind(user_id)
-            .execute(&state.pool)
-            .await;
-            continue;
-        }
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let _ = sqlx::query(
-            "INSERT INTO coach_facts (id, user_id, fact, source_session)
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(&id)
-        .bind(user_id)
-        .bind(fact)
-        .bind(session_id)
-        .execute(&state.pool)
-        .await;
     }
 
-    let active: i64 = if state.config.database_backend == "dynamodb" {
-        match state.dynamo.as_deref() {
-            Some(store) => store
-                .list("coach_facts")
-                .await
-                .ok()
-                .map(|rows| {
-                    rows.iter()
-                        .filter(|row| {
-                            row.payload["user_id"].as_str() == Some(user_id)
-                                && row.payload["active"].as_bool().unwrap_or(true)
-                        })
-                        .count() as i64
+    let active: i64 = state
+        .dynamo
+        .list("coach_facts")
+        .await
+        .ok()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    row.payload["user_id"].as_str() == Some(user_id)
+                        && row.payload["active"].as_bool().unwrap_or(true)
                 })
-                .unwrap_or(0),
-            None => 0,
-        }
-    } else {
-        sqlx::query_scalar("SELECT count(*) FROM coach_facts WHERE user_id = $1 AND active")
-            .bind(user_id)
-            .fetch_one(&state.pool)
-            .await
-            .unwrap_or(0)
-    };
+                .count() as i64
+        })
+        .unwrap_or(0);
 
     if active > FACT_LIMIT {
         let excess = active - FACT_LIMIT;
-        if state.config.database_backend == "dynamodb" {
-            if let Some(store) = state.dynamo.as_deref() {
-                let mut rows = store.list("coach_facts").await.unwrap_or_default();
-                rows.retain(|row| {
-                    row.payload["user_id"].as_str() == Some(user_id)
-                        && row.payload["active"].as_bool().unwrap_or(true)
-                });
-                rows.sort_by(|a, b| {
-                    a.payload["updated_at"]
-                        .as_str()
-                        .cmp(&b.payload["updated_at"].as_str())
-                });
-                for old in rows.into_iter().take(excess as usize) {
-                    let mut payload = old.payload.clone();
-                    payload["active"] = serde_json::json!(false);
-                    payload["updated_at"] = serde_json::json!(crate::db::now_text());
-                    let _ = store
-                        .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
-                        .await;
-                }
-            }
-        } else {
-            let _ = sqlx::query(
-                "UPDATE coach_facts SET active = false WHERE id IN (
-                    SELECT id FROM coach_facts
-                    WHERE user_id = $1 AND active
-                    ORDER BY updated_at ASC
-                    LIMIT $2
-                )",
-            )
-            .bind(user_id)
-            .bind(excess)
-            .execute(&state.pool)
-            .await;
+        let mut rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        rows.retain(|row| {
+            row.payload["user_id"].as_str() == Some(user_id)
+                && row.payload["active"].as_bool().unwrap_or(true)
+        });
+        rows.sort_by(|a, b| {
+            a.payload["updated_at"]
+                .as_str()
+                .cmp(&b.payload["updated_at"].as_str())
+        });
+        for old in rows.into_iter().take(excess as usize) {
+            let mut payload = old.payload.clone();
+            payload["active"] = serde_json::json!(false);
+            payload["updated_at"] = serde_json::json!(crate::db::now_text());
+            let _ = state
+                .dynamo
+                .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
+                .await;
         }
     }
 }

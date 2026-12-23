@@ -1,7 +1,7 @@
 //! FitMentor API — Rust on AWS Lambda.
 //!
 //! Bindings:
-//! - DynamoDB for application data (with a preserved Neon archive)
+//! - DynamoDB for application data
 //! - Configured AI gateway for generation and image analysis
 //!
 //! The Cloudflare Pages front end authenticates users and calls this API
