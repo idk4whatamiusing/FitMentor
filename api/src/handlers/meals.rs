@@ -1,6 +1,6 @@
 //! Account-owned meal entries with private S3 photos.
 
-use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
+use aws_sdk_dynamodb::types::{AttributeValue, Delete, TransactWriteItem, Update};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth;
 use crate::db;
-use crate::dynamo::{DynamoRow, DynamoStore};
+use crate::dynamo::{user_partition, DynamoRow, DynamoStore};
 use crate::error::{ApiError, ApiResult};
 use crate::{dynamo_logs, dynamo_user};
 
@@ -62,27 +62,12 @@ async fn dynamo_user_id(store: &DynamoStore, subject: &str) -> Result<String, Ap
         .ok_or(ApiError::Unauthorized)
 }
 
-fn conditional_put(
-    store: &DynamoStore,
-    table: &str,
-    key: &str,
-    payload: &Value,
-    old: Option<&str>,
-) -> Result<TransactWriteItem, String> {
-    let mut put = Put::builder()
-        .table_name(store.table_name())
-        .item("pk", AttributeValue::S(format!("TABLE#{table}")))
-        .item("sk", AttributeValue::S(key.into()))
-        .item("payload", AttributeValue::S(payload.to_string()));
-    put = match old {
-        Some(value) => put
-            .condition_expression("payload = :old")
-            .expression_attribute_values(":old", AttributeValue::S(value.into())),
-        None => put.condition_expression("attribute_not_exists(pk)"),
-    };
-    Ok(TransactWriteItem::builder()
-        .put(put.build().map_err(|error| error.to_string())?)
-        .build())
+fn meal_partition(user_id: &str) -> String {
+    user_partition("meal_entries", user_id)
+}
+
+fn daily_partition(user_id: &str) -> String {
+    user_partition("daily_logs", user_id)
 }
 
 fn meal_counter(
@@ -126,7 +111,7 @@ async fn dynamo_meals(
     date: &str,
 ) -> Result<Vec<DynamoRow>, String> {
     let mut rows: Vec<DynamoRow> = store
-        .list("meal_entries")
+        .query(&meal_partition(user_id))
         .await?
         .into_iter()
         .filter(|row| {
@@ -174,7 +159,7 @@ async fn create_dynamo(
             "created_at": db::now_text(),
         });
         let mut actions = vec![
-            conditional_put(store, "meal_entries", &key, &payload, None)?,
+            store.put_item(&meal_partition(user_id), &key, &payload, None, None)?,
             meal_counter(store, user_id, &input.date, true)?,
         ];
         if !input.imported {
@@ -190,12 +175,12 @@ async fn create_dynamo(
                 .as_ref()
                 .map(|(_, row)| row.key.clone())
                 .unwrap_or_else(|| DynamoStore::key_for_id(log["id"].as_str().unwrap_or_default()));
-            actions.push(conditional_put(
-                store,
-                "daily_logs",
+            actions.push(store.put_item(
+                &daily_partition(user_id),
                 &log_key,
                 &log,
                 old.as_ref().map(|(_, row)| row.raw_payload.as_str()),
+                None,
             )?);
         }
         if store.transact(actions).await.is_ok() {
@@ -212,7 +197,8 @@ async fn create_dynamo(
 
 async fn delete_dynamo(store: &DynamoStore, user_id: &str, id: &str) -> Result<bool, String> {
     for _ in 0..5 {
-        let Some(meal) = store.list("meal_entries").await?.into_iter().find(|row| {
+        let partition = meal_partition(user_id);
+        let Some(meal) = store.query(&partition).await?.into_iter().find(|row| {
             row.payload["id"].as_str() == Some(id)
                 && row.payload["user_id"].as_str() == Some(user_id)
         }) else {
@@ -222,7 +208,7 @@ async fn delete_dynamo(store: &DynamoStore, user_id: &str, id: &str) -> Result<b
         let protein = meal.payload["protein_g"].as_i64().unwrap_or(0);
         let delete = Delete::builder()
             .table_name(store.table_name())
-            .key("pk", AttributeValue::S("TABLE#meal_entries".into()))
+            .key("pk", AttributeValue::S(partition))
             .key("sk", AttributeValue::S(meal.key.clone()))
             .condition_expression("payload = :old")
             .expression_attribute_values(":old", AttributeValue::S(meal.raw_payload.clone()))
@@ -237,12 +223,12 @@ async fn delete_dynamo(store: &DynamoStore, user_id: &str, id: &str) -> Result<b
                 let mut log = old.payload.clone();
                 log["protein_g"] = json!((log["protein_g"].as_i64().unwrap_or(0) - protein).max(0));
                 log["updated_at"] = json!(db::now_text());
-                actions.push(conditional_put(
-                    store,
-                    "daily_logs",
+                actions.push(store.put_item(
+                    &daily_partition(user_id),
                     &old.key,
                     &log,
                     Some(&old.raw_payload),
+                    None,
                 )?);
             }
         }
@@ -364,7 +350,7 @@ pub async fn delete(
 mod tests {
     use super::valid_preview;
     use super::{create_dynamo, delete_dynamo, dynamo_meals, MealInput};
-    use crate::dynamo::DynamoStore;
+    use crate::dynamo::{user_partition, DynamoStore};
     use aws_sdk_dynamodb::types::AttributeValue;
     use chrono::Utc;
     use uuid::Uuid;
@@ -425,7 +411,7 @@ mod tests {
 
         for (pk, sk) in [
             (
-                "TABLE#daily_logs".to_string(),
+                user_partition("daily_logs", &user_id),
                 DynamoStore::key_for_id(&format!("{user_id}:{date}")),
             ),
             (

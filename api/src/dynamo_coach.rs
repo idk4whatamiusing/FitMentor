@@ -1,12 +1,19 @@
 //! Coach session and message persistence for DynamoDB.
 
-use aws_sdk_dynamodb::types::{AttributeValue, Put, TransactWriteItem};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::db::now_text;
-use crate::dynamo::{DynamoRow, DynamoStore};
+use crate::dynamo::{user_partition, DynamoRow, DynamoStore};
 use crate::models::SessionRow;
+
+fn sessions_pk(user_id: &str) -> String {
+    user_partition("chat_sessions", user_id)
+}
+
+fn messages_pk(user_id: &str) -> String {
+    user_partition("chat_messages", user_id)
+}
 
 pub async fn session(
     store: &DynamoStore,
@@ -14,7 +21,7 @@ pub async fn session(
     session_id: &str,
 ) -> Result<Option<(SessionRow, DynamoRow)>, String> {
     let row = store
-        .get("TABLE#chat_sessions", &DynamoStore::key_for_id(session_id))
+        .get(&sessions_pk(user_id), &DynamoStore::key_for_id(session_id))
         .await?;
     row.filter(|row| {
         row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
@@ -30,7 +37,7 @@ pub async fn session(
 
 pub async fn sessions(store: &DynamoStore, user_id: &str) -> Result<Vec<SessionRow>, String> {
     let mut rows: Vec<SessionRow> = store
-        .list("chat_sessions")
+        .query(&sessions_pk(user_id))
         .await?
         .into_iter()
         .filter(|row| {
@@ -49,7 +56,7 @@ pub async fn messages(
     session_id: &str,
 ) -> Result<Vec<Value>, String> {
     let mut rows: Vec<DynamoRow> = store
-        .list("chat_messages")
+        .query(&messages_pk(user_id))
         .await?
         .into_iter()
         .filter(|row| {
@@ -84,11 +91,12 @@ pub async fn insert_messages(
     if items.is_empty() {
         return Ok(());
     }
+    let partition = messages_pk(user_id);
     for _ in 0..5 {
         if session(store, user_id, session_id).await?.is_none() {
             return Err("chat session not found".into());
         }
-        let rows = store.list("chat_messages").await?;
+        let rows = store.query(&partition).await?;
         let max_seq = rows
             .iter()
             .filter(|row| {
@@ -111,15 +119,13 @@ pub async fn insert_messages(
                 "seq": seq,
                 "created_at": now_text(),
             });
-            let put = Put::builder()
-                .table_name(store.table_name())
-                .item("pk", AttributeValue::S("TABLE#chat_messages".into()))
-                .item("sk", AttributeValue::S(DynamoStore::key_for_id(&id)))
-                .item("payload", AttributeValue::S(payload.to_string()))
-                .condition_expression("attribute_not_exists(pk)")
-                .build()
-                .map_err(|error| error.to_string())?;
-            actions.push(TransactWriteItem::builder().put(put).build());
+            actions.push(store.put_item(
+                &partition,
+                &DynamoStore::key_for_id(&id),
+                &payload,
+                None,
+                None,
+            )?);
         }
         if store.transact(actions).await.is_ok() {
             return Ok(());
@@ -145,7 +151,7 @@ pub async fn create_session(
     });
     store
         .put(
-            "chat_sessions",
+            &sessions_pk(user_id),
             &DynamoStore::key_for_id(&id),
             &payload,
             None,
@@ -174,7 +180,12 @@ pub async fn update_session(
         }
         payload["updated_at"] = json!(now_text());
         if store
-            .put("chat_sessions", &old.key, &payload, Some(&old.raw_payload))
+            .put(
+                &sessions_pk(user_id),
+                &old.key,
+                &payload,
+                Some(&old.raw_payload),
+            )
             .await
             .is_ok()
         {
@@ -191,9 +202,11 @@ pub async fn delete_session(
     user_id: &str,
     session_id: &str,
 ) -> Result<bool, String> {
+    let partition = sessions_pk(user_id);
+    let messages_partition = messages_pk(user_id);
     for _ in 0..5 {
         let Some(old) = store
-            .get("TABLE#chat_sessions", &DynamoStore::key_for_id(session_id))
+            .get(&partition, &DynamoStore::key_for_id(session_id))
             .await?
         else {
             return Ok(false);
@@ -205,34 +218,29 @@ pub async fn delete_session(
             let mut tombstone = old.payload.clone();
             tombstone["deleted_at"] = json!(now_text());
             if store
-                .put(
-                    "chat_sessions",
-                    &old.key,
-                    &tombstone,
-                    Some(&old.raw_payload),
-                )
+                .put(&partition, &old.key, &tombstone, Some(&old.raw_payload))
                 .await
                 .is_err()
             {
                 continue;
             }
         }
-        let rows = store.list("chat_messages").await?;
+        let rows = store.query(&messages_partition).await?;
         for row in rows {
             if row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
                 && row.payload.get("session_id").and_then(Value::as_str) == Some(session_id)
             {
                 store
-                    .delete_if_unchanged("chat_messages", &row.key, &row.raw_payload)
+                    .delete_if_unchanged(&messages_partition, &row.key, &row.raw_payload)
                     .await?;
             }
         }
         let current = store
-            .get("TABLE#chat_sessions", &DynamoStore::key_for_id(session_id))
+            .get(&partition, &DynamoStore::key_for_id(session_id))
             .await?
             .ok_or("chat session vanished")?;
         store
-            .delete_if_unchanged("chat_sessions", &current.key, &current.raw_payload)
+            .delete_if_unchanged(&partition, &current.key, &current.raw_payload)
             .await?;
         return Ok(true);
     }

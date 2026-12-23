@@ -8,7 +8,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::dynamo::DynamoStore;
+use crate::dynamo::{user_partition, DynamoStore};
 
 pub const STREAK_THRESHOLDS: [i64; 7] = [3, 7, 14, 30, 60, 100, 365];
 pub const WORKOUT_THRESHOLDS: [i64; 7] = [1, 10, 25, 50, 100, 250, 500];
@@ -37,7 +37,7 @@ pub struct MilestoneStats {
 
 pub async fn stats_dynamo(store: &DynamoStore, user_id: &str) -> Result<MilestoneStats, String> {
     let mut logs: Vec<Value> = store
-        .list("daily_logs")
+        .query(&user_partition("daily_logs", user_id))
         .await?
         .into_iter()
         .filter(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(user_id))
@@ -84,7 +84,8 @@ pub async fn award_dynamo(
     user_id: &str,
 ) -> Result<Vec<MilestoneAward>, String> {
     let stats = stats_dynamo(store, user_id).await?;
-    let existing = store.list("milestones").await?;
+    let partition = user_partition("milestones", user_id);
+    let existing = store.query(&partition).await?;
     let mut awarded = Vec::new();
     for (kind, value, thresholds) in [
         ("streak", stats.streak, &STREAK_THRESHOLDS[..]),
@@ -111,13 +112,13 @@ pub async fn award_dynamo(
                 "threshold": threshold,
                 "awarded_at": awarded_at,
             });
-            if store.put("milestones", &key, &payload, None).await.is_ok() {
+            if store.put(&partition, &key, &payload, None).await.is_ok() {
                 awarded.push(MilestoneAward {
                     kind: kind.into(),
                     threshold,
                     awarded_at,
                 });
-            } else if store.get("TABLE#milestones", &key).await?.is_none() {
+            } else if store.get(&partition, &key).await?.is_none() {
                 return Err("milestone write failed".into());
             }
         }
@@ -127,7 +128,7 @@ pub async fn award_dynamo(
 
 pub async fn list_dynamo(store: &DynamoStore, user_id: &str) -> Result<Vec<MilestoneRow>, String> {
     let mut rows: Vec<MilestoneRow> = store
-        .list("milestones")
+        .query(&user_partition("milestones", user_id))
         .await?
         .into_iter()
         .filter(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(user_id))

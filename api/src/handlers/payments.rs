@@ -13,7 +13,7 @@ use sha2::Sha256;
 use crate::app::AppState;
 use crate::auth;
 use crate::config::Config;
-use crate::dynamo::DynamoStore;
+use crate::dynamo::{user_partition, DynamoStore};
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 
@@ -128,7 +128,7 @@ pub async fn get_subscription(State(state): State<AppState>, headers: HeaderMap)
         return Ok(Json(json!({ "data": { "subscription": null } })));
     };
     let mut rows = store
-        .list("subscriptions")
+        .query(&user_partition("subscriptions", &user_id))
         .await
         .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?;
     rows.retain(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(&user_id));
@@ -245,7 +245,7 @@ async fn process_subscription(
     };
 
     let existing = store
-        .list("subscriptions")
+        .query(&user_partition("subscriptions", &user_id))
         .await
         .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?
         .into_iter()
@@ -358,20 +358,21 @@ fn polar_guard_put(
 
 fn subscription_put(
     store: &DynamoStore,
+    partition: &str,
     key: &str,
     payload: &Value,
     old: Option<&str>,
 ) -> Result<TransactWriteItem, ApiError> {
     let mut put = Put::builder()
         .table_name(store.table_name())
-        .item("pk", AttributeValue::S("TABLE#subscriptions".into()))
+        .item("pk", AttributeValue::S(partition.into()))
         .item("sk", AttributeValue::S(key.into()))
         .item("payload", AttributeValue::S(payload.to_string()));
     put = match old {
         Some(value) => put
             .condition_expression("payload = :old")
             .expression_attribute_values(":old", AttributeValue::S(value.into())),
-        None => put.condition_expression("attribute_not_exists(pk)"),
+        None => put.condition_expression("attribute_not_exists(pk) AND attribute_not_exists(sk)"),
     };
     Ok(TransactWriteItem::builder()
         .put(
@@ -394,9 +395,10 @@ async fn upsert_subscription_dynamo(
     period_end: Option<&str>,
     cancel: bool,
 ) -> Result<(), ApiError> {
+    let partition = user_partition("subscriptions", user_id);
     for _ in 0..5 {
         let rows = store
-            .list("subscriptions")
+            .query(&partition)
             .await
             .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?;
         let old = rows.into_iter().find(|row| {
@@ -452,7 +454,7 @@ async fn upsert_subscription_dynamo(
             }
             if store
                 .put(
-                    "subscriptions",
+                    &partition,
                     &key,
                     &payload,
                     old.as_ref().map(|row| row.raw_payload.as_str()),
@@ -464,7 +466,18 @@ async fn upsert_subscription_dynamo(
             }
             continue;
         }
-        let mut actions = vec![polar_guard_put(store, polar_sub_id, user_id)?];
+        let mut actions = Vec::new();
+        let existing_guard = store
+            .get(&format!("POLAR#SUB#{polar_sub_id}"), "LOOKUP")
+            .await
+            .map_err(|_| ApiError::Internal("subscription lookup failed".into()))?;
+        if let Some(guard) = existing_guard {
+            if guard.payload["user_id"].as_str() != Some(user_id) {
+                return Err(ApiError::Unauthorized);
+            }
+        } else {
+            actions.push(polar_guard_put(store, polar_sub_id, user_id)?);
+        }
         if let Some(previous_sub) = previous_sub {
             let guard = store
                 .get(&format!("POLAR#SUB#{previous_sub}"), "LOOKUP")
@@ -486,6 +499,7 @@ async fn upsert_subscription_dynamo(
         }
         actions.push(subscription_put(
             store,
+            &partition,
             &key,
             &payload,
             old.as_ref().map(|row| row.raw_payload.as_str()),

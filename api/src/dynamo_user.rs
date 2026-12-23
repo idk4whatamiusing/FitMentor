@@ -1,11 +1,11 @@
 //! User and profile operations for the DynamoDB backend.
 
-use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem};
+use aws_sdk_dynamodb::types::TransactWriteItem;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::db::now_text;
-use crate::dynamo::{DynamoRow, DynamoStore};
+use crate::dynamo::{table_partition, user_partition, DynamoRow, DynamoStore};
 use crate::models::{ProfileRow, UserRow};
 
 fn subject_pk(subject: &str) -> String {
@@ -21,18 +21,7 @@ fn lookup_item(
     pk: String,
     user_id: &str,
 ) -> Result<TransactWriteItem, String> {
-    let put = Put::builder()
-        .table_name(store.table_name())
-        .item("pk", AttributeValue::S(pk))
-        .item("sk", AttributeValue::S("LOOKUP".into()))
-        .item(
-            "payload",
-            AttributeValue::S(json!({ "user_id": user_id }).to_string()),
-        )
-        .condition_expression("attribute_not_exists(pk)")
-        .build()
-        .map_err(|error| error.to_string())?;
-    Ok(TransactWriteItem::builder().put(put).build())
+    store.put_item(&pk, "LOOKUP", &json!({ "user_id": user_id }), None, None)
 }
 
 fn user_item(
@@ -41,20 +30,13 @@ fn user_item(
     payload: &Value,
     old: Option<&str>,
 ) -> Result<TransactWriteItem, String> {
-    let mut put = Put::builder()
-        .table_name(store.table_name())
-        .item("pk", AttributeValue::S("TABLE#users".into()))
-        .item("sk", AttributeValue::S(DynamoStore::key_for_id(user_id)))
-        .item("payload", AttributeValue::S(payload.to_string()));
-    put = match old {
-        Some(value) => put
-            .condition_expression("payload = :old")
-            .expression_attribute_values(":old", AttributeValue::S(value.into())),
-        None => put.condition_expression("attribute_not_exists(pk)"),
-    };
-    Ok(TransactWriteItem::builder()
-        .put(put.build().map_err(|error| error.to_string())?)
-        .build())
+    store.put_item(
+        &table_partition("users"),
+        &DynamoStore::key_for_id(user_id),
+        payload,
+        old,
+        None,
+    )
 }
 
 fn parse_user(row: &DynamoRow) -> Result<UserRow, String> {
@@ -74,7 +56,7 @@ pub async fn find_user(
         .and_then(Value::as_str)
         .ok_or("subject lookup has no user_id")?;
     let row = store
-        .get("TABLE#users", &DynamoStore::key_for_id(id))
+        .get(&table_partition("users"), &DynamoStore::key_for_id(id))
         .await?
         .ok_or("subject lookup points to a missing user")?;
     let user = parse_user(&row)?;
@@ -97,7 +79,7 @@ pub async fn find_user_by_email(
         .and_then(Value::as_str)
         .ok_or("email lookup has no user_id")?;
     let row = store
-        .get("TABLE#users", &DynamoStore::key_for_id(id))
+        .get(&table_partition("users"), &DynamoStore::key_for_id(id))
         .await?
         .ok_or("email lookup points to a missing user")?;
     let user = parse_user(&row)?;
@@ -126,7 +108,12 @@ pub async fn upsert_user(
             updated["updated_at"] = Value::String(now_text());
             if user.email.to_lowercase() == email.to_lowercase() {
                 if store
-                    .put("users", &row.key, &updated, Some(&row.raw_payload))
+                    .put(
+                        &table_partition("users"),
+                        &row.key,
+                        &updated,
+                        Some(&row.raw_payload),
+                    )
                     .await
                     .is_ok()
                 {
@@ -141,17 +128,11 @@ pub async fn upsert_user(
             if old_lookup.payload.get("user_id").and_then(Value::as_str) != Some(&user.id) {
                 return Err("old email lookup points to the wrong user".into());
             }
-            let delete_old = Delete::builder()
-                .table_name(store.table_name())
-                .key("pk", AttributeValue::S(email_pk(&user.email)))
-                .key("sk", AttributeValue::S("LOOKUP".into()))
-                .condition_expression("payload = :old")
-                .expression_attribute_values(":old", AttributeValue::S(old_lookup.raw_payload))
-                .build()
-                .map_err(|error| error.to_string())?;
+            let delete_old =
+                store.delete_item(&email_pk(&user.email), "LOOKUP", &old_lookup.raw_payload)?;
             let actions = vec![
                 lookup_item(store, email_pk(email), &user.id)?,
-                TransactWriteItem::builder().delete(delete_old).build(),
+                delete_old,
                 user_item(store, &user.id, &updated, Some(&row.raw_payload))?,
             ];
             if store.transact(actions).await.is_ok() {
@@ -188,7 +169,7 @@ pub async fn find_profile(
     store: &DynamoStore,
     user_id: &str,
 ) -> Result<Option<(ProfileRow, DynamoRow)>, String> {
-    let rows = store.list("profiles").await?;
+    let rows = store.query(&user_partition("profiles", user_id)).await?;
     rows.into_iter()
         .find(|row| row.payload.get("user_id").and_then(Value::as_str) == Some(user_id))
         .map(|row| {
@@ -225,7 +206,9 @@ pub async fn ensure_profile(store: &DynamoStore, user_id: &str) -> Result<Profil
         "updated_at": now,
     });
     let key = DynamoStore::key_for_id(&id);
-    let _ = store.put("profiles", &key, &payload, None).await;
+    let _ = store
+        .put(&user_partition("profiles", user_id), &key, &payload, None)
+        .await;
     find_profile(store, user_id)
         .await?
         .map(|(profile, _)| profile)
@@ -247,7 +230,12 @@ pub async fn update_profile(
         }
         payload["updated_at"] = Value::String(now_text());
         if store
-            .put("profiles", &row.key, &payload, Some(&row.raw_payload))
+            .put(
+                &user_partition("profiles", user_id),
+                &row.key,
+                &payload,
+                Some(&row.raw_payload),
+            )
             .await
             .is_ok()
         {

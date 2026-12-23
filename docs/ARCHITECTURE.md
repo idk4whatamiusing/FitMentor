@@ -37,14 +37,26 @@ EventBridge Scheduler (hourly at :30 UTC) -> fitmentor-planner (Rust Lambda)
 
 DynamoDB stores JSON payloads addressed by `pk` / `sk`:
 
-- `pk = TABLE#<domain>`, `sk = KEY#<json array of primary key values>` for
-  application rows.
+- `sk = KEY#<json array of primary key values>` for application rows.
+- `pk` is scoped by domain and owner/entity so reads query bounded partitions:
+  - `TABLE#<domain>#USER#<owner>` for profiles, daily logs, milestones, meal
+    entries, coach sessions/messages/facts/summaries, subscriptions, media
+    uploads, and community user indexes/notifications/blocks.
+  - `TABLE#<domain>#USER#<owner>#DATE#<date>` for plans/advice and workout
+    completions; `#DAY#<day>` for per-user AI quota.
+  - `TABLE#<domain>#<KIND>#<id>` for entity partitions such as reply
+    parents, post id lookups, reshares, likes per post, reports per post,
+    notification indexes per post, and block reverse indexes.
+  - `TABLE#users` and `TABLE#community_posts` (top-level feed) are the only
+    intentionally global table partitions; the planner iterates users and the
+    feed is cross-user. `myPosts` uses the per-user post index.
 - Lookup items for secondary identities use their own `pk` prefixes (for
-  example `POLAR#SUB#<id>` / `LOOKUP`).
+  example `IDENTITY#SUB#<subject>`, `POLAR#SUB#<id>` / `LOOKUP`).
 - TTL is enabled for OAuth state items.
 
 `api/src/dynamo.rs` (`DynamoStore`) provides `get`, `put` (conditional),
-`list` (query by partition), `delete_if_unchanged`, and transactions.
+`query` (query one scoped partition), `delete_if_unchanged`, and
+transactions. There is no whole-table `list` helper.
 Domain helpers live in `api/src/dynamo_user.rs`, `dynamo_logs.rs`,
 `dynamo_coach.rs`, and handlers under `api/src/handlers/`. Domains include:
 

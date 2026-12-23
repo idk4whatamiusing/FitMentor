@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::app::AppState;
+use crate::dynamo::{table_partition, user_date_partition};
 
 fn today() -> String {
     Utc::now().format("%Y-%m-%d").to_string()
@@ -176,7 +177,8 @@ async fn ensure_plan_dynamo(
 ) -> Result<bool, String> {
     let store = &state.dynamo;
     let table = request.table;
-    let old = store.list(table).await?.into_iter().find(|row| {
+    let partition = user_date_partition(table, user_id, date);
+    let old = store.query(&partition).await?.into_iter().find(|row| {
         row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
             && row.payload.get("date").and_then(Value::as_str) == Some(date)
     });
@@ -203,7 +205,7 @@ async fn ensure_plan_dynamo(
         return Ok(false);
     };
     for _ in 0..4 {
-        let old = store.list(table).await?.into_iter().find(|row| {
+        let old = store.query(&partition).await?.into_iter().find(|row| {
             row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
                 && row.payload.get("date").and_then(Value::as_str) == Some(date)
         });
@@ -240,7 +242,7 @@ async fn ensure_plan_dynamo(
             .unwrap_or_else(|| crate::dynamo::DynamoStore::key_for_id(&id));
         if store
             .put(
-                table,
+                &partition,
                 &key,
                 &payload,
                 old.as_ref().map(|row| row.raw_payload.as_str()),
@@ -356,7 +358,7 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
 
 /// Cron: iterate every user.
 pub async fn run_batch(state: &AppState) {
-    match state.dynamo.list("users").await {
+    match state.dynamo.query(&table_partition("users")).await {
         Ok(users) => {
             for row in users {
                 if let Some(subject) = row.payload.get("cf_access_sub").and_then(Value::as_str) {

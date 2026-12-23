@@ -25,10 +25,26 @@ The table name comes from `DYNAMODB_TABLE`; AWS credentials come from the
 Lambda execution role (DynamoDB data policy is managed in
 `infra/app/dynamodb.tf`).
 
-Some feed, notification, and historical queries read a table partition and
-filter in the API. That is acceptable for the present small dataset but will
-consume read capacity as users grow. Add access-pattern keys or indexes before
-increasing traffic; monitor throttling and consumed capacity.
+`pk` values are scoped by domain and owner/entity while `sk` keeps the
+original `KEY#<json array>` format:
+
+- User rows use `TABLE#<domain>#USER#<owner>`, with `#DATE#<date>` or
+  `#DAY#<day>` suffixes for dated/quota rows.
+- Community replies live under `TABLE#community_posts#PARENT#<parent>` with a
+  `TABLE#community_posts#ID#<post>` lookup item; top-level posts stay in the
+  global `TABLE#community_posts` feed partition and get a
+  `TABLE#community_posts#USER#<author>` index row and optional
+  `#RESHARE#<original>` pointer.
+- Likes, reports, notification indexes, block reverse indexes, and media
+  uploads use per-post/per-user/per-entity partitions (see
+  `api/src/dynamo.rs` partition helpers and `handlers/community_dynamo.rs`).
+- `TABLE#users` remains global because the planner iterates all users.
+
+The one-time migration is `scripts/migrate-dynamo-partitions.py` (use
+`--dry-run` first, then `--apply --backup <path>`). The backup contains raw
+items; keep it private and delete it after verification. Existing deployments
+should deploy the scoped-partition API before running the migration because
+the migration changes `pk` keys used by the new code.
 
 ## Verification
 

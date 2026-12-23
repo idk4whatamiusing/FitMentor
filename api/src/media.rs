@@ -315,31 +315,43 @@ pub async fn cleanup_dynamo(
         });
     };
     let now = chrono::Utc::now();
-    let mut eligible = dynamo.list("media_uploads").await?;
-    eligible.retain(|row| {
-        let p = &row.payload;
-        let status = p.get("status").and_then(Value::as_str).unwrap_or("");
-        let date = if status == "deleted" {
-            p.get("deleted_at")
-                .and_then(Value::as_str)
-                .or_else(|| p.get("created_at").and_then(Value::as_str))
-        } else {
-            p.get("created_at").and_then(Value::as_str)
+    let users = dynamo
+        .query(&crate::dynamo::table_partition("users"))
+        .await?;
+    let mut eligible: Vec<(String, crate::dynamo::DynamoRow)> = Vec::new();
+    for user in users {
+        let Some(subject) = user.payload.get("cf_access_sub").and_then(Value::as_str) else {
+            continue;
         };
-        let Some(date) = date.and_then(crate::db::parse_timestamp) else {
-            return false;
-        };
-        (status == "pending" && date < now - chrono::Duration::hours(24))
-            || (status == "deleted" && date < now - chrono::Duration::hours(1))
-    });
-    eligible.sort_by(|a, b| {
+        let partition = crate::dynamo::user_partition("media_uploads", subject);
+        for row in dynamo.query(&partition).await? {
+            let p = &row.payload;
+            let status = p.get("status").and_then(Value::as_str).unwrap_or("");
+            let date = if status == "deleted" {
+                p.get("deleted_at")
+                    .and_then(Value::as_str)
+                    .or_else(|| p.get("created_at").and_then(Value::as_str))
+            } else {
+                p.get("created_at").and_then(Value::as_str)
+            };
+            let Some(date) = date.and_then(crate::db::parse_timestamp) else {
+                continue;
+            };
+            if (status == "pending" && date < now - chrono::Duration::hours(24))
+                || (status == "deleted" && date < now - chrono::Duration::hours(1))
+            {
+                eligible.push((partition.clone(), row));
+            }
+        }
+    }
+    eligible.sort_by(|(_, a), (_, b)| {
         a.payload
             .get("created_at")
             .and_then(Value::as_str)
             .cmp(&b.payload.get("created_at").and_then(Value::as_str))
     });
     let mut report = CleanupReport::default();
-    for row in eligible.into_iter().take(200) {
+    for (partition, row) in eligible.into_iter().take(200) {
         let key = row
             .payload
             .get("object_key")
@@ -348,7 +360,7 @@ pub async fn cleanup_dynamo(
         match store.delete_object(key).await {
             Ok(()) => {
                 dynamo
-                    .delete_if_unchanged("media_uploads", &row.key, &row.raw_payload)
+                    .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
                     .await?;
                 report.purged += 1;
             }

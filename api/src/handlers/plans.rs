@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::user_date_partition;
 use crate::error::{ApiError, ApiResult};
 
 fn today() -> String {
@@ -26,27 +27,30 @@ fn plan_date(table: &str) -> String {
     today()
 }
 
+async fn find_plan(
+    store: &crate::dynamo::DynamoStore,
+    table: &str,
+    user_id: &str,
+    date: &str,
+) -> Result<Option<crate::dynamo::DynamoRow>, ApiError> {
+    let rows = store
+        .query(&user_date_partition(table, user_id, date))
+        .await
+        .map_err(|_| ApiError::Internal("plan lookup failed".into()))?;
+    Ok(rows.into_iter().find(|row| {
+        row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
+            && row.payload.get("date").and_then(Value::as_str) == Some(date)
+    }))
+}
+
 pub async fn get(state: &AppState, headers: &HeaderMap, table: &str) -> ApiResult {
     let auth_user = auth::require_user(headers, &state.config)?;
     let store = &state.dynamo;
-    let rows = store
-        .list(table)
-        .await
-        .map_err(|_| ApiError::Internal("plan lookup failed".into()))?;
     let primary_date = plan_date(table);
-    let find_plan = |date: &str| {
-        rows.iter().find(|row| {
-            row.payload.get("user_id").and_then(Value::as_str) == Some(&auth_user.user_id)
-                && row.payload.get("date").and_then(Value::as_str) == Some(date)
-        })
-    };
-    let row = find_plan(&primary_date).or_else(|| {
-        if table == "meal_plans" {
-            find_plan(&today())
-        } else {
-            None
-        }
-    });
+    let mut row = find_plan(store, table, &auth_user.user_id, &primary_date).await?;
+    if row.is_none() && table == "meal_plans" {
+        row = find_plan(store, table, &auth_user.user_id, &today()).await?;
+    }
     match row {
         Some(row) => {
             let plan = row
@@ -72,9 +76,10 @@ pub async fn upsert(state: &AppState, headers: &HeaderMap, table: &str, body: &B
 
     let store = &state.dynamo;
     let date = plan_date(table);
+    let partition = user_date_partition(table, &auth_user.user_id, &date);
     for _ in 0..3 {
         let rows = store
-            .list(table)
+            .query(&partition)
             .await
             .map_err(|_| ApiError::Internal("plan lookup failed".into()))?;
         let existing = rows.iter().find(|row| {
@@ -103,7 +108,7 @@ pub async fn upsert(state: &AppState, headers: &HeaderMap, table: &str, body: &B
                 (key, payload, None)
             }
         };
-        if store.put(table, &key, &payload, old).await.is_ok() {
+        if store.put(&partition, &key, &payload, old).await.is_ok() {
             let plan_value = serde_json::from_str::<Value>(&plan).unwrap_or(Value::Null);
             return Ok(Json(json!({ "data": { "plan": plan_value } })));
         }

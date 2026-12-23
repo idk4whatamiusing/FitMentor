@@ -14,7 +14,20 @@
 use serde_json::Value;
 
 use crate::app::AppState;
+use crate::dynamo::user_partition;
 use crate::handlers::planner;
+
+fn facts_pk(user_id: &str) -> String {
+    user_partition("coach_facts", user_id)
+}
+
+fn summaries_pk(user_id: &str) -> String {
+    user_partition("coach_summaries", user_id)
+}
+
+fn messages_pk(user_id: &str) -> String {
+    user_partition("chat_messages", user_id)
+}
 
 const FACT_LIMIT: i64 = 50;
 const FACT_MAX_CHARS: usize = 240;
@@ -53,7 +66,7 @@ fn trim(value: &str, max_chars: usize) -> String {
 }
 
 async fn load_facts(state: &AppState, user_id: &str) -> Vec<String> {
-    let Ok(mut rows) = state.dynamo.list("coach_facts").await else {
+    let Ok(mut rows) = state.dynamo.query(&facts_pk(user_id)).await else {
         return Vec::new();
     };
     rows.retain(|row| {
@@ -75,7 +88,7 @@ async fn load_current_summary(state: &AppState, user_id: &str, session_id: &str)
     let row = state
         .dynamo
         .get(
-            "TABLE#coach_summaries",
+            &summaries_pk(user_id),
             &crate::dynamo::DynamoStore::key_for_id(session_id),
         )
         .await
@@ -86,7 +99,7 @@ async fn load_current_summary(state: &AppState, user_id: &str, session_id: &str)
 }
 
 async fn load_other_summaries(state: &AppState, user_id: &str, session_id: &str) -> Vec<String> {
-    let Ok(mut rows) = state.dynamo.list("coach_summaries").await else {
+    let Ok(mut rows) = state.dynamo.query(&summaries_pk(user_id)).await else {
         return Vec::new();
     };
     rows.retain(|row| {
@@ -153,7 +166,7 @@ async fn load_keyword_lines(
     session_id: &str,
     message: &str,
 ) -> Vec<(String, String)> {
-    let Ok(mut rows) = state.dynamo.list("chat_messages").await else {
+    let Ok(mut rows) = state.dynamo.query(&messages_pk(user_id)).await else {
         return Vec::new();
     };
     rows.retain(|row| {
@@ -307,7 +320,7 @@ fn parse_json(raw: &str) -> Option<Value> {
 pub async fn maybe_maintain(state: &AppState, user_id: &str, session_id: &str) {
     let total: i64 = state
         .dynamo
-        .list("chat_messages")
+        .query(&messages_pk(user_id))
         .await
         .ok()
         .map(|rows| {
@@ -333,7 +346,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     let existing = state
         .dynamo
         .get(
-            "TABLE#coach_summaries",
+            &summaries_pk(user_id),
             &crate::dynamo::DynamoStore::key_for_id(session_id),
         )
         .await
@@ -350,7 +363,11 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     let (previous, covered) = existing.unwrap_or_default();
 
     let known_facts: Vec<(String, String)> = {
-        let mut rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        let mut rows = state
+            .dynamo
+            .query(&facts_pk(user_id))
+            .await
+            .unwrap_or_default();
         rows.retain(|row| {
             row.payload["user_id"].as_str() == Some(user_id)
                 && row.payload["active"].as_bool().unwrap_or(true)
@@ -372,7 +389,11 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     };
 
     let rows: Vec<(i64, String, String)> = {
-        let mut messages = state.dynamo.list("chat_messages").await.unwrap_or_default();
+        let mut messages = state
+            .dynamo
+            .query(&messages_pk(user_id))
+            .await
+            .unwrap_or_default();
         messages.retain(|row| {
             row.payload["user_id"].as_str() == Some(user_id)
                 && row.payload["session_id"].as_str() == Some(session_id)
@@ -502,7 +523,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
         for _ in 0..4 {
             let old = state
                 .dynamo
-                .get("TABLE#coach_summaries", &key)
+                .get(&summaries_pk(user_id), &key)
                 .await
                 .ok()
                 .flatten();
@@ -516,7 +537,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
             if state
                 .dynamo
                 .put(
-                    "coach_summaries",
+                    &summaries_pk(user_id),
                     &key,
                     &payload,
                     old.as_ref().map(|row| row.raw_payload.as_str()),
@@ -548,14 +569,14 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     for index in retire {
         if let Some((id, _)) = known_facts.get(index.saturating_sub(1)) {
             let key = crate::dynamo::DynamoStore::key_for_id(id);
-            if let Ok(Some(old)) = state.dynamo.get("TABLE#coach_facts", &key).await {
+            if let Ok(Some(old)) = state.dynamo.get(&facts_pk(user_id), &key).await {
                 if old.payload["user_id"].as_str() == Some(user_id) {
                     let mut payload = old.payload.clone();
                     payload["active"] = serde_json::json!(false);
                     payload["updated_at"] = serde_json::json!(crate::db::now_text());
                     let _ = state
                         .dynamo
-                        .put("coach_facts", &key, &payload, Some(&old.raw_payload))
+                        .put(&facts_pk(user_id), &key, &payload, Some(&old.raw_payload))
                         .await;
                 }
             }
@@ -581,7 +602,11 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
     }
 
     for fact in &new_facts {
-        let rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        let rows = state
+            .dynamo
+            .query(&facts_pk(user_id))
+            .await
+            .unwrap_or_default();
         let existing = rows.into_iter().find(|row| {
             row.payload["user_id"].as_str() == Some(user_id)
                 && row.payload["active"].as_bool().unwrap_or(true)
@@ -594,7 +619,12 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
             payload["updated_at"] = serde_json::json!(crate::db::now_text());
             let _ = state
                 .dynamo
-                .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
+                .put(
+                    &facts_pk(user_id),
+                    &old.key,
+                    &payload,
+                    Some(&old.raw_payload),
+                )
                 .await;
         } else {
             let id = uuid::Uuid::new_v4().to_string();
@@ -611,7 +641,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
             let _ = state
                 .dynamo
                 .put(
-                    "coach_facts",
+                    &facts_pk(user_id),
                     &crate::dynamo::DynamoStore::key_for_id(&id),
                     &payload,
                     None,
@@ -622,7 +652,7 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
 
     let active: i64 = state
         .dynamo
-        .list("coach_facts")
+        .query(&facts_pk(user_id))
         .await
         .ok()
         .map(|rows| {
@@ -637,7 +667,11 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
 
     if active > FACT_LIMIT {
         let excess = active - FACT_LIMIT;
-        let mut rows = state.dynamo.list("coach_facts").await.unwrap_or_default();
+        let mut rows = state
+            .dynamo
+            .query(&facts_pk(user_id))
+            .await
+            .unwrap_or_default();
         rows.retain(|row| {
             row.payload["user_id"].as_str() == Some(user_id)
                 && row.payload["active"].as_bool().unwrap_or(true)
@@ -653,7 +687,12 @@ pub async fn maintain(state: &AppState, user_id: &str, session_id: &str) {
             payload["updated_at"] = serde_json::json!(crate::db::now_text());
             let _ = state
                 .dynamo
-                .put("coach_facts", &old.key, &payload, Some(&old.raw_payload))
+                .put(
+                    &facts_pk(user_id),
+                    &old.key,
+                    &payload,
+                    Some(&old.raw_payload),
+                )
                 .await;
         }
     }

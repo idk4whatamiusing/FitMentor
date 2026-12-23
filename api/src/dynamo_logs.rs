@@ -3,8 +3,12 @@
 use serde_json::{json, Value};
 
 use crate::db::now_text;
-use crate::dynamo::{DynamoRow, DynamoStore};
+use crate::dynamo::{user_partition, DynamoRow, DynamoStore};
 use crate::models::DailyLogRow;
+
+fn logs_pk(user_id: &str) -> String {
+    user_partition("daily_logs", user_id)
+}
 
 pub async fn find(
     store: &DynamoStore,
@@ -12,7 +16,7 @@ pub async fn find(
     date: &str,
 ) -> Result<Option<(DailyLogRow, DynamoRow)>, String> {
     store
-        .list("daily_logs")
+        .query(&logs_pk(user_id))
         .await?
         .into_iter()
         .find(|row| {
@@ -79,7 +83,7 @@ pub async fn upsert_partial(
             .unwrap_or_else(|| DynamoStore::key_for_id(payload["id"].as_str().unwrap_or_default()));
         if store
             .put(
-                "daily_logs",
+                &logs_pk(user_id),
                 &key,
                 &payload,
                 old.as_ref().map(|(_, row)| row.raw_payload.as_str()),
@@ -141,7 +145,7 @@ pub async fn sync_one(
             .unwrap_or_else(|| DynamoStore::key_for_id(payload["id"].as_str().unwrap_or_default()));
         if store
             .put(
-                "daily_logs",
+                &logs_pk(user_id),
                 &key,
                 &payload,
                 old.as_ref().map(|(_, row)| row.raw_payload.as_str()),
@@ -162,7 +166,7 @@ pub async fn range(
     to: &str,
 ) -> Result<Vec<DailyLogRow>, String> {
     let mut rows: Vec<DailyLogRow> = store
-        .list("daily_logs")
+        .query(&logs_pk(user_id))
         .await?
         .into_iter()
         .filter(|row| {

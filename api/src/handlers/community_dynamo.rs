@@ -1,13 +1,20 @@
 //! DynamoDB community operations. Rows use the JSON payload shape so the
 //! existing API and migrated history use the same representation.
+//!
+//! Top-level posts live in the intentionally global feed partition
+//! (`TABLE#community_posts`) and also get a per-author index row for
+//! `myPosts`. Replies live under `TABLE#community_posts#PARENT#<post>` with an
+//! id lookup row, likes/reports/notifications use per-post or per-user
+//! partitions, and blocks keep a reverse index for feed visibility.
 
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::config::Config;
 use crate::db::now_text;
-use crate::dynamo::{DynamoRow, DynamoStore};
+use crate::dynamo::{entity_partition, table_partition, user_partition, DynamoRow, DynamoStore};
 use crate::dynamo_user;
 use crate::media;
 
@@ -36,56 +43,151 @@ fn failure(error: String) -> String {
     "community_unavailable".into()
 }
 
-async fn rows(store: &DynamoStore, table: &str) -> Result<Vec<DynamoRow>, String> {
-    store.list(table).await.map_err(failure)
+fn posts_feed_partition() -> String {
+    table_partition("community_posts")
 }
 
-async fn get(store: &DynamoStore, table: &str, id: &str) -> Result<Option<DynamoRow>, String> {
+fn posts_parent_partition(parent_id: &str) -> String {
+    entity_partition("community_posts", "PARENT", parent_id)
+}
+
+fn posts_user_partition(user_id: &str) -> String {
+    user_partition("community_posts", user_id)
+}
+
+fn posts_id_partition(post_id: &str) -> String {
+    entity_partition("community_posts", "ID", post_id)
+}
+
+fn posts_reshare_partition(original_id: &str) -> String {
+    entity_partition("community_posts", "RESHARE", original_id)
+}
+
+fn likes_partition(post_id: &str) -> String {
+    entity_partition("community_likes", "POST", post_id)
+}
+
+fn notifications_partition(user_id: &str) -> String {
+    user_partition("community_notifications", user_id)
+}
+
+fn notifications_post_partition(post_id: &str) -> String {
+    entity_partition("community_notifications", "POST", post_id)
+}
+
+fn reports_partition(post_id: &str) -> String {
+    entity_partition("community_reports", "POST", post_id)
+}
+
+fn blocks_partition(blocker_id: &str) -> String {
+    user_partition("community_blocks", blocker_id)
+}
+
+fn blocks_target_partition(blocked_id: &str) -> String {
+    entity_partition("community_blocks", "TARGET", blocked_id)
+}
+
+fn uploads_partition(user_id: &str) -> String {
+    user_partition("media_uploads", user_id)
+}
+
+fn is_top_level(payload: &Value) -> bool {
+    payload.get("parent_id").is_none_or(Value::is_null)
+}
+
+fn post_partition(row: &DynamoRow) -> String {
+    match row.payload.get("parent_id").and_then(Value::as_str) {
+        Some(parent) if !parent.is_empty() => posts_parent_partition(parent),
+        _ => posts_feed_partition(),
+    }
+}
+
+async fn get_post(store: &DynamoStore, id: &str) -> Result<Option<DynamoRow>, String> {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    if let Some(row) = store
+        .get(&posts_feed_partition(), &DynamoStore::key_for_id(id))
+        .await
+        .map_err(failure)?
+    {
+        return Ok(Some(row));
+    }
+    let Some(lookup) = store
+        .get(&posts_id_partition(id), "LOOKUP")
+        .await
+        .map_err(failure)?
+    else {
+        return Ok(None);
+    };
+    let parent = s(&lookup.payload, "parent_id");
+    if parent.is_empty() {
+        return Ok(None);
+    }
     store
-        .get(&format!("TABLE#{table}"), &DynamoStore::key_for_id(id))
+        .get(
+            &posts_parent_partition(parent),
+            &DynamoStore::key_for_id(id),
+        )
         .await
         .map_err(failure)
 }
 
-async fn put(
+async fn get_upload(
     store: &DynamoStore,
-    table: &str,
+    user_id: &str,
     key: &str,
-    payload: &Value,
-    old: Option<&str>,
-) -> Result<(), String> {
-    store.put(table, key, payload, old).await.map_err(failure)
+) -> Result<Option<DynamoRow>, String> {
+    store
+        .get(&uploads_partition(user_id), &DynamoStore::key_for_id(key))
+        .await
+        .map_err(failure)
 }
 
 fn newest(rows: &mut [DynamoRow]) {
     rows.sort_by(|a, b| s(&b.payload, "created_at").cmp(s(&a.payload, "created_at")));
 }
 
+async fn hidden_authors(store: &DynamoStore, user_id: &str) -> Result<HashSet<String>, String> {
+    let mut hidden = HashSet::new();
+    for row in store
+        .query(&blocks_partition(user_id))
+        .await
+        .map_err(failure)?
+    {
+        let blocked = s(&row.payload, "blocked_id");
+        if !blocked.is_empty() {
+            hidden.insert(blocked.to_string());
+        }
+    }
+    for row in store
+        .query(&blocks_target_partition(user_id))
+        .await
+        .map_err(failure)?
+    {
+        let blocker = s(&row.payload, "blocker_id");
+        if !blocker.is_empty() {
+            hidden.insert(blocker.to_string());
+        }
+    }
+    Ok(hidden)
+}
+
 async fn visible_feed(store: &DynamoStore, user_id: &str) -> Result<Vec<DynamoRow>, String> {
-    let blocks = rows(store, "community_blocks").await?;
-    let mut posts = rows(store, "community_posts").await?;
+    let hidden = hidden_authors(store, user_id).await?;
+    let mut posts = store
+        .query(&posts_feed_partition())
+        .await
+        .map_err(failure)?;
     posts.retain(|row| {
         let author = s(&row.payload, "user_id");
-        row.payload.get("parent_id").is_none_or(Value::is_null)
-            && n(&row.payload, "hidden") == 0
-            && !blocks.iter().any(|block| {
-                let blocker = s(&block.payload, "blocker_id");
-                let blocked = s(&block.payload, "blocked_id");
-                (blocker == user_id && blocked == author)
-                    || (blocker == author && blocked == user_id)
-            })
+        is_top_level(&row.payload) && n(&row.payload, "hidden") == 0 && !hidden.contains(author)
     });
     newest(&mut posts);
     Ok(posts)
 }
 
-async fn decorated(
-    store: &DynamoStore,
-    row: &DynamoRow,
-    viewer: &str,
-    all_posts: &[DynamoRow],
-    likes: &[DynamoRow],
-) -> Value {
+async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result<Value, String> {
     let p = &row.payload;
     let id = s(p, "id");
     let body = serde_json::from_str::<Value>(s(p, "body"))
@@ -98,7 +200,29 @@ async fn decorated(
     } else {
         s(p, "author_name").to_string()
     };
-    json!({
+    let likes = store.query(&likes_partition(id)).await.map_err(failure)?;
+    let like_count = likes
+        .iter()
+        .filter(|row| s(&row.payload, "post_id") == id)
+        .count();
+    let liked_by_me = likes
+        .iter()
+        .any(|row| s(&row.payload, "post_id") == id && s(&row.payload, "user_id") == viewer);
+    let reply_count = store
+        .query(&posts_parent_partition(id))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|row| s(&row.payload, "parent_id") == id)
+        .count();
+    let reshare_count = store
+        .query(&posts_reshare_partition(id))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|row| !s(&row.payload, "id").is_empty())
+        .count();
+    Ok(json!({
         "id": id,
         "user_id": s(p, "user_id"),
         "body": body,
@@ -106,12 +230,12 @@ async fn decorated(
         "reshare_id": p.get("reshare_id"),
         "hidden": n(p, "hidden") != 0,
         "created_at": s(p, "created_at"),
-        "like_count": likes.iter().filter(|x| s(&x.payload, "post_id") == id).count(),
-        "liked_by_me": likes.iter().any(|x| s(&x.payload, "post_id") == id && s(&x.payload, "user_id") == viewer),
-        "reply_count": all_posts.iter().filter(|x| s(&x.payload, "parent_id") == id).count(),
-        "reshare_count": all_posts.iter().filter(|x| s(&x.payload, "reshare_id") == id).count(),
+        "like_count": like_count,
+        "liked_by_me": liked_by_me,
+        "reply_count": reply_count,
+        "reshare_count": reshare_count,
         "author_name": author_name,
-    })
+    }))
 }
 
 async fn decorate_many(
@@ -119,11 +243,9 @@ async fn decorate_many(
     selected: Vec<DynamoRow>,
     viewer: &str,
 ) -> Result<Vec<Value>, String> {
-    let posts = rows(store, "community_posts").await?;
-    let likes = rows(store, "community_likes").await?;
     let mut result = Vec::with_capacity(selected.len());
     for row in &selected {
-        result.push(decorated(store, row, viewer, &posts, &likes).await);
+        result.push(decorated(store, row, viewer).await?);
     }
     Ok(result)
 }
@@ -149,17 +271,35 @@ async fn notify(
         return Ok(());
     }
     let id = Uuid::new_v4().to_string();
-    put(
-        store,
-        "community_notifications",
-        &DynamoStore::key_for_id(&id),
-        &json!({
-            "id": id, "user_id": recipient, "actor_id": actor, "post_id": post_id,
-            "type": kind, "read": 0, "created_at": now_text(),
-        }),
-        None,
-    )
-    .await
+    let key = DynamoStore::key_for_id(&id);
+    let payload = json!({
+        "id": id, "user_id": recipient, "actor_id": actor, "post_id": post_id,
+        "type": kind, "read": 0, "created_at": now_text(),
+    });
+    let index = json!({
+        "id": id, "user_id": recipient, "post_id": post_id, "type": kind,
+    });
+    let actions = vec![
+        store
+            .put_item(
+                &notifications_partition(recipient),
+                &key,
+                &payload,
+                None,
+                None,
+            )
+            .map_err(failure)?,
+        store
+            .put_item(
+                &notifications_post_partition(post_id),
+                &key,
+                &index,
+                None,
+                None,
+            )
+            .map_err(failure)?,
+    ];
+    store.transact(actions).await.map_err(failure)
 }
 
 fn clean_string(value: Option<&Value>, max: usize) -> Option<String> {
@@ -232,7 +372,7 @@ async fn build_body(store: &DynamoStore, user_id: &str, vars: &Value) -> Result<
         if key.is_empty() {
             return Err("invalid_media".into());
         }
-        let Some(upload) = get(store, "media_uploads", key).await? else {
+        let Some(upload) = get_upload(store, user_id, key).await? else {
             return Err("media_not_found".into());
         };
         let p = upload.payload;
@@ -269,22 +409,18 @@ async fn claim_media(store: &DynamoStore, user_id: &str, post_id: &str, body: &s
     let Some(items) = value.get("media").and_then(Value::as_array) else {
         return;
     };
+    let partition = uploads_partition(user_id);
     for item in items {
         let key = s(item, "key");
-        if let Ok(Some(row)) = get(store, "media_uploads", key).await {
+        if let Ok(Some(row)) = get_upload(store, user_id, key).await {
             if s(&row.payload, "user_id") == user_id && s(&row.payload, "status") == "pending" {
                 let mut updated = row.payload.clone();
                 updated["status"] = json!("claimed");
                 updated["post_id"] = json!(post_id);
                 updated["claimed_at"] = json!(now_text());
-                if let Err(error) = put(
-                    store,
-                    "media_uploads",
-                    &row.key,
-                    &updated,
-                    Some(&row.raw_payload),
-                )
-                .await
+                if let Err(error) = store
+                    .put(&partition, &row.key, &updated, Some(&row.raw_payload))
+                    .await
                 {
                     tracing::warn!(%error,"failed to claim community media");
                 }
@@ -309,20 +445,61 @@ async fn create_post(
     let id = Uuid::new_v4().to_string();
     let payload = json!({ "id": id, "user_id": user_id, "author_name": author(store,user_id).await,
         "body": body, "parent_id": parent, "reshare_id": reshare, "hidden": 0, "created_at": now_text() });
-    put(
-        store,
-        "community_posts",
-        &DynamoStore::key_for_id(&id),
-        &payload,
-        None,
-    )
-    .await?;
+    let key = DynamoStore::key_for_id(&id);
+    let mut actions = Vec::new();
+    if let Some(parent_id) = parent.as_deref() {
+        actions.push(
+            store
+                .put_item(
+                    &posts_parent_partition(parent_id),
+                    &key,
+                    &payload,
+                    None,
+                    None,
+                )
+                .map_err(failure)?,
+        );
+        actions.push(
+            store
+                .put_item(
+                    &posts_id_partition(&id),
+                    "LOOKUP",
+                    &json!({ "parent_id": parent_id }),
+                    None,
+                    None,
+                )
+                .map_err(failure)?,
+        );
+    } else {
+        actions.push(
+            store
+                .put_item(&posts_feed_partition(), &key, &payload, None, None)
+                .map_err(failure)?,
+        );
+        actions.push(
+            store
+                .put_item(&posts_user_partition(user_id), &key, &payload, None, None)
+                .map_err(failure)?,
+        );
+        if let Some(original_id) = reshare.as_deref() {
+            actions.push(
+                store
+                    .put_item(
+                        &posts_reshare_partition(original_id),
+                        &key,
+                        &json!({ "id": id, "user_id": user_id }),
+                        None,
+                        None,
+                    )
+                    .map_err(failure)?,
+            );
+        }
+    }
+    store.transact(actions).await.map_err(failure)?;
     if !is_reshare {
         claim_media(store, user_id, &id, &body).await;
     }
-    let selected = get(store, "community_posts", &id)
-        .await?
-        .ok_or("post_not_found")?;
+    let selected = get_post(store, &id).await?.ok_or("post_not_found")?;
     Ok(decorate_many(store, vec![selected], user_id)
         .await?
         .remove(0))
@@ -344,7 +521,10 @@ async fn request_upload(
     media::validate_upload(kind, &content_type, size, duration)?;
     let kind = media::kind_for(&content_type).unwrap_or("image");
     let day_ago = Utc::now() - Duration::days(1);
-    let uploads = rows(store, "media_uploads").await?;
+    let uploads = store
+        .query(&uploads_partition(user_id))
+        .await
+        .map_err(failure)?;
     let owned: Vec<_> = uploads
         .iter()
         .filter(|row| s(&row.payload, "user_id") == user_id)
@@ -368,18 +548,19 @@ async fn request_upload(
         return Err("storage_limit".into());
     }
     let key = media::object_key(user_id, &content_type);
-    put(
-        store,
-        "media_uploads",
-        &DynamoStore::key_for_id(&key),
-        &json!({
-            "object_key": key, "user_id": user_id, "kind": kind, "content_type": content_type,
-            "size_bytes": size, "status": "pending", "post_id": null, "claimed_at": null,
-            "created_at": now_text(), "deleted_at": null,
-        }),
-        None,
-    )
-    .await?;
+    store
+        .put(
+            &uploads_partition(user_id),
+            &DynamoStore::key_for_id(&key),
+            &json!({
+                "object_key": key, "user_id": user_id, "kind": kind, "content_type": content_type,
+                "size_bytes": size, "status": "pending", "post_id": null, "claimed_at": null,
+                "created_at": now_text(), "deleted_at": null,
+            }),
+            None,
+        )
+        .await
+        .map_err(failure)?;
     Ok(
         json!({"requestUploadUrl": { "uploadUrl": bucket.presign_put(&key,&content_type,media::PUT_TTL_SECONDS),
         "key": key, "kind": kind, "expiresIn": media::PUT_TTL_SECONDS,
@@ -387,91 +568,230 @@ async fn request_upload(
     )
 }
 
-async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), String> {
-    let posts = rows(store, "community_posts").await?;
-    let mut removed = vec![s(&root.payload, "id").to_string()];
-    loop {
-        let mut added = false;
-        for post in &posts {
-            let id = s(&post.payload, "id");
-            if !removed.iter().any(|known| known == id)
-                && removed
+async fn collect_post_tree(store: &DynamoStore, root: DynamoRow) -> Result<Vec<DynamoRow>, String> {
+    let mut rows = vec![root];
+    let mut index = 0;
+    while index < rows.len() {
+        let id = s(&rows[index].payload, "id").to_string();
+        for child in store
+            .query(&posts_parent_partition(&id))
+            .await
+            .map_err(failure)?
+        {
+            if s(&child.payload, "parent_id") == id
+                && !rows
                     .iter()
-                    .any(|known| known == s(&post.payload, "parent_id"))
+                    .any(|known| s(&known.payload, "id") == s(&child.payload, "id"))
             {
-                removed.push(id.to_string());
-                added = true;
+                rows.push(child);
             }
         }
-        if !added {
-            break;
+        index += 1;
+    }
+    Ok(rows)
+}
+
+async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), String> {
+    let rows = collect_post_tree(store, clone_row(root)).await?;
+    let removed: HashSet<String> = rows
+        .iter()
+        .map(|row| s(&row.payload, "id").to_string())
+        .collect();
+
+    for id in &removed {
+        let likes_pk = likes_partition(id);
+        for row in store.query(&likes_pk).await.map_err(failure)? {
+            store
+                .delete_if_unchanged(&likes_pk, &row.key, &row.raw_payload)
+                .await
+                .map_err(failure)?;
+        }
+        let reports_pk = reports_partition(id);
+        for row in store.query(&reports_pk).await.map_err(failure)? {
+            store
+                .delete_if_unchanged(&reports_pk, &row.key, &row.raw_payload)
+                .await
+                .map_err(failure)?;
+        }
+        let notification_index = notifications_post_partition(id);
+        for pointer in store.query(&notification_index).await.map_err(failure)? {
+            let recipient = s(&pointer.payload, "user_id");
+            let notification_id = s(&pointer.payload, "id");
+            if !recipient.is_empty() && !notification_id.is_empty() {
+                let recipient_pk = notifications_partition(recipient);
+                if let Some(row) = store
+                    .get(&recipient_pk, &DynamoStore::key_for_id(notification_id))
+                    .await
+                    .map_err(failure)?
+                {
+                    store
+                        .delete_if_unchanged(&recipient_pk, &row.key, &row.raw_payload)
+                        .await
+                        .map_err(failure)?;
+                }
+            }
+            store
+                .delete_if_unchanged(&notification_index, &pointer.key, &pointer.raw_payload)
+                .await
+                .map_err(failure)?;
         }
     }
-    for table in [
-        "community_likes",
-        "community_notifications",
-        "community_reports",
-    ] {
-        for row in rows(store, table).await? {
-            if removed.iter().any(|id| id == s(&row.payload, "post_id")) {
+
+    // Mark media claimed by removed posts as deleted (objects are removed by
+    // the scheduled cleanup after the one-hour grace period).
+    for row in &rows {
+        let post_id = s(&row.payload, "id");
+        let author_id = s(&row.payload, "user_id");
+        let Ok(body) = serde_json::from_str::<Value>(s(&row.payload, "body")) else {
+            continue;
+        };
+        let Some(items) = body.get("media").and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items {
+            let key = s(item, "key");
+            if key.is_empty() {
+                continue;
+            }
+            let Some(upload) = get_upload(store, author_id, key).await? else {
+                continue;
+            };
+            if s(&upload.payload, "post_id") == post_id && s(&upload.payload, "status") == "claimed"
+            {
+                let mut updated = upload.payload.clone();
+                updated["status"] = json!("deleted");
+                updated["deleted_at"] = json!(now_text());
                 store
-                    .delete_if_unchanged(table, &row.key, &row.raw_payload)
+                    .put(
+                        &uploads_partition(author_id),
+                        &upload.key,
+                        &updated,
+                        Some(&upload.raw_payload),
+                    )
                     .await
                     .map_err(failure)?;
             }
         }
     }
-    for upload in rows(store, "media_uploads").await? {
-        if removed.iter().any(|id| id == s(&upload.payload, "post_id"))
-            && s(&upload.payload, "status") == "claimed"
-        {
-            let mut updated = upload.payload.clone();
-            updated["status"] = json!("deleted");
-            updated["deleted_at"] = json!(now_text());
-            put(
-                store,
-                "media_uploads",
-                &upload.key,
-                &updated,
-                Some(&upload.raw_payload),
-            )
-            .await?;
-        }
-    }
-    for post in &posts {
-        if !removed.iter().any(|id| id == s(&post.payload, "id"))
-            && removed
-                .iter()
-                .any(|id| id == s(&post.payload, "reshare_id"))
-        {
-            let mut updated = post.payload.clone();
+
+    // Clear references from surviving reshares of removed posts.
+    for id in &removed {
+        let index_pk = posts_reshare_partition(id);
+        for pointer in store.query(&index_pk).await.map_err(failure)? {
+            let reshare_post_id = s(&pointer.payload, "id");
+            if reshare_post_id.is_empty() || removed.contains(reshare_post_id) {
+                continue;
+            }
+            let Some(row) = store
+                .get(
+                    &posts_feed_partition(),
+                    &DynamoStore::key_for_id(reshare_post_id),
+                )
+                .await
+                .map_err(failure)?
+            else {
+                store
+                    .delete_if_unchanged(&index_pk, &pointer.key, &pointer.raw_payload)
+                    .await
+                    .map_err(failure)?;
+                continue;
+            };
+            if s(&row.payload, "reshare_id") != id {
+                continue;
+            }
+            let mut updated = row.payload.clone();
             updated["reshare_id"] = Value::Null;
-            put(
-                store,
-                "community_posts",
-                &post.key,
-                &updated,
-                Some(&post.raw_payload),
-            )
-            .await?;
+            let author_id = s(&row.payload, "user_id");
+            let user_index_pk = posts_user_partition(author_id);
+            let mut actions = vec![
+                store
+                    .put_item(
+                        &posts_feed_partition(),
+                        &row.key,
+                        &updated,
+                        Some(&row.raw_payload),
+                        None,
+                    )
+                    .map_err(failure)?,
+                store
+                    .delete_item(&index_pk, &pointer.key, &pointer.raw_payload)
+                    .map_err(failure)?,
+            ];
+            if let Some(user_row) = store
+                .get(&user_index_pk, &DynamoStore::key_for_id(reshare_post_id))
+                .await
+                .map_err(failure)?
+            {
+                actions.push(
+                    store
+                        .put_item(
+                            &user_index_pk,
+                            &user_row.key,
+                            &updated,
+                            Some(&user_row.raw_payload),
+                            None,
+                        )
+                        .map_err(failure)?,
+                );
+            }
+            store.transact(actions).await.map_err(failure)?;
         }
     }
-    // Children are removed before parents.
-    for id in removed.iter().rev() {
-        let row = if id == s(&root.payload, "id") {
-            root
+
+    // Children are removed before parents; remove their index rows too.
+    for row in rows.iter().rev() {
+        let id = s(&row.payload, "id");
+        let partition = post_partition(row);
+        if is_top_level(&row.payload) {
+            let author_id = s(&row.payload, "user_id");
+            let user_index_pk = posts_user_partition(author_id);
+            if let Some(user_row) = store
+                .get(&user_index_pk, &DynamoStore::key_for_id(id))
+                .await
+                .map_err(failure)?
+            {
+                store
+                    .delete_if_unchanged(&user_index_pk, &user_row.key, &user_row.raw_payload)
+                    .await
+                    .map_err(failure)?;
+            }
+            let reshare_id = s(&row.payload, "reshare_id");
+            if !reshare_id.is_empty() {
+                let index_pk = posts_reshare_partition(reshare_id);
+                if let Some(pointer) = store
+                    .get(&index_pk, &DynamoStore::key_for_id(id))
+                    .await
+                    .map_err(failure)?
+                {
+                    store
+                        .delete_if_unchanged(&index_pk, &pointer.key, &pointer.raw_payload)
+                        .await
+                        .map_err(failure)?;
+                }
+            }
         } else {
-            posts
-                .iter()
-                .find(|post| s(&post.payload, "id") == id)
-                .ok_or("post_not_found")?
-        };
+            let lookup_pk = posts_id_partition(id);
+            if let Some(lookup) = store.get(&lookup_pk, "LOOKUP").await.map_err(failure)? {
+                store
+                    .delete_if_unchanged(&lookup_pk, &lookup.key, &lookup.raw_payload)
+                    .await
+                    .map_err(failure)?;
+            }
+        }
         store
-            .delete_if_unchanged("community_posts", &row.key, &row.raw_payload)
+            .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
             .await
             .map_err(failure)?;
     }
     Ok(())
+}
+
+fn clone_row(row: &DynamoRow) -> DynamoRow {
+    DynamoRow {
+        key: row.key.clone(),
+        payload: row.payload.clone(),
+        raw_payload: row.raw_payload.clone(),
+    }
 }
 
 pub async fn execute(
@@ -486,10 +806,12 @@ pub async fn execute(
             let mut selected = if operation == "feed" {
                 visible_feed(store, user_id).await?
             } else if operation == "myPosts" {
-                let mut posts = rows(store, "community_posts").await?;
-                posts.retain(|r| {
-                    s(&r.payload, "user_id") == user_id
-                        && r.payload.get("parent_id").is_none_or(Value::is_null)
+                let mut posts = store
+                    .query(&posts_user_partition(user_id))
+                    .await
+                    .map_err(failure)?;
+                posts.retain(|row| {
+                    s(&row.payload, "user_id") == user_id && is_top_level(&row.payload)
                 });
                 newest(&mut posts);
                 posts
@@ -499,8 +821,8 @@ pub async fn execute(
                     return Ok(json!({"search": []}));
                 }
                 let mut posts = visible_feed(store, user_id).await?;
-                posts.retain(|r| {
-                    serde_json::from_str::<Value>(s(&r.payload, "body"))
+                posts.retain(|row| {
+                    serde_json::from_str::<Value>(s(&row.payload, "body"))
                         .ok()
                         .is_some_and(|b| s(&b, "text").to_lowercase().contains(&q))
                 });
@@ -516,13 +838,16 @@ pub async fn execute(
         }
         "post" => {
             let id = arg(vars, "id");
-            let Some(post) = get(store, "community_posts", id)
+            let Some(post) = get_post(store, id)
                 .await?
                 .filter(|r| n(&r.payload, "hidden") == 0)
             else {
                 return Err("post_not_found".into());
             };
-            let mut replies = rows(store, "community_posts").await?;
+            let mut replies = store
+                .query(&posts_parent_partition(id))
+                .await
+                .map_err(failure)?;
             replies.retain(|r| s(&r.payload, "parent_id") == id && n(&r.payload, "hidden") == 0);
             replies.sort_by(|a, b| s(&a.payload, "created_at").cmp(s(&b.payload, "created_at")));
             replies.truncate(50);
@@ -532,7 +857,10 @@ pub async fn execute(
             )
         }
         "notifications" | "unreadNotificationCount" => {
-            let mut selected = rows(store, "community_notifications").await?;
+            let mut selected = store
+                .query(&notifications_partition(user_id))
+                .await
+                .map_err(failure)?;
             selected.retain(|r| s(&r.payload, "user_id") == user_id);
             if operation == "unreadNotificationCount" {
                 return Ok(
@@ -548,18 +876,15 @@ pub async fn execute(
             }).collect::<Vec<_>>() }))
         }
         "markNotificationsRead" | "markAllNotificationsRead" => {
-            for row in rows(store, "community_notifications").await? {
+            let partition = notifications_partition(user_id);
+            for row in store.query(&partition).await.map_err(failure)? {
                 if s(&row.payload, "user_id") == user_id && n(&row.payload, "read") == 0 {
                     let mut updated = row.payload.clone();
                     updated["read"] = json!(1);
-                    put(
-                        store,
-                        "community_notifications",
-                        &row.key,
-                        &updated,
-                        Some(&row.raw_payload),
-                    )
-                    .await?;
+                    store
+                        .put(&partition, &row.key, &updated, Some(&row.raw_payload))
+                        .await
+                        .map_err(failure)?;
                 }
             }
             Ok(json!({operation: true}))
@@ -569,7 +894,7 @@ pub async fn execute(
         }
         "replyToPost" => {
             let parent_id = arg(vars, "postId");
-            let Some(parent) = get(store, "community_posts", parent_id)
+            let Some(parent) = get_post(store, parent_id)
                 .await?
                 .filter(|r| n(&r.payload, "hidden") == 0)
             else {
@@ -589,7 +914,7 @@ pub async fn execute(
         }
         "resharePost" => {
             let original_id = arg(vars, "postId");
-            let Some(original) = get(store, "community_posts", original_id)
+            let Some(original) = get_post(store, original_id)
                 .await?
                 .filter(|r| n(&r.payload, "hidden") == 0)
             else {
@@ -616,7 +941,7 @@ pub async fn execute(
         }
         "deletePost" => {
             let id = arg(vars, "id");
-            let Some(row) = get(store, "community_posts", id).await? else {
+            let Some(row) = get_post(store, id).await? else {
                 return Ok(json!({"deletePost":false}));
             };
             if s(&row.payload, "user_id") != user_id {
@@ -627,37 +952,38 @@ pub async fn execute(
         }
         "toggleLike" => {
             let id = arg(vars, "postId");
-            let Some(post) = get(store, "community_posts", id)
+            let Some(post) = get_post(store, id)
                 .await?
                 .filter(|r| n(&r.payload, "hidden") == 0)
             else {
                 return Err("post_not_found".into());
             };
+            let partition = likes_partition(id);
             let key = DynamoStore::key_for_pair(id, user_id);
-            let existing = store
-                .get("TABLE#community_likes", &key)
-                .await
-                .map_err(failure)?;
+            let existing = store.get(&partition, &key).await.map_err(failure)?;
             let liked = if let Some(row) = existing {
                 store
-                    .delete_if_unchanged("community_likes", &row.key, &row.raw_payload)
+                    .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
                     .await
                     .map_err(failure)?;
                 false
             } else {
-                put(
-                    store,
-                    "community_likes",
-                    &key,
-                    &json!({"post_id":id,"user_id":user_id,"created_at":now_text()}),
-                    None,
-                )
-                .await?;
+                store
+                    .put(
+                        &partition,
+                        &key,
+                        &json!({"post_id":id,"user_id":user_id,"created_at":now_text()}),
+                        None,
+                    )
+                    .await
+                    .map_err(failure)?;
                 notify(store, s(&post.payload, "user_id"), user_id, id, "like").await?;
                 true
             };
-            let count = rows(store, "community_likes")
-                .await?
+            let count = store
+                .query(&partition)
+                .await
+                .map_err(failure)?
                 .iter()
                 .filter(|r| s(&r.payload, "post_id") == id)
                 .count();
@@ -670,9 +996,18 @@ pub async fn execute(
                 return Err("missing_post_or_reason".into());
             }
             let report_id = Uuid::new_v4().to_string();
-            put(store,"community_reports",&DynamoStore::key_for_id(&report_id),&json!({
-                "id":report_id,"reporter_id":user_id,"post_id":id,"reason":reason,"created_at":now_text()
-            }),None).await?;
+            let partition = reports_partition(id);
+            store
+                .put(
+                    &partition,
+                    &DynamoStore::key_for_id(&report_id),
+                    &json!({
+                        "id":report_id,"reporter_id":user_id,"post_id":id,"reason":reason,"created_at":now_text()
+                    }),
+                    None,
+                )
+                .await
+                .map_err(failure)?;
             Ok(json!({"reportPost":true}))
         }
         "blockUser" | "unblockUser" => {
@@ -681,35 +1016,63 @@ pub async fn execute(
                 return Err("invalid_user".into());
             }
             let key = DynamoStore::key_for_pair(user_id, target);
+            let partition = blocks_partition(user_id);
+            let target_partition = blocks_target_partition(target);
             if operation == "blockUser" {
                 if store
-                    .get("TABLE#community_blocks", &key)
+                    .get(&partition, &key)
                     .await
                     .map_err(failure)?
                     .is_none()
                 {
-                    put(
-                        store,
-                        "community_blocks",
-                        &key,
-                        &json!({"blocker_id":user_id,"blocked_id":target,"created_at":now_text()}),
-                        None,
-                    )
-                    .await?;
+                    let payload =
+                        json!({"blocker_id":user_id,"blocked_id":target,"created_at":now_text()});
+                    let actions = vec![
+                        store
+                            .put_item(&partition, &key, &payload, None, None)
+                            .map_err(failure)?,
+                        store
+                            .put_item(&target_partition, &key, &payload, None, None)
+                            .map_err(failure)?,
+                    ];
+                    if store.transact(actions).await.is_err()
+                        && store
+                            .get(&partition, &key)
+                            .await
+                            .map_err(failure)?
+                            .is_none()
+                    {
+                        return Err(failure("block write failed".into()));
+                    }
                 }
                 Ok(json!({"blockUser":true}))
             } else {
-                if let Some(row) = store
-                    .get("TABLE#community_blocks", &key)
-                    .await
-                    .map_err(failure)?
-                {
-                    store
-                        .delete_if_unchanged("community_blocks", &key, &row.raw_payload)
-                        .await
-                        .map_err(failure)?;
+                for _ in 0..3 {
+                    let canonical = store.get(&partition, &key).await.map_err(failure)?;
+                    let reverse = store.get(&target_partition, &key).await.map_err(failure)?;
+                    if canonical.is_none() && reverse.is_none() {
+                        return Ok(json!({"unblockUser":true}));
+                    }
+                    let mut actions = Vec::new();
+                    if let Some(row) = canonical {
+                        actions.push(
+                            store
+                                .delete_item(&partition, &row.key, &row.raw_payload)
+                                .map_err(failure)?,
+                        );
+                    }
+                    if let Some(row) = reverse {
+                        actions.push(
+                            store
+                                .delete_item(&target_partition, &row.key, &row.raw_payload)
+                                .map_err(failure)?,
+                        );
+                    }
+                    if store.transact(actions).await.is_ok() {
+                        return Ok(json!({"unblockUser":true}));
+                    }
                 }
-                Ok(json!({"unblockUser":true}))
+                Err(failure("unblock write failed".into()))
             }
         }
         "requestUploadUrl" => request_upload(store, config, user_id, vars).await,
@@ -773,9 +1136,6 @@ mod tests {
             .await
             .expect("delete");
         assert_eq!(deleted["deletePost"], true);
-        assert!(get(&store, "community_posts", &id)
-            .await
-            .expect("lookup")
-            .is_none());
+        assert!(get_post(&store, &id).await.expect("lookup").is_none());
     }
 }

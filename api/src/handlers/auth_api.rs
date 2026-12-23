@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::entity_partition;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 use crate::models::UserRow;
@@ -258,11 +259,15 @@ fn auth_state_error() -> ApiError {
     ApiError::Internal("OAuth state storage failed".into())
 }
 
+fn auth_state_pk(id: &str) -> String {
+    entity_partition("google_auth_states", "STATE", id)
+}
+
 async fn get_auth_state(state: &AppState, id: &str) -> Result<Option<AuthStateRow>, ApiError> {
     let row = state
         .dynamo
         .get(
-            "TABLE#google_auth_states",
+            &auth_state_pk(id),
             &crate::dynamo::DynamoStore::key_for_id(id),
         )
         .await
@@ -274,9 +279,10 @@ async fn get_auth_state(state: &AppState, id: &str) -> Result<Option<AuthStateRo
 async fn insert_auth_state(state: &AppState, id: &str, expires_at: i64) -> Result<(), ApiError> {
     let store = &state.dynamo;
     let key = crate::dynamo::DynamoStore::key_for_id(id);
+    let partition = auth_state_pk(id);
     for _ in 0..4 {
         let old = store
-            .get("TABLE#google_auth_states", &key)
+            .get(&partition, &key)
             .await
             .map_err(|_| auth_state_error())?;
         let payload = json!({
@@ -289,11 +295,12 @@ async fn insert_auth_state(state: &AppState, id: &str, expires_at: i64) -> Resul
             "expires_at": expires_at,
         });
         if store
-            .put(
-                "google_auth_states",
+            .put_with_ttl(
+                &partition,
                 &key,
                 &payload,
                 old.as_ref().map(|row| row.raw_payload.as_str()),
+                Some(expires_at),
             )
             .await
             .is_ok()
@@ -314,9 +321,10 @@ async fn update_auth_state(
 ) -> Result<(), ApiError> {
     let store = &state.dynamo;
     let key = crate::dynamo::DynamoStore::key_for_id(id);
+    let partition = auth_state_pk(id);
     for _ in 0..4 {
         let Some(old) = store
-            .get("TABLE#google_auth_states", &key)
+            .get(&partition, &key)
             .await
             .map_err(|_| auth_state_error())?
         else {
@@ -327,8 +335,15 @@ async fn update_auth_state(
         payload["token"] = json!(token);
         payload["user_json"] = json!(user_json);
         payload["error"] = json!(error);
+        let expires_at = payload.get("expires_at").and_then(Value::as_i64);
         if store
-            .put("google_auth_states", &key, &payload, Some(&old.raw_payload))
+            .put_with_ttl(
+                &partition,
+                &key,
+                &payload,
+                Some(&old.raw_payload),
+                expires_at,
+            )
             .await
             .is_ok()
         {
@@ -341,15 +356,16 @@ async fn update_auth_state(
 async fn delete_auth_state(state: &AppState, id: &str) -> Result<(), ApiError> {
     let store = &state.dynamo;
     let key = crate::dynamo::DynamoStore::key_for_id(id);
+    let partition = auth_state_pk(id);
     let Some(old) = store
-        .get("TABLE#google_auth_states", &key)
+        .get(&partition, &key)
         .await
         .map_err(|_| auth_state_error())?
     else {
         return Ok(());
     };
     store
-        .delete_if_unchanged("google_auth_states", &key, &old.raw_payload)
+        .delete_if_unchanged(&partition, &key, &old.raw_payload)
         .await
         .map_err(|_| auth_state_error())
 }

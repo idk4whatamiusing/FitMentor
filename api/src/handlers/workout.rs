@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::{user_date_partition, DynamoStore};
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 
@@ -34,8 +35,9 @@ pub async fn complete(State(state): State<AppState>, headers: HeaderMap, body: B
         .map(|(user, _)| user.id)
         .ok_or(ApiError::Unauthorized)?;
     let date = today();
+    let partition = user_date_partition("workout_completions", &uid, &date);
     let existing = store
-        .list("workout_completions")
+        .query(&partition)
         .await
         .map_err(|_| ApiError::Internal("workout lookup failed".into()))?;
     if existing.iter().any(|row| {
@@ -46,7 +48,7 @@ pub async fn complete(State(state): State<AppState>, headers: HeaderMap, body: B
         return Ok(Json(json!({ "ok": true })));
     }
     let id = format!("{uid}:{date}:{day_index}");
-    let key = crate::dynamo::DynamoStore::key_for_id(&id);
+    let key = DynamoStore::key_for_id(&id);
     let payload = json!({
         "id": id,
         "user_id": uid,
@@ -55,12 +57,9 @@ pub async fn complete(State(state): State<AppState>, headers: HeaderMap, body: B
         "title": title,
         "completed_at": crate::db::now_text(),
     });
-    if store
-        .put("workout_completions", &key, &payload, None)
-        .await
-        .is_err()
+    if store.put(&partition, &key, &payload, None).await.is_err()
         && store
-            .get("TABLE#workout_completions", &key)
+            .get(&partition, &key)
             .await
             .map_err(|_| ApiError::Internal("workout update failed".into()))?
             .is_none()
@@ -80,7 +79,7 @@ pub async fn completions(State(state): State<AppState>, headers: HeaderMap) -> A
         .ok_or(ApiError::Unauthorized)?;
     let date = today();
     let rows = store
-        .list("workout_completions")
+        .query(&user_date_partition("workout_completions", &uid, &date))
         .await
         .map_err(|_| ApiError::Internal("workout lookup failed".into()))?;
     let completions: Vec<Value> = rows

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
-use crate::dynamo::DynamoStore;
+use crate::dynamo::{user_partition, DynamoStore};
 use crate::dynamo_coach;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
@@ -346,7 +346,7 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .map(|(user, _)| user.id)
         .ok_or(ApiError::Unauthorized)?;
     let mut subscriptions: Vec<_> = store
-        .list("subscriptions")
+        .query(&user_partition("subscriptions", &user_id))
         .await
         .map_err(|_| coach_error())?
         .into_iter()
