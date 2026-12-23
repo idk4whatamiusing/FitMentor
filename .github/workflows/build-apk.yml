@@ -21,19 +21,19 @@ jobs:
     env:
       HAS_RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6.3.0
         with:
           distribution: zulu
           java-version: 21
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v4.0.4
 
       - name: Install SDK 36
         run: |
@@ -53,7 +53,7 @@ jobs:
 
       - name: Upload setup log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: capacitor-setup-log
           path: /tmp/capacitor-setup.log
@@ -88,7 +88,7 @@ jobs:
           ls -lh "$RUNNER_TEMP/FitMentor.apk"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: FitMentor-APK
           path: |
@@ -102,19 +102,19 @@ jobs:
     env:
       HAS_RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6.3.0
         with:
           distribution: zulu
           java-version: 21
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v4.0.4
 
       - name: Install SDK 36
         run: |
@@ -163,7 +163,7 @@ jobs:
           ls -lh "$RUNNER_TEMP/FitMentor.aab"
 
       - name: Upload bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: FitMentor-AAB
           path: ${{ runner.temp }}/FitMentor.aab
