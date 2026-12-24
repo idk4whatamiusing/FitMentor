@@ -1,6 +1,5 @@
 // Native replacement for `@/services/api-proxy`.
 import { ApiError, request, requestOrNull } from "./http";
-import type { PrescriptionReview } from "@/utils/prescription";
 
 export type CoachSessionRow = {
   id: string;
@@ -100,38 +99,4 @@ export async function proxyCheckout(opts: { data: { tier: string } }) {
 export async function proxyMealPlan(): Promise<unknown> {
   const body = await requestOrNull<Record<string, unknown>>("/v1/meal/today");
   return body ?? { error: "meal plan not found" };
-}
-
-type VisionReview =
-  | { kind: "meal"; image: string; food_only_confirmed?: boolean }
-  | { kind: "exercise"; exercise: string; frames: string[] }
-  | { kind: "prescription"; image: string };
-
-export async function reviewVision(opts: { data: VisionReview }): Promise<{
-  error?: string;
-  meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
-  feedback?: { observable: boolean; cue: string };
-  prescription?: PrescriptionReview;
-}> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 70_000);
-  try {
-    return await request("/v1/vision/review", {
-      method: "POST",
-      body: JSON.stringify(opts.data),
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (error instanceof ApiError && error.message.includes("daily AI allowance")) {
-      return {
-        error: "Image analysis has reached today's AI allowance. Try again after it resets.",
-      };
-    }
-    if (error instanceof ApiError && error.message.includes("Daily AI limit reached")) {
-      return { error: "Daily AI limit reached. Try again after it resets." };
-    }
-    return { error: "Image analysis timed out or is unavailable. Please try again." };
-  } finally {
-    clearTimeout(timeout);
-  }
 }

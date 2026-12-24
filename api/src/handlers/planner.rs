@@ -3,8 +3,9 @@
 //! Runs hourly on an EventBridge schedule over all users, or on demand for
 //! one user via `POST /v1/planner/generate` (x-api-key).
 //!
-//! AI calls go to the configured completion gateway. Production currently
-//! uses Cloudflare Pages until the self-hosted service passes validation.
+//! Meal, workout, BMI-advice and sleep-advice plans come from deterministic
+//! templates in [`crate::templates`]. Only the coach chat uses the self-hosted
+//! inference service through [`call_ai`].
 
 use chrono::{Datelike, Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
@@ -139,13 +140,6 @@ fn usable_plan(table: &str, value: &Value) -> bool {
     }
 }
 
-struct PlanRequest<'a> {
-    table: &'static str,
-    system: &'a str,
-    prompt: String,
-    max_tokens: i64,
-}
-
 #[derive(serde::Deserialize)]
 struct Profile {
     diet: Option<String>,
@@ -172,38 +166,14 @@ async fn ensure_plan_dynamo(
     state: &AppState,
     user_id: &str,
     date: &str,
-    request: PlanRequest<'_>,
-    normalize: impl Fn(Value) -> Value,
+    table: &str,
+    plan: &Value,
 ) -> Result<bool, String> {
-    let store = &state.dynamo;
-    let table = request.table;
-    let partition = user_date_partition(table, user_id, date);
-    let old = store.query(&partition).await?.into_iter().find(|row| {
-        row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
-            && row.payload.get("date").and_then(Value::as_str) == Some(date)
-    });
-    if old
-        .as_ref()
-        .and_then(|row| row.payload.get("plan").and_then(Value::as_str))
-        .and_then(parse_plan)
-        .is_some_and(|plan| usable_plan(table, &plan))
-    {
-        return Ok(true);
-    }
-    let Some(plan) = call_ai_request(
-        state,
-        request.system,
-        &request.prompt,
-        request.max_tokens,
-        Duration::from_secs(20),
-    )
-    .await
-    .as_deref()
-    .and_then(parse_plan)
-    .map(&normalize)
-    .filter(|plan| usable_plan(table, plan)) else {
+    if !usable_plan(table, plan) {
         return Ok(false);
-    };
+    }
+    let store = &state.dynamo;
+    let partition = user_date_partition(table, user_id, date);
     for _ in 0..4 {
         let old = store.query(&partition).await?.into_iter().find(|row| {
             row.payload.get("user_id").and_then(Value::as_str) == Some(user_id)
@@ -262,95 +232,42 @@ pub async fn run_for_user(state: &AppState, cf_sub: &str) {
         return;
     };
 
-    let diet = profile.diet.clone().unwrap_or_else(|| "veg".into());
+    let diet = profile.diet.unwrap_or_else(|| "veg".into());
     let budget = profile.budget_per_day.unwrap_or(150);
-    let goal = profile.goal.clone().unwrap_or_else(|| "muscle_gain".into());
-    let place = profile.place.clone().unwrap_or_else(|| "gym".into());
-    let exp = profile
-        .experience
-        .clone()
-        .unwrap_or_else(|| "beginner".into());
+    let goal = profile.goal.unwrap_or_else(|| "muscle_gain".into());
+    let place = profile.place.unwrap_or_else(|| "gym".into());
+    let experience = profile.experience.unwrap_or_else(|| "beginner".into());
     let days = profile.days_per_week.unwrap_or(4);
-    let health = profile
+    let health: Vec<String> = profile
         .health_conditions
-        .clone()
-        .unwrap_or_else(|| "[]".into());
-
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
     let bmi = match (profile.weight_kg, profile.height_cm) {
-        (Some(w), Some(h)) if h > 0 => {
-            let m = h as f64 / 100.0;
-            (w as f64 / (m * m) * 10.0).round() / 10.0
+        (Some(weight), Some(height)) if height > 0 => {
+            let meters = height as f64 / 100.0;
+            (weight as f64 / (meters * meters) * 10.0).round() / 10.0
         }
         _ => 21.0,
     };
-    let workout_system = format!("You are a fitness coach for Indian beginners. Generate a JSON workout plan ({days} days). Each day has title, focus, exercises[]. Each exercise has name (string), sets (number), reps (string), rest (string), muscles (string[]), tips (string), alt (string). Return ONLY the JSON array. Be very concise.");
-    let requests = [
-        PlanRequest {
-            table: "meal_plans",
-            system: "You are a meal planner for Indian beginners. Return ONLY a concise JSON array of exactly 7 objects, ordered Monday through Sunday. Each object has a meals array of exactly 4 items: Breakfast, Lunch, Snack, Dinner. Each meal has name (string), items (string), kcal (number), protein (number). Give every day a distinct menu; vary the actual foods, not just the meal labels. No markdown.",
-            prompt: format!("Diet: {diet}, budget: INR {budget}/day, health: {health}. Respect dietary restrictions and keep each day near the budget."),
-            max_tokens: 4096,
-        },
-        PlanRequest {
-            table: "workout_plans", system: &workout_system,
-            prompt: format!("Goal: {goal}, place: {place}, experience: {exp}, health: {health}"),
-            max_tokens: 4096,
-        },
-        PlanRequest {
-            table: "bmi_advice",
-            system: "You are a fitness and nutrition coach. Give 3-4 specific tips. Return ONLY a JSON array of strings.",
-            prompt: format!("BMI: {bmi}, Goal: {goal}, Diet: {diet}, Place: {place}"),
-            max_tokens: 1024,
-        },
-        PlanRequest {
-            table: "sleep_advice",
-            system: "You are a sleep coach. Give 3 specific tips. Return ONLY a JSON array of strings.",
-            prompt: format!("Goal: {goal}, experience: {exp}. Give general sleep advice for recovery."),
-            max_tokens: 1024,
-        },
+
+    let week_date = meal_week();
+    let today_date = today();
+    let meal_plan = crate::templates::meal_week(&week_date, &diet, budget, &health);
+    let workout_plan = crate::templates::workout_plan(&goal, &place, &experience, days, &health);
+    let bmi_plan = crate::templates::bmi_advice(bmi, &goal, &diet, &place, &health);
+    let sleep_plan = crate::templates::sleep_advice(&goal, &experience, &health);
+
+    let plans = [
+        ("meal_plans", week_date.as_str(), &meal_plan),
+        ("workout_plans", today_date.as_str(), &workout_plan),
+        ("bmi_advice", today_date.as_str(), &bmi_plan),
+        ("sleep_advice", today_date.as_str(), &sleep_plan),
     ];
-    for request in requests {
-        let table = request.table;
-        let date = if table == "meal_plans" {
-            meal_week()
-        } else {
-            today()
-        };
-        let normalize = |plan: Value| {
-            if table == "meal_plans" {
-                const WEEKDAYS: [&str; 7] = [
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                    "Sunday",
-                ];
-                return match plan {
-                    Value::Array(days) => Value::Array(
-                        days.into_iter()
-                            .enumerate()
-                            .map(|(index, day)| {
-                                json!({
-                                    "id": format!("plan-{date}-{index}"),
-                                    "title": WEEKDAYS.get(index).copied().unwrap_or("Day"),
-                                    "weekday": index,
-                                    "budgetPerDay": budget,
-                                    "diet": diet,
-                                    "meals": day.get("meals"),
-                                })
-                            })
-                            .collect(),
-                    ),
-                    other => other,
-                };
-            }
-            plan
-        };
-        match ensure_plan_dynamo(state, cf_sub, &date, request, normalize).await {
+    for (table, date, plan) in plans {
+        match ensure_plan_dynamo(state, cf_sub, date, table, plan).await {
             Ok(true) => {}
-            Ok(false) => tracing::warn!(table, "planner returned no usable result"),
+            Ok(false) => tracing::warn!(table, "planner template was not usable"),
             Err(_) => tracing::warn!(table, "planner could not persist plan"),
         }
     }

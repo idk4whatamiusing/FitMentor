@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Camera, ImagePlus, Trash2 } from "lucide-react";
-import { reviewVision } from "@/services/api-proxy";
 import { createMeal, deleteMeal, listMeals } from "@/services/meal-entries";
 import { ensureToday, saveLog } from "@/utils/habits";
 import type { MealAmounts, MealEntry } from "@/utils/meal-entries";
@@ -14,7 +13,7 @@ const fields = [
   ["carbs", "Carbs (g)", 900],
   ["fat", "Fat (g)", 500],
 ] as const;
-const MAX_ANALYSIS_IMAGE_LENGTH = 700_000;
+const MAX_THUMBNAIL_LENGTH = 90_000;
 const MAX_MEALS_PER_DAY = 12;
 
 function mealStorageKey(account: string, date: string) {
@@ -60,7 +59,7 @@ function readMeals(key: string): LegacyMeal[] {
   }
 }
 
-async function preparePhoto(file: File): Promise<{ image: string; thumbnail: string }> {
+async function preparePhoto(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
   if (file.size > 15 * 1024 * 1024) throw new Error("Choose a photo under 15 MB.");
 
@@ -77,23 +76,6 @@ async function preparePhoto(file: File): Promise<{ image: string; thumbnail: str
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Photo processing is unavailable on this device.");
-    let edge = 960;
-    let image = "";
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const scale = Math.min(1, edge / Math.max(photo.naturalWidth, photo.naturalHeight));
-      canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
-      context.fillStyle = "white";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(photo, 0, 0, canvas.width, canvas.height);
-      image = canvas.toDataURL("image/jpeg", Math.max(0.42, 0.72 - attempt * 0.07));
-      if (image.length <= MAX_ANALYSIS_IMAGE_LENGTH) break;
-      edge = Math.round(edge * 0.78);
-    }
-    if (image.length > MAX_ANALYSIS_IMAGE_LENGTH) {
-      throw new Error("This photo is too detailed to analyze. Try a closer, simpler shot.");
-    }
-
     let thumbEdge = 320;
     let thumbnail = "";
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -104,14 +86,23 @@ async function preparePhoto(file: File): Promise<{ image: string; thumbnail: str
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(photo, 0, 0, canvas.width, canvas.height);
       thumbnail = canvas.toDataURL("image/jpeg", 0.55 - attempt * 0.08);
-      if (thumbnail.length <= 90_000) break;
+      if (thumbnail.length <= MAX_THUMBNAIL_LENGTH) return thumbnail;
       thumbEdge = Math.round(thumbEdge * 0.75);
     }
-    if (thumbnail.length > 90_000) throw new Error("Photo preview is too large. Try another shot.");
-    return { image, thumbnail };
+    throw new Error("Photo preview is too large. Try another shot.");
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+function blankDraft(): Meal {
+  return {
+    name: "",
+    calories: Number.NaN,
+    protein: Number.NaN,
+    carbs: Number.NaN,
+    fat: Number.NaN,
+  };
 }
 
 export function MealPhotoLog({
@@ -122,13 +113,11 @@ export function MealPhotoLog({
   onProteinChange?: (proteinG: number) => void;
 }) {
   const [draft, setDraft] = useState<Meal | null>(null);
-  const [photo, setPhoto] = useState<{ image: string; thumbnail: string } | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [saved, setSaved] = useState<MealEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [analysisFailed, setAnalysisFailed] = useState(false);
-  const [foodOnlyConfirmed, setFoodOnlyConfirmed] = useState(false);
   const [status, setStatus] = useState("");
 
   useEffect(() => {
@@ -176,30 +165,18 @@ export function MealPhotoLog({
     };
   }, [account]);
 
-  async function scan(file: File) {
-    const confirmed = foodOnlyConfirmed;
-    setFoodOnlyConfirmed(false);
+  async function stagePhoto(file: File) {
     setBusy(true);
     setDraft(null);
     setPhoto(null);
-    setAnalysisFailed(false);
-    setStatus("Estimating your meal from the photo…");
+    setStatus("Preparing your photo…");
     try {
-      const prepared = await preparePhoto(file);
-      setPhoto(prepared);
-      const result = await reviewVision({
-        data: { kind: "meal", image: prepared.image, food_only_confirmed: confirmed },
-      });
-      if (!isMeal(result.meal)) {
-        setStatus(result.error ?? "Couldn’t estimate this meal. Try a clearer photo.");
-        setAnalysisFailed(true);
-        return;
-      }
-      setDraft(result.meal);
-      setStatus("Review the estimate and portions, then save your meal.");
+      const thumbnail = await preparePhoto(file);
+      setPhoto(thumbnail);
+      setDraft(blankDraft());
+      setStatus("Photo ready. Enter the meal name and macros, then save.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Couldn’t analyze this photo.");
-      setAnalysisFailed(true);
+      setStatus(error instanceof Error ? error.message : "Couldn’t prepare this photo.");
     } finally {
       setBusy(false);
     }
@@ -228,7 +205,7 @@ export function MealPhotoLog({
           id: crypto.randomUUID(),
           date: ensureToday().date,
           name: draft.name.trim(),
-          photoThumbnail: photo?.thumbnail,
+          photoThumbnail: photo ?? undefined,
         },
       });
       if (!result.ok) {
@@ -282,21 +259,10 @@ export function MealPhotoLog({
     <section className="rounded-[2rem] border border-border bg-card p-5 sm:p-7">
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-        Take a clear photo of your plate or choose one. AI estimates the meal and macros; adjust
-        them before saving. A food-only image goes through OpenRouter to NVIDIA or Google for
-        analysis. Providers may retain it, so keep people, names and other personal details out of
-        frame. Your meals and a small photo preview sync to your account.
+        Take a clear photo of your plate or choose one, then enter the meal name and macros
+        yourself before saving. Your photo stays on this device; only a small preview is saved
+        with the meal in your account.
       </p>
-      <label className="mt-4 flex min-h-11 items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          checked={foodOnlyConfirmed}
-          onChange={(event) => setFoodOnlyConfirmed(event.target.checked)}
-          disabled={busy || saving}
-          className="size-5"
-        />
-        This photo shows food only and contains no personal information.
-      </label>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(
           [
@@ -315,10 +281,10 @@ export function MealPhotoLog({
               type="file"
               accept="image/*"
               capture={capture}
-              disabled={busy || saving || !foodOnlyConfirmed}
+              disabled={busy || saving}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
-                if (file) void scan(file);
+                if (file) void stagePhoto(file);
                 event.currentTarget.value = "";
               }}
             />
@@ -331,25 +297,6 @@ export function MealPhotoLog({
         </p>
       )}
 
-      {analysisFailed && photo && !draft && (
-        <button
-          type="button"
-          className="mt-3 min-h-11 rounded-full border border-border px-5 text-sm font-semibold"
-          onClick={() => {
-            setDraft({
-              name: "",
-              calories: Number.NaN,
-              protein: Number.NaN,
-              carbs: Number.NaN,
-              fat: Number.NaN,
-            });
-            setStatus("Enter the meal name and your estimated amounts, then save the photo.");
-          }}
-        >
-          Enter macros manually
-        </button>
-      )}
-
       {draft && (
         <form
           className="mt-5 grid gap-4"
@@ -360,7 +307,7 @@ export function MealPhotoLog({
         >
           {photo && (
             <img
-              src={photo.thumbnail}
+              src={photo}
               alt="Meal photo to be logged"
               className="h-48 w-full rounded-2xl object-cover sm:w-72"
             />
@@ -394,13 +341,27 @@ export function MealPhotoLog({
               </label>
             ))}
           </div>
-          <button
-            className="min-h-11 justify-self-start rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
-            type="submit"
-            disabled={saving || loading}
-          >
-            {saving ? "Saving…" : "Save meal"}
-          </button>
+          <div className="flex flex-wrap gap-3">
+            <button
+              className="min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
+              type="submit"
+              disabled={saving || loading}
+            >
+              {saving ? "Saving…" : "Save meal"}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-full border border-border px-5 text-sm font-semibold"
+              disabled={saving}
+              onClick={() => {
+                setDraft(null);
+                setPhoto(null);
+                setStatus("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         </form>
       )}
 

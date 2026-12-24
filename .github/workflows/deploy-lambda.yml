@@ -28,39 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - name: Check free OpenRouter vision access
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import urllib.request
-
-          key = os.environ.get("OPENROUTER_API_KEY", "")
-          if not key:
-              raise SystemExit("OPENROUTER_API_KEY is missing")
-          request = urllib.request.Request(
-              "https://openrouter.ai/api/v1/key",
-              headers={"Authorization": "Bearer " + key},
-          )
-          with urllib.request.urlopen(request, timeout=20) as response:
-              json.load(response)
-          with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=20) as response:
-              models = json.load(response).get("data", [])
-          for model_id in (
-              "google/gemma-4-26b-a4b-it:free",
-              "google/gemma-4-31b-it:free",
-              "nvidia/nemotron-3.5-super-vl:free",
-          ):
-              model = next((item for item in models if item.get("id") == model_id), None)
-              if not model or "image" not in model.get("architecture", {}).get("input_modalities", []):
-                  raise SystemExit(f"Free OpenRouter vision model is unavailable: {model_id}")
-              if model.get("pricing", {}).get("prompt") != "0" or model.get("pricing", {}).get("completion") != "0":
-                  raise SystemExit(f"OpenRouter vision model is no longer free: {model_id}")
-          print("Three free OpenRouter vision models are available")
-          PY
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2.9.3
@@ -93,11 +60,25 @@ jobs:
           role-session-name: fitmentor-deploy
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: Wait for inference stack outputs
+        working-directory: inference/infra
+        run: |
+          terraform init -input=false
+          for attempt in $(seq 1 160); do
+            if outputs=$(terraform output -json 2>/dev/null) && \
+              printf '%s' "$outputs" | python3 -c 'import json, sys; data = json.load(sys.stdin); assert "function_url" in data and "fitmentor_api_key" in data'; then
+              exit 0
+            fi
+            echo "Waiting for inference outputs (attempt ${attempt}/160)..."
+            sleep 15
+          done
+          echo "Inference stack outputs are not ready; deploy the inference workflow first." >&2
+          exit 1
+
       - name: Terraform apply
         working-directory: infra/app
         env:
           TF_VAR_api_shared_secret: ${{ secrets.API_SHARED_SECRET }}
-          TF_VAR_openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           TF_VAR_polar_access_token: ${{ secrets.POLAR_ACCESS_TOKEN }}
           TF_VAR_polar_webhook_secret: ${{ secrets.POLAR_WEBHOOK_SECRET }}
           TF_VAR_jwt_secret: ${{ secrets.JWT_SECRET }}

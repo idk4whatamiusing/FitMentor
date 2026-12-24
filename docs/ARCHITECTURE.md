@@ -7,7 +7,7 @@ with the TanStack Start UI on Cloudflare Pages.
 Browser / mobile app
         |
         v
-Cloudflare Pages (TanStack Start UI, OAuth sessions, Workers AI gateway)
+Cloudflare Pages (TanStack Start UI, OAuth sessions)
         |  server-side fetch, x-api-key + x-user-id
         v
 Lambda Function URL  ->  fitmentor-api (Rust / Axum / provided.al2023)
@@ -15,10 +15,11 @@ Lambda Function URL  ->  fitmentor-api (Rust / Axum / provided.al2023)
                               +-> DynamoDB table fitmentor-data-v1 (ap-south-1)
                               +-> AWS S3 (private community media, presigned URLs)
                               +-> Polar.sh API + webhooks
-                              +-> AI gateway (Pages /api/ai/complete, OpenRouter vision)
+                              +-> inference Lambda (container image, llama.cpp server)
+                                    +-> DynamoDB table inference-usage (monthly caps)
 
 EventBridge Scheduler (hourly at :30 UTC) -> fitmentor-planner (Rust Lambda)
-                                                  -> DynamoDB + AI gateway
+                                                  -> DynamoDB (deterministic template plans)
 ```
 
 ## Components
@@ -28,10 +29,12 @@ EventBridge Scheduler (hourly at :30 UTC) -> fitmentor-planner (Rust Lambda)
 | Frontend | `ui/` | TanStack Start + React + Vite on Cloudflare Pages (`fitmentor-ey9.pages.dev`); wraps the Android app with Capacitor |
 | API Lambda | `api/src/bin/api.rs` | Axum router in `api/src/app.rs`, 256 MB, function URL auth `NONE` (app-level auth) |
 | Planner Lambda | `api/src/bin/planner.rs` | Hourly EventBridge Scheduler target; generates missing daily plans and runs orphaned-media cleanup at 00:xx UTC |
+| Inference Lambda | `inference/` | Container image (x86_64, 4,096 MB, reserved concurrency 1) running pinned llama.cpp `llama-server` + Qwen2.5-1.5B-Instruct Q4_K_M and a Rust adapter; Terraform in `inference/infra/` |
 | DynamoDB | `infra/app/dynamodb.tf` | Single table `fitmentor-data-v1`, provisioned 5 RCU / 5 WCU, SSE enabled, TTL enabled |
-| Terraform | `infra/app/` | Lambda functions, role, function URL, scheduler, log groups, DynamoDB table, S3 media bucket |
-| Bootstrap | `infra/bootstrap/` | S3 state bucket, lock table, GitHub OIDC deploy role |
-| CI/CD | `.github/workflows/deploy-lambda.yml` | Builds both Lambda zips with `cargo lambda` and applies Terraform via GitHub OIDC on push to `main` |
+| Inference usage | `inference/infra/main.tf` | Separate `inference-usage` table (`pk`/`sk` atomic monthly counters with TTL) for per-project/global request caps |
+| Terraform | `infra/app/`, `inference/infra/` | App stack (Lambdas, role, URL, scheduler, logs, DynamoDB, S3) and standalone inference stack with its own `fitmentor/inference.tfstate` state |
+| Bootstrap | `infra/bootstrap/` | S3 state bucket, lock table, GitHub OIDC deploy role with ECR and inference table permissions |
+| CI/CD | `.github/workflows/deploy-inference.yml`, `.github/workflows/deploy-lambda.yml` | Builds/pushes the inference image and deploys the inference stack first; app deploy waits for inference remote-state outputs before applying Terraform |
 
 ## Data storage
 
@@ -108,23 +111,37 @@ All routes are mounted in `api/src/app.rs` under `/v1/...`:
 - Community: `POST /v1/community/graphql` (operation-name dispatch to
   `handlers/community_dynamo.rs`)
 - Internal: `POST /v1/internal/media/cleanup`,
-  `POST /v1/internal/quota/check-and-consume`, `POST /v1/vision/review`,
-  `POST /v1/planner/generate`
-- Plans/advice: `GET|PUT` for `/v1/meal/today`, `/v1/workout/today`,
+  `POST /v1/internal/quota/check-and-consume`, `POST /v1/planner/generate`
+- Image review: `POST /v1/vision/review` is disabled and returns HTTP 503
+- Plans/advice: deterministic templates rendered in `api/src/templates.rs`
+  and served via `GET|PUT` for `/v1/meal/today`, `/v1/workout/today`,
   `/v1/tools/bmi-advice`, `/v1/tools/sleep-advice`,
   `/v1/tools/injury-advice`, `/v1/tools/form-advice`
 - Workouts: `POST /v1/workout/complete`, `GET /v1/workout/completions`
 
 ## AI integration
 
-`api/src/handlers/planner.rs` posts `{system, prompt, max_tokens}` to
-`AI_WORKER_URL` (a Cloudflare Pages route) with `x-api-key` /
-`AI_SHARED_SECRET`. Vision review uses `OPENROUTER_API_KEY` with free
-vision-capable models. Coach memory (`api/src/memory.rs`) combines durable
-facts, per-session rolling summaries, and bounded keyword recall over stored
-messages; maintenance runs every 8 messages. AI quota (`handlers/quota.rs`)
-is a daily shared pool weighted by subscription tier (free 1.0x, pro 1.4x,
-premium 2.0x).
+Plans and tool advice are deterministic Rust templates (`api/src/templates.rs`):
+meal weeks, workout plans, BMI advice, and sleep advice are rendered from the
+profile and stored without calling a model. The hourly planner and
+`POST /v1/planner/generate` only render and persist those templates.
+
+Coach chat is the only model-backed path. `api/src/handlers/coach.rs` posts
+`{system, prompt, max_tokens}` to `AI_WORKER_URL` (the inference Lambda's
+`/api/ai/complete` route) with `x-api-key: AI_SHARED_SECRET`, a dedicated key
+generated by the inference Terraform stack. It never falls back to
+`API_SHARED_SECRET`. The inference Lambda runs a pinned llama.cpp
+`llama-server` with Qwen2.5-1.5B-Instruct Q4_K_M in a 2,048-token context,
+and enforces monthly request caps per project/global via DynamoDB; see
+`inference/README.md`.
+
+Coach memory (`api/src/memory.rs`) still injects durable facts, existing
+per-session summaries, and bounded keyword recall over stored messages, while
+AI maintenance of summaries/facts is disabled. Recent history is capped at
+roughly 1,500 tokens. Coach chat also checks the API's daily per-user AI quota
+(`handlers/quota.rs`) weighted by subscription tier (free 1.0x, pro 1.4x,
+premium 2.0x). Vision analysis is disabled: `POST /v1/vision/review` returns
+503 and UI vision flows no longer upload images to any third-party provider.
 
 ## Payments
 
@@ -136,13 +153,18 @@ DynamoDB and guarded by a unique `POLAR#SUB#<id>` lookup item.
 ## Environment variables
 
 Lambda environment (see `infra/app/main.tf`): `RUST_LOG`, `DYNAMODB_TABLE`,
-`MEDIA_BUCKET`, `MEDIA_REGION`, `API_SHARED_SECRET`, `AI_WORKER_URL`, `AI_VISION_URL`,
-`AI_SHARED_SECRET`, `OPENROUTER_API_KEY`, `POLAR_ACCESS_TOKEN`,
-`POLAR_WEBHOOK_SECRET`, `POLAR_PREMIUM_PRODUCT_ID`, `POLAR_PREMIUM_PRICE_ID`,
-`POLAR_PRO_PRODUCT_ID`, `POLAR_PRO_PRICE_ID`, `POLAR_API_BASE`, `APP_URL`,
-`JWT_SECRET`, `JWT_TTL_DAYS`, `GOOGLE_CLIENT_IDS`, `GOOGLE_CLIENT_SECRET`,
-`GOOGLE_WEB_CLIENT_ID`, `GOOGLE_WEB_CLIENT_SECRET`,
-`GOOGLE_WEB_REDIRECT_URI`, `GOOGLE_TOKENINFO_URL`.
+`MEDIA_BUCKET`, `MEDIA_REGION`, `API_SHARED_SECRET`, `AI_WORKER_URL`,
+`AI_SHARED_SECRET` (dedicated inference key from inference remote state),
+`POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_PREMIUM_PRODUCT_ID`,
+`POLAR_PREMIUM_PRICE_ID`, `POLAR_PRO_PRODUCT_ID`, `POLAR_PRO_PRICE_ID`,
+`POLAR_API_BASE`, `APP_URL`, `JWT_SECRET`, `JWT_TTL_DAYS`,
+`GOOGLE_CLIENT_IDS`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WEB_CLIENT_ID`,
+`GOOGLE_WEB_CLIENT_SECRET`, `GOOGLE_WEB_REDIRECT_URI`,
+`GOOGLE_TOKENINFO_URL`.
+
+Inference Lambda environment is defined in `inference/infra/main.tf` and
+documented in `inference/README.md` (`INFERENCE_API_KEYS`,
+`INFERENCE_USAGE_TABLE`, monthly caps, model/server paths, context/threads).
 
 Cloudflare Pages environment: `API_URL`, `API_SHARED_SECRET`, `APP_URL`, plus
 OAuth session settings. See [SECURITY.md](SECURITY.md) for credential storage
@@ -174,16 +196,18 @@ Live DynamoDB tests are marked `#[ignore]` and require AWS credentials plus
 ```
 api/
   src/
-    bin/            # api, planner, mint_token, inference_gateway entry points
+    bin/            # api, planner, mint_token entry points
     handlers/       # HTTP handlers per domain + community_dynamo
     app.rs          # AppState + Axum router
     config.rs       # env configuration
     db.rs           # timestamp helpers
     dynamo*.rs      # DynamoDB store + domain helpers
     memory.rs       # coach long-term memory
+    templates.rs    # deterministic plans + tool advice
     media.rs        # S3 presigning + media validation/cleanup
     milestones.rs   # streak/workout/logged-day awards
   tests/            # ignored live DynamoDB tests
+inference/          # self-hosted llama.cpp inference Lambda (Rust adapter, Dockerfile, Terraform)
 infra/
   bootstrap/        # Terraform state bucket/lock + GitHub OIDC role
   app/              # Lambda, DynamoDB, scheduler, IAM, logs

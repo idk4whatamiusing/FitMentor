@@ -12,7 +12,7 @@ export function TrainTools({ exercises }: { exercises: string[] }) {
         {(
           [
             ["form", "Form check"],
-            ["prescription", "Prescription"],
+            ["prescription", "Prescription guidance"],
           ] as const
         ).map(([key, label]) => (
           <button

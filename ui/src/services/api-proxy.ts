@@ -2,7 +2,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
-import type { PrescriptionReview } from "@/utils/prescription";
 
 const SESSION_COOKIE = "fitmentor_session";
 const apiUrl = () => getEnv("API_URL");
@@ -206,34 +205,3 @@ export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () 
   if (!res.ok) return { error: "meal plan not found" };
   return await res.json();
 });
-
-export type VisionReview =
-  | { kind: "meal"; image: string; food_only_confirmed?: boolean }
-  | { kind: "exercise"; exercise: string; frames: string[] }
-  | { kind: "prescription"; image: string };
-
-export const reviewVision = createServerFn({ method: "POST" })
-  .validator((data: unknown) => data as VisionReview)
-  .handler(async ({ data }) => {
-    const session = await resolveSession();
-    if (!session) return { error: "Sign in to use image analysis." };
-    try {
-      const response = await fetch(`${apiUrl()}/v1/vision/review`, {
-        method: "POST",
-        headers: authHeaders(session.sub, session.email),
-        body: JSON.stringify(data),
-        signal: AbortSignal.timeout(70_000),
-      });
-      const result = (await response.json().catch(() => null)) as {
-        error?: { message?: string };
-        meal?: { name: string; calories: number; protein: number; carbs: number; fat: number };
-        feedback?: { observable: boolean; cue: string };
-        prescription?: PrescriptionReview;
-      } | null;
-      if (!response.ok)
-        return { error: result?.error?.message ?? "Image analysis is unavailable." };
-      return { meal: result?.meal, feedback: result?.feedback, prescription: result?.prescription };
-    } catch {
-      return { error: "Image analysis timed out or is unavailable. Please try again." };
-    }
-  });

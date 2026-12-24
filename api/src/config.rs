@@ -8,8 +8,6 @@ pub struct Config {
     pub api_shared_secret: String,
     pub ai_shared_secret: String,
     pub ai_worker_url: String,
-    pub ai_vision_url: String,
-    pub openrouter_api_key: String,
     pub polar_access_token: String,
     pub polar_webhook_secret: String,
     pub polar_premium_product_id: String,
@@ -50,13 +48,10 @@ impl Config {
         let api_shared_secret = env::var("API_SHARED_SECRET").unwrap_or_default();
         Ok(Self {
             dynamodb_table: env::var("DYNAMODB_TABLE").unwrap_or_default(),
-            ai_shared_secret: env::var("AI_SHARED_SECRET")
-                .ok().filter(|value| !value.is_empty())
-                .unwrap_or_else(|| api_shared_secret.clone()),
+            // Dedicated inference key; never fall back to the app's API secret.
+            ai_shared_secret: env::var("AI_SHARED_SECRET").unwrap_or_default(),
             api_shared_secret,
             ai_worker_url,
-            ai_vision_url: env::var("AI_VISION_URL").unwrap_or_default(),
-            openrouter_api_key: env::var("OPENROUTER_API_KEY").unwrap_or_default(),
             polar_access_token: env::var("POLAR_ACCESS_TOKEN").unwrap_or_default(),
             polar_webhook_secret: env::var("POLAR_WEBHOOK_SECRET").unwrap_or_default(),
             polar_premium_product_id: env::var("POLAR_PREMIUM_PRODUCT_ID").unwrap_or_default(),

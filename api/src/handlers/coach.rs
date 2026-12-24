@@ -261,8 +261,6 @@ pub async fn log(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
             Some(&encoded),
         )
         .await;
-
-        memory::maybe_maintain(&state, &auth_user.user_id, &session_id).await;
     }
 
     Ok(json_resp(json!({ "ok": true })))
@@ -270,19 +268,12 @@ pub async fn log(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
 
 fn chat_system_prompt(profile: Option<&ProfileRow>) -> String {
     let mut system = String::from(
-        "You are FitMentor, a warm, no-nonsense AI fitness coach for Indian gym beginners and students.\n\
-         Rules:\n\
-         - Be concise. Use short paragraphs and bullet points. Never write essays.\n\
-         - Use simple words. Explain jargon when you use it.\n\
-         - Suggest affordable Indian foods (dal, eggs, paneer, soya, milk, chicken, rice, roti).\n\
-         - Currency is INR; units are kg, cm, ml.\n\
-         - Never recommend extreme diets or unsafe lifts. Suggest seeing a doctor for medical issues.\n\
-         - Don't push supplements. Whey is optional.\n\
-         - Always end with one clear next step the user can do today.\n",
+        "You are FitMentor, a concise fitness coach for Indian beginners.\n\
+         Rules: short paragraphs or bullets; simple words; affordable Indian foods (dal, eggs, paneer, soya, milk, chicken, rice, roti); INR/kg/cm; no extreme diets or unsafe lifts; advise a doctor for medical issues; don't push supplements; end with one next step for today.\n",
     );
     if let Some(profile) = profile {
         system.push_str(&format!(
-            "\nUser profile:\n- Name: {}\n- Age: {:?}, Gender: {:?}\n- Height: {:?} cm, Weight: {:?} kg\n- Goal: {:?}, Experience: {:?}\n- Trains: {:?} ({} days/week)\n- Diet: {:?}, Food budget: INR {:?}/day\n- Health conditions: {}\n",
+            "User: name={}, age={:?}, gender={}, height={:?}cm, weight={:?}kg, goal={}, experience={}, place={}, days={}/week, diet={}, budget=INR{:?}/day, health={}.\n",
             profile.name.as_deref().unwrap_or("Friend"),
             profile.age,
             profile.gender.as_deref().unwrap_or("unknown"),
@@ -300,19 +291,44 @@ fn chat_system_prompt(profile: Option<&ProfileRow>) -> String {
     system
 }
 
-/// `messages` is already token-budgeted by [`memory::recent_messages`].
+/// Keep the whole prompt comfortably inside the inference service's
+/// 2,048-token context alongside the system/memory block and max_tokens=320.
+const PROMPT_MAX_CHARS: usize = 2_300;
+
 fn chat_prompt(messages: &[Value], message: &str) -> String {
-    let mut prompt = String::from("Conversation so far:\n");
-    for item in messages {
+    let header = "Conversation so far:\n";
+    let tail = format!("user: {message}\nassistant:");
+    let fixed = header.chars().count() + tail.chars().count();
+    let budget = PROMPT_MAX_CHARS.saturating_sub(fixed);
+    let mut selected: Vec<String> = Vec::new();
+    let mut used = 0usize;
+
+    for item in messages.iter().rev() {
         let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
         let content = item.get("content").and_then(Value::as_str).unwrap_or("");
-        prompt.push_str(&format!("{role}: {content}\n"));
+        let line = format!("{role}: {content}\n");
+        let length = line.chars().count();
+        if used + length > budget {
+            break;
+        }
+        used += length;
+        selected.push(line);
+        if used >= budget {
+            break;
+        }
     }
-    prompt.push_str(&format!("user: {message}\nassistant:"));
+    selected.reverse();
+
+    let mut prompt = String::with_capacity(PROMPT_MAX_CHARS.min(fixed + used + 64));
+    prompt.push_str(header);
+    for line in selected {
+        prompt.push_str(&line);
+    }
+    prompt.push_str(&tail);
     prompt
 }
 
-/// POST /v1/coach/chat — mobile chat turn (quota + Workers AI + long-term memory).
+/// POST /v1/coach/chat — mobile chat turn (quota + self-hosted inference + memory).
 pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
     let body: Value =
@@ -390,7 +406,7 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     );
     let recent = memory::recent_messages(&messages);
     let prompt = chat_prompt(&recent, message);
-    let Some(reply) = planner::call_ai(&state, &system, &prompt, 1024).await else {
+    let Some(reply) = planner::call_ai(&state, &system, &prompt, 320).await else {
         return Err(ApiError::Internal(
             "AI is unavailable right now. Please try again.".into(),
         ));
@@ -424,9 +440,6 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     .await
     .map_err(|_| coach_error())?
     .ok_or(ApiError::NotFound)?;
-
-    // Refresh the rolling summary and durable facts every few turns.
-    memory::maybe_maintain(&state, &auth_user.user_id, session_id).await;
 
     Ok(Json(json!({
         "reply": reply,

@@ -20,6 +20,17 @@ provider "aws" {
   region = var.aws_region
 }
 
+data "terraform_remote_state" "inference" {
+  backend = "s3"
+
+  config = {
+    bucket         = "fitmentor-tfstate-836090573337"
+    key            = "fitmentor/inference.tfstate"
+    region         = "ap-south-1"
+    dynamodb_table = "fitmentor-tfstate-lock"
+  }
+}
+
 variable "aws_region" {
   type    = string
   default = "ap-south-1"
@@ -116,28 +127,6 @@ variable "google_web_redirect_uri" {
   default = "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws/v1/auth/google/callback"
 }
 
-variable "ai_worker_url" {
-  type    = string
-  default = "https://fitmentor-ey9.pages.dev/api/ai/complete"
-}
-
-variable "ai_vision_url" {
-  type    = string
-  default = ""
-}
-
-variable "ai_shared_secret" {
-  type      = string
-  sensitive = true
-  default   = ""
-}
-
-variable "openrouter_api_key" {
-  type      = string
-  sensitive = true
-  default   = ""
-}
-
 variable "api_zip" {
   type        = string
   description = "Path to the api Lambda zip (cargo lambda build --output-format zip)"
@@ -162,10 +151,8 @@ locals {
     MEDIA_BUCKET             = aws_s3_bucket.media.id
     MEDIA_REGION             = var.aws_region
     API_SHARED_SECRET        = var.api_shared_secret
-    AI_WORKER_URL            = var.ai_worker_url
-    AI_VISION_URL            = var.ai_vision_url
-    AI_SHARED_SECRET         = var.ai_shared_secret
-    OPENROUTER_API_KEY       = var.openrouter_api_key
+    AI_WORKER_URL            = "${trimsuffix(data.terraform_remote_state.inference.outputs.function_url, "/")}/api/ai/complete"
+    AI_SHARED_SECRET         = data.terraform_remote_state.inference.outputs.fitmentor_api_key
     POLAR_ACCESS_TOKEN       = var.polar_access_token
     POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret
     POLAR_PREMIUM_PRODUCT_ID = var.polar_premium_product_id

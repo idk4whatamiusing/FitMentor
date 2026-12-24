@@ -46,6 +46,7 @@ dist-mobile
 
 # Rust / Workers
 api/target/
+inference/target/
 api/build/
 
 build/

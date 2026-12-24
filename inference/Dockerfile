@@ -1,0 +1,80 @@
+# syntax=docker/dockerfile:1
+
+# Build llama.cpp (llama-server only) and bake the pinned Qwen2.5 GGUF into
+# /opt. Both stages use Amazon Linux 2023 so the binary matches the Lambda
+# runtime's glibc.
+FROM public.ecr.aws/lambda/provided:al2023 AS llama-build
+
+ARG LLAMA_COMMIT=7b923e60af99239b876f33c192b736623ab573cf
+ARG LLAMA_SHA256=f9de435f3b356d0be32198a3db551c100dcf2f6a4c85afb9c0f69a986a422fc0
+ARG MODEL_REVISION=91cad51170dc346986eccefdc2dd33a9da36ead9
+ARG MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+ARG MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+      gcc gcc-c++ cmake make curl tar gzip shadow-utils findutils git ca-certificates \
+ && dnf clean all
+
+# Pinned source archive, verified by SHA-256 before extraction.
+RUN mkdir -p /tmp/llama /opt/models \
+ && curl -fsSL -o /tmp/llama.tar.gz \
+      "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.tar.gz" \
+ && echo "${LLAMA_SHA256}  /tmp/llama.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/llama.tar.gz -C /tmp/llama --strip-components=1 \
+ && cmake -S /tmp/llama -B /tmp/llama-build -G "Unix Makefiles" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLLAMA_BUILD_TESTS=OFF \
+      -DLLAMA_BUILD_EXAMPLES=OFF \
+      -DLLAMA_BUILD_TOOLS=ON \
+      -DLLAMA_BUILD_SERVER=ON \
+      -DLLAMA_BUILD_COMMON=ON \
+      -DLLAMA_BUILD_APP=OFF \
+      -DLLAMA_BUILD_UI=OFF \
+      -DLLAMA_USE_PREBUILT_UI=OFF \
+      -DLLAMA_OPENSSL=OFF \
+      -DGGML_NATIVE=OFF \
+      -DGGML_AVX=ON \
+      -DGGML_AVX2=ON \
+      -DGGML_FMA=ON \
+      -DGGML_F16C=ON \
+      -DGGML_OPENMP=OFF \
+      -DGGML_CCACHE=OFF \
+ && cmake --build /tmp/llama-build --target llama-server -j"$(nproc)" \
+ && server_bin="$(find /tmp/llama-build -type f -name llama-server -executable -print -quit)" \
+ && test -n "${server_bin}" \
+ && install -D -m 0755 "${server_bin}" /opt/bin/llama-server \
+ && rm -rf /tmp/llama /tmp/llama-build /tmp/llama.tar.gz
+
+# Pinned GGUF model, verified by SHA-256.
+RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
+      "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
+ && echo "${MODEL_SHA256}  /opt/models/${MODEL_FILE}" | sha256sum -c - \
+ && chmod 0444 "/opt/models/${MODEL_FILE}"
+
+# Build the Rust Lambda adapter on the same AL2023 userland.
+FROM public.ecr.aws/lambda/provided:al2023 AS adapter-build
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+      gcc cmake make perl ca-certificates curl \
+ && dnf clean all
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked --bin inference
+
+# Lambda container image: only the adapter, llama-server and the model.
+FROM public.ecr.aws/lambda/provided:al2023 AS runtime
+
+RUN dnf install -y --setopt=install_weak_deps=False libstdc++ libgcc \
+ && dnf clean all
+
+COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server
+COPY --from=llama-build /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+COPY --from=adapter-build /build/target/release/inference /var/task/bootstrap
+
+CMD ["bootstrap"]

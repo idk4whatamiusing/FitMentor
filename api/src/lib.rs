@@ -2,7 +2,7 @@
 //!
 //! Bindings:
 //! - DynamoDB for application data
-//! - Configured AI gateway for generation and image analysis
+//! - Self-hosted llama.cpp inference service for coach chat
 //!
 //! The Cloudflare Pages front end authenticates users and calls this API
 //! server-to-server with `x-api-key` + `x-user-id`.
@@ -21,3 +21,4 @@ pub mod media;
 pub mod memory;
 pub mod milestones;
 pub mod models;
+pub mod templates;

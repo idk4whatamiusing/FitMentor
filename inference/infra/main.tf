@@ -1,0 +1,292 @@
+terraform {
+  required_version = ">= 1.6"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
+  }
+
+  backend "s3" {
+    bucket         = "fitmentor-tfstate-836090573337"
+    key            = "fitmentor/inference.tfstate"
+    region         = "ap-south-1"
+    encrypt        = true
+    dynamodb_table = "fitmentor-tfstate-lock"
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+variable "aws_region" {
+  type    = string
+  default = "ap-south-1"
+}
+
+variable "function_name" {
+  type    = string
+  default = "fitmentor-inference"
+}
+
+variable "ecr_repository_name" {
+  type    = string
+  default = "fitmentor-inference"
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Container image tag in the inference ECR repository to deploy."
+  default     = "latest"
+}
+
+variable "usage_table_name" {
+  type    = string
+  default = "inference-usage"
+}
+
+variable "memory_size" {
+  type    = number
+  default = 4096
+}
+
+variable "timeout" {
+  type    = number
+  default = 900
+}
+
+variable "reserved_concurrency" {
+  type    = number
+  default = 1
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 14
+}
+
+variable "global_monthly_limit" {
+  type    = number
+  default = 1500
+}
+
+variable "key_monthly_limit" {
+  type    = number
+  default = 1500
+}
+
+variable "model_alias" {
+  type    = string
+  default = "qwen2.5-1.5b-instruct"
+}
+
+variable "context_size" {
+  type    = number
+  default = 2048
+}
+
+variable "threads" {
+  type    = number
+  default = 2
+}
+
+variable "max_output_tokens" {
+  type    = number
+  default = 1024
+}
+
+variable "load_mode" {
+  type    = string
+  default = "none"
+}
+
+variable "additional_api_keys" {
+  type        = map(string)
+  description = "Additional project name -> API key entries for non-FitMentor clients."
+  sensitive   = true
+  default     = {}
+}
+
+# The FitMentor project key is generated once and kept in Terraform state.
+resource "random_password" "fitmentor_api_key" {
+  length  = 48
+  special = false
+}
+
+locals {
+  api_keys = merge(
+    { fitmentor = random_password.fitmentor_api_key.result },
+    var.additional_api_keys,
+  )
+}
+
+resource "aws_ecr_repository" "inference" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "inference" {
+  repository = aws_ecr_repository.inference.name
+
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire untagged images after 7 days"
+      selection = {
+        tagStatus   = "untagged"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 7
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
+resource "aws_dynamodb_table" "usage" {
+  name         = var.usage_table_name
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+  range_key    = "sk"
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+
+  attribute {
+    name = "sk"
+    type = "S"
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  ttl {
+    attribute_name = "ttl"
+    enabled        = true
+  }
+
+  tags = {
+    Name = var.usage_table_name
+  }
+}
+
+data "aws_iam_policy_document" "lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "inference" {
+  name               = "fitmentor-inference-lambda"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "lambda_basic" {
+  role       = aws_iam_role.inference.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "usage" {
+  name = "fitmentor-inference-usage"
+  role = aws_iam_role.inference.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+      ]
+      Resource = aws_dynamodb_table.usage.arn
+    }]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "inference" {
+  name              = "/aws/lambda/${var.function_name}"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_lambda_function" "inference" {
+  function_name                  = var.function_name
+  role                           = aws_iam_role.inference.arn
+  package_type                   = "Image"
+  image_uri                      = "${aws_ecr_repository.inference.repository_url}:${var.image_tag}"
+  architectures                  = ["x86_64"]
+  memory_size                    = var.memory_size
+  timeout                        = var.timeout
+  reserved_concurrent_executions = var.reserved_concurrency
+
+  environment {
+    variables = {
+      RUST_LOG                       = "info"
+      AWS_REGION                     = var.aws_region
+      INFERENCE_USAGE_TABLE          = aws_dynamodb_table.usage.name
+      INFERENCE_API_KEYS             = jsonencode(local.api_keys)
+      INFERENCE_GLOBAL_MONTHLY_LIMIT = tostring(var.global_monthly_limit)
+      INFERENCE_KEY_MONTHLY_LIMIT    = tostring(var.key_monthly_limit)
+      INFERENCE_MODEL_ALIAS          = var.model_alias
+      INFERENCE_CTX_SIZE             = tostring(var.context_size)
+      INFERENCE_THREADS              = tostring(var.threads)
+      INFERENCE_MAX_OUTPUT_TOKENS    = tostring(var.max_output_tokens)
+      INFERENCE_LOAD_MODE            = var.load_mode
+    }
+  }
+
+  depends_on = [
+    aws_cloudwatch_log_group.inference,
+    aws_iam_role_policy.usage,
+  ]
+}
+
+resource "aws_lambda_function_url" "inference" {
+  function_name      = aws_lambda_function.inference.function_name
+  authorization_type = "NONE"
+}
+
+resource "aws_lambda_permission" "inference_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.inference.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+output "function_url" {
+  value = aws_lambda_function_url.inference.function_url
+}
+
+output "fitmentor_api_key" {
+  value     = random_password.fitmentor_api_key.result
+  sensitive = true
+}
+
+output "function_name" {
+  value = aws_lambda_function.inference.function_name
+}
+
+output "ecr_repository_url" {
+  value = aws_ecr_repository.inference.repository_url
+}
+
+output "usage_table_name" {
+  value = aws_dynamodb_table.usage.name
+}

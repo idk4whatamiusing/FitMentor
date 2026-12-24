@@ -19,10 +19,6 @@ path = "src/bin/planner.rs"
 name = "mint-token"
 path = "src/bin/mint_token.rs"
 
-[[bin]]
-name = "inference-gateway"
-path = "src/bin/inference_gateway.rs"
-
 [dependencies]
 axum = "0.8"
 lambda_http = "1.3"

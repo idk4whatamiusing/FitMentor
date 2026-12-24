@@ -5,12 +5,13 @@ The TanStack Start UI stays on Cloudflare Pages and calls the API
 server-to-server with `x-api-key` + `x-user-id`.
 
 ```
-Browser -> Cloudflare Pages (OAuth, sessions, Workers AI)
+Browser -> Cloudflare Pages (OAuth, sessions)
               |  server-side fetch
               v
         Lambda Function URL -> Rust API -> DynamoDB
+              |                    └──> inference Lambda (llama.cpp, /api/ai/complete)
               ^
-              └── EventBridge Scheduler (hourly planner)
+              └── EventBridge Scheduler (hourly planner, deterministic templates)
 ```
 
 ## One-time setup
@@ -26,11 +27,24 @@ terraform apply
 ```
 
 The bootstrap output contains `deploy_role_arn`; add it and
-`API_SHARED_SECRET` as GitHub Actions secrets. Application data lives in the
-`fitmentor-data-v1` DynamoDB table created by `infra/app` (5 RCU / 5 WCU,
-server-side encryption, TTL enabled). There are no SQL migrations to apply.
+`API_SHARED_SECRET` as GitHub Actions secrets. The deploy role permissions
+include ECR (inference image repository) and the `inference-usage` DynamoDB
+table, so re-apply bootstrap once before deploying the inference stack.
+
+Application data lives in the `fitmentor-data-v1` DynamoDB table created by
+`infra/app` (5 RCU / 5 WCU, server-side encryption, TTL enabled). There are no
+SQL migrations to apply. The standalone inference stack keeps its Terraform
+state at `fitmentor/inference.tfstate` in the same state bucket.
 
 ## Deploy
+
+Deploy the inference stack first (normally `.github/workflows/deploy-inference.yml`
+on pushes touching `inference/**`): targeted apply of the ECR repository,
+Docker build/push of the pinned llama.cpp image, then full Terraform apply
+with `image_tag=<commit-sha>`. See `inference/README.md` for details and the
+manual commands.
+
+Then deploy the FitMentor app:
 
 ```bash
 cd api
@@ -42,7 +56,11 @@ terraform init
 terraform apply
 ```
 
-On push to `main`, `.github/workflows/deploy-lambda.yml` does both steps via
+`infra/app` reads `function_url` and `fitmentor_api_key` from the inference
+stack's remote state to set `AI_WORKER_URL` and the dedicated `AI_SHARED_SECRET`
+on the API/planner Lambdas. The key is separate from `API_SHARED_SECRET`.
+On push to `main`, `.github/workflows/deploy-lambda.yml` builds both Lambda
+zips and waits for those inference outputs before applying Terraform via
 GitHub OIDC (no long-lived AWS keys). Preserve all other live environment
 values when applying Terraform manually.
 
@@ -71,9 +89,9 @@ Set these in the Pages project (`fitmentor`) and redeploy:
 | `API_SHARED_SECRET` | **must equal** the Lambda value |
 | `APP_URL` | `https://fitmentor-ey9.pages.dev` |
 
-`AI_WORKER_URL` is a Lambda environment variable (Terraform default points at
-the Pages `/api/ai/complete` route), not a Pages setting. Sessions/auth stay on
-Pages; no frontend code changes are needed.
+`AI_WORKER_URL` and `AI_SHARED_SECRET` are Lambda environment variables set
+from the inference stack's remote-state outputs, not Pages settings. Sessions
+and auth stay on Pages; no frontend code changes are needed.
 
 ## Current status
 
@@ -84,8 +102,8 @@ Pages; no frontend code changes are needed.
 - Production data lives in DynamoDB (`fitmentor-data-v1`); see
   [DYNAMODB-MIGRATION.md](DYNAMODB-MIGRATION.md).
 - Cloudflare Pages env is set (`API_URL`, `API_SHARED_SECRET`, `APP_URL`) and
-  the project was redeployed. The Workers AI gateway authenticates against
-  the Lambda secret.
+  the project was redeployed. The API targets the self-hosted inference Lambda;
+  apply the inference stack before the app stack so its remote-state outputs exist.
 - Polar payments are wired: `POST /v1/subscriptions/checkout`,
   `GET /v1/user/subscription`, and `POST /v1/webhooks/polar`. The Lambda
   webhook endpoint is registered in Polar.
@@ -98,10 +116,11 @@ Pages; no frontend code changes are needed.
 
 - Lambda uses `x86_64` + `provided.al2023`; the package is a single `bootstrap`
   binary.
-- No VPC/NAT: Lambda reaches DynamoDB, S3, Polar, and the AI gateway over
-  public AWS/HTTPS endpoints.
+- No VPC/NAT: Lambda reaches DynamoDB, S3, Polar, and the inference Function
+  URL over public AWS/HTTPS endpoints.
 - Planner checks for missing daily plans hourly at :30 UTC via EventBridge
-  Scheduler. AI calls go through the Pages Workers AI gateway.
+  Scheduler and renders deterministic templates. Only coach chat calls the
+  self-hosted inference Lambda; image analysis is disabled.
 
 ## Mobile auth
 
