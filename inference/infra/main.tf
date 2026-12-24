@@ -368,6 +368,64 @@ resource "aws_lambda_permission" "inference_url" {
   function_url_auth_type = "NONE"
 }
 
+data "aws_caller_identity" "current" {}
+
+data "aws_region" "current" {}
+
+resource "aws_ecr_repository_policy" "vision" {
+  repository = aws_ecr_repository.vision.name
+
+  policy = jsonencode({
+    Version = "2008-10-17"
+    Statement = [{
+      Sid    = "LambdaECRImageRetrievalPolicy"
+      Effect = "Allow"
+      Principal = {
+        Service = "lambda.amazonaws.com"
+      }
+      Action = [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:SetRepositoryPolicy",
+        "ecr:DeleteRepositoryPolicy",
+        "ecr:GetRepositoryPolicy",
+      ]
+      Condition = {
+        StringLike = {
+          "aws:sourceArn" = "arn:aws:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:*"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_ecr_repository_policy" "asr" {
+  repository = aws_ecr_repository.asr.name
+
+  policy = jsonencode({
+    Version = "2008-10-17"
+    Statement = [{
+      Sid    = "LambdaECRImageRetrievalPolicy"
+      Effect = "Allow"
+      Principal = {
+        Service = "lambda.amazonaws.com"
+      }
+      Action = [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:SetRepositoryPolicy",
+        "ecr:DeleteRepositoryPolicy",
+        "ecr:GetRepositoryPolicy",
+      ]
+      Condition = {
+        StringLike = {
+          "aws:sourceArn" = "arn:aws:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:*"
+        }
+      }
+    }]
+  })
+}
+
 resource "aws_cloudwatch_log_group" "vision" {
   name              = "/aws/lambda/fitmentor-inference-vision"
   retention_in_days = var.log_retention_days
@@ -403,6 +461,7 @@ resource "aws_lambda_function" "vision" {
 
   depends_on = [
     aws_cloudwatch_log_group.vision,
+    aws_ecr_repository_policy.vision,
     aws_iam_role_policy.usage,
     aws_iam_role_policy.ecr_pull,
   ]
@@ -456,6 +515,7 @@ resource "aws_lambda_function" "asr" {
 
   depends_on = [
     aws_cloudwatch_log_group.asr,
+    aws_ecr_repository_policy.asr,
     aws_iam_role_policy.usage,
     aws_iam_role_policy.ecr_pull,
   ]

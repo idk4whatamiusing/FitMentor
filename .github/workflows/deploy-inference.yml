@@ -144,6 +144,8 @@ jobs:
       - name: Apply vision and ASR functions
         run: |
           terraform apply -auto-approve -input=false -var="image_tag=${IMAGE_TAG}" \
+            -target=aws_ecr_repository_policy.vision \
+            -target=aws_ecr_repository_policy.asr \
             -target=aws_lambda_function.vision \
             -target=aws_lambda_function_url.vision \
             -target=aws_lambda_permission.vision \
