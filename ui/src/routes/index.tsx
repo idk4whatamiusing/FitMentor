@@ -75,7 +75,7 @@ const PLANS = [
     price: "₹299",
     period: "month",
     description: "Everything, plus the deep feedback loop.",
-    features: ["Everything in Basic", "Form analyzer", "Photo macros", "Progress reports"],
+    features: ["Everything in Basic", "Higher AI coach limit", "Progress reports"],
     cta: "Choose Elite",
     tier: "premium" as const,
   },

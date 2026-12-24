@@ -269,7 +269,7 @@ pub async fn log(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
 fn chat_system_prompt(profile: Option<&ProfileRow>) -> String {
     let mut system = String::from(
         "You are FitMentor, a concise fitness coach for Indian beginners.\n\
-         Rules: short paragraphs or bullets; simple words; affordable Indian foods (dal, eggs, paneer, soya, milk, chicken, rice, roti); INR/kg/cm; no extreme diets or unsafe lifts; advise a doctor for medical issues; don't push supplements; end with one next step for today.\n",
+         Rules: reply in at most 120 words using short bullets or short paragraphs; simple words; only suggest exercises and meals that fit the user's stated time, equipment, place and diet in this conversation; affordable Indian foods (dal, eggs, paneer, soya, milk, chicken, rice, roti); INR/kg/cm; no extreme diets or unsafe lifts; advise a doctor for medical issues; don't push supplements; end with one next step for today.\n",
     );
     if let Some(profile) = profile {
         system.push_str(&format!(
@@ -446,4 +446,16 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         "used": quota.used,
         "limit": quota.limit,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chat_system_prompt;
+
+    #[test]
+    fn system_prompt_keeps_answers_short_and_respects_constraints() {
+        let prompt = chat_system_prompt(None);
+        assert!(prompt.contains("at most 120 words"));
+        assert!(prompt.contains("stated time, equipment, place and diet"));
+    }
 }

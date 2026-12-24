@@ -121,7 +121,7 @@ function Nutrition() {
           action={
             <Pill>
               <Sparkles className="h-3 w-3 text-orange" />
-              AI meal plan
+              Weekly meal plan
             </Pill>
           }
         />
@@ -255,7 +255,7 @@ function Nutrition() {
               <div className="rounded-[1.75rem] border border-border bg-card p-8 text-center">
                 <p className="text-sm text-muted-foreground">
                   {profile
-                    ? "Your daily AI meal plan isn’t available yet."
+                    ? "Your weekly meal plan isn’t available yet."
                     : "Set up your profile to get a meal plan."}
                 </p>
                 {profile ? (
@@ -330,7 +330,7 @@ function Nutrition() {
               />
             ) : (
               <p className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-                Complete onboarding to log meals from a photo.
+                Complete onboarding to log meals.
               </p>
             )}
             <CalorieTimeline profile={profile} />

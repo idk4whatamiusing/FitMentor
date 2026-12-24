@@ -43,7 +43,7 @@ const PLANS: {
     name: "Elite",
     price: 299,
     period: "month",
-    features: ["Everything in Basic", "Form analyzer", "Photo macros", "Progress reports"],
+    features: ["Everything in Basic", "Higher AI coach limit", "Progress reports"],
     accent: true,
   },
 ];
