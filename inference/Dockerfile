@@ -11,7 +11,7 @@ ARG MODEL_REVISION=91cad51170dc346986eccefdc2dd33a9da36ead9
 ARG MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
 ARG MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf
 
-RUN dnf install -y --setopt=install_weak_deps=False \
+RUN dnf install -y --setopt=install_weak_deps=false \
       gcc gcc-c++ cmake make curl tar gzip shadow-utils findutils git ca-certificates \
  && dnf clean all
 
@@ -55,7 +55,7 @@ RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
 # Build the Rust Lambda adapter on the same AL2023 userland.
 FROM public.ecr.aws/lambda/provided:al2023 AS adapter-build
 
-RUN dnf install -y --setopt=install_weak_deps=False \
+RUN dnf install -y --setopt=install_weak_deps=false \
       gcc cmake make perl ca-certificates curl \
  && dnf clean all
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -70,7 +70,7 @@ RUN cargo build --release --locked --bin inference
 # Lambda container image: only the adapter, llama-server and the model.
 FROM public.ecr.aws/lambda/provided:al2023 AS runtime
 
-RUN dnf install -y --setopt=install_weak_deps=False libstdc++ libgcc \
+RUN dnf install -y --setopt=install_weak_deps=false libstdc++ libgcc \
  && dnf clean all
 
 COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server
