@@ -62,7 +62,7 @@ variable "timeout" {
 
 variable "reserved_concurrency" {
   type    = number
-  default = 1
+  default = -1
 }
 
 variable "log_retention_days" {
@@ -220,6 +220,31 @@ resource "aws_iam_role_policy" "usage" {
   })
 }
 
+resource "aws_iam_role_policy" "ecr_pull" {
+  name = "fitmentor-inference-ecr-pull"
+  role = aws_iam_role.inference.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:GetDownloadUrlForLayer",
+        ]
+        Resource = aws_ecr_repository.inference.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
 resource "aws_cloudwatch_log_group" "inference" {
   name              = "/aws/lambda/${var.function_name}"
   retention_in_days = var.log_retention_days
@@ -253,6 +278,7 @@ resource "aws_lambda_function" "inference" {
   depends_on = [
     aws_cloudwatch_log_group.inference,
     aws_iam_role_policy.usage,
+    aws_iam_role_policy.ecr_pull,
   ]
 }
 

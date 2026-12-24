@@ -29,7 +29,7 @@ EventBridge Scheduler (hourly at :30 UTC) -> fitmentor-planner (Rust Lambda)
 | Frontend | `ui/` | TanStack Start + React + Vite on Cloudflare Pages (`fitmentor-ey9.pages.dev`); wraps the Android app with Capacitor |
 | API Lambda | `api/src/bin/api.rs` | Axum router in `api/src/app.rs`, 256 MB, function URL auth `NONE` (app-level auth) |
 | Planner Lambda | `api/src/bin/planner.rs` | Hourly EventBridge Scheduler target; generates missing daily plans and runs orphaned-media cleanup at 00:xx UTC |
-| Inference Lambda | `inference/` | Container image (x86_64, 4,096 MB, reserved concurrency 1) running pinned llama.cpp `llama-server` + Qwen2.5-1.5B-Instruct Q4_K_M and a Rust adapter; Terraform in `inference/infra/` |
+| Inference Lambda | `inference/` | Container image (x86_64, 3,008 MB, unreserved concurrency) running pinned llama.cpp `llama-server` + Qwen2.5-1.5B-Instruct Q4_K_M and a Rust adapter; Terraform in `inference/infra/` |
 | DynamoDB | `infra/app/dynamodb.tf` | Single table `fitmentor-data-v1`, provisioned 5 RCU / 5 WCU, SSE enabled, TTL enabled |
 | Inference usage | `inference/infra/main.tf` | Separate `inference-usage` table (`pk`/`sk` atomic monthly counters with TTL) for per-project/global request caps |
 | Terraform | `infra/app/`, `inference/infra/` | App stack (Lambdas, role, URL, scheduler, logs, DynamoDB, S3) and standalone inference stack with its own `fitmentor/inference.tfstate` state |

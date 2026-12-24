@@ -7,7 +7,7 @@ free tier. FitMentor is the first client.
 
 ```
 FitMentor API Lambda ──> /api/ai/complete ─┐
-OpenAI-style clients ──> /v1/chat/completions┤─> inference Lambda (3 GB, 1 concurrency)
+OpenAI-style clients ──> /v1/chat/completions┤─> inference Lambda (3 GB, unreserved concurrency)
                                              │      └─ llama-server 127.0.0.1:8090
                                              │           └─ /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
                                              └─ DynamoDB inference-usage (monthly caps)
@@ -103,14 +103,18 @@ key as `AI_SHARED_SECRET`; it is separate from `API_SHARED_SECRET`.
 
 ### Resource sizing
 
-Defaults: 3,008 MB RAM, 900 s timeout, x86_64 container image, reserved
-concurrency 1, Function URL, public URL guarded by app-level keys. The AWS
-account is currently capped at 3,008 MB for Lambda memory (CreateFunction
-rejects 4,096 MB+ with a 3008 validation error), so 3,008 MB is the current
-maximum. Once AWS raises the account cap, benchmark 4 GB and 6 GB with
-realistic coach prompts before increasing `memory_size`. Cold start includes
-loading the 1.1 GB model into memory (`load_mode = "none"`); warm invocations
-reuse the running `llama-server`.
+Defaults: 3,008 MB RAM, 900 s timeout, x86_64 container image, unreserved
+concurrency (`reserved_concurrency = -1`), Function URL, public URL guarded by
+app-level keys. The AWS account is currently capped at 3,008 MB for Lambda
+memory (CreateFunction rejects 4,096 MB+ with a 3008 validation error), so
+3,008 MB is the current maximum. It also has a total concurrency limit of 10,
+and Lambda requires at least 10 unreserved executions, so reserving 1
+concurrency fails (`PutFunctionConcurrency` error); set
+`reserved_concurrency = 1` once the account limit is raised. Once AWS raises
+the memory cap, benchmark 4 GB and 6 GB with realistic coach prompts before
+increasing `memory_size`. Cold start includes loading the 1.1 GB model into
+memory (`load_mode = "none"`); warm invocations reuse the running
+`llama-server`.
 
 ## Local checks
 
