@@ -7,7 +7,7 @@ free tier. FitMentor is the first client.
 
 ```
 FitMentor API Lambda ──> /api/ai/complete ─┐
-OpenAI-style clients ──> /v1/chat/completions┤─> inference Lambda (4 GB, 1 concurrency)
+OpenAI-style clients ──> /v1/chat/completions┤─> inference Lambda (3 GB, 1 concurrency)
                                              │      └─ llama-server 127.0.0.1:8090
                                              │           └─ /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
                                              └─ DynamoDB inference-usage (monthly caps)
@@ -69,7 +69,7 @@ llama.cpp timing numbers.
 | `INFERENCE_LLAMA_SERVER` | `/opt/bin/llama-server` | Server binary |
 | `INFERENCE_PORT` | `8090` | Loopback listen port |
 | `INFERENCE_CTX_SIZE` | `2048` | Context window |
-| `INFERENCE_THREADS` | `2` | llama.cpp threads (4 GB Lambda = 2 vCPU) |
+| `INFERENCE_THREADS` | `2` | llama.cpp threads (≈1.8 vCPU at 3,008 MB) |
 | `INFERENCE_MAX_OUTPUT_TOKENS` | `1024` | Hard cap for `max_tokens` |
 | `INFERENCE_LOAD_MODE` | `none` | `auto`, `none`, `mmap`, `mlock`, `mmap+mlock`, `dio` |
 | `INFERENCE_STARTUP_TIMEOUT_SECS` | `120` | llama-server startup wait |
@@ -103,10 +103,12 @@ key as `AI_SHARED_SECRET`; it is separate from `API_SHARED_SECRET`.
 
 ### Resource sizing
 
-Defaults: 4,096 MB RAM, 900 s timeout, x86_64 container image, reserved
-concurrency 1, Function URL, public URL guarded by app-level keys. Start at
-4 GB; benchmark 3 GB, 4 GB, and 6 GB with realistic coach prompts before
-locking a different memory size (`memory_size` variable). Cold start includes
+Defaults: 3,008 MB RAM, 900 s timeout, x86_64 container image, reserved
+concurrency 1, Function URL, public URL guarded by app-level keys. The AWS
+account is currently capped at 3,008 MB for Lambda memory (CreateFunction
+rejects 4,096 MB+ with a 3008 validation error), so 3,008 MB is the current
+maximum. Once AWS raises the account cap, benchmark 4 GB and 6 GB with
+realistic coach prompts before increasing `memory_size`. Cold start includes
 loading the 1.1 GB model into memory (`load_mode = "none"`); warm invocations
 reuse the running `llama-server`.
 

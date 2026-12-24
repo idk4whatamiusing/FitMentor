@@ -52,7 +52,7 @@ variable "usage_table_name" {
 
 variable "memory_size" {
   type    = number
-  default = 4096
+  default = 3008
 }
 
 variable "timeout" {
@@ -238,7 +238,6 @@ resource "aws_lambda_function" "inference" {
   environment {
     variables = {
       RUST_LOG                       = "info"
-      AWS_REGION                     = var.aws_region
       INFERENCE_USAGE_TABLE          = aws_dynamodb_table.usage.name
       INFERENCE_API_KEYS             = jsonencode(local.api_keys)
       INFERENCE_GLOBAL_MONTHLY_LIMIT = tostring(var.global_monthly_limit)
