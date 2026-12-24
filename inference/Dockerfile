@@ -12,7 +12,7 @@ ARG MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407
 ARG MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf
 
 RUN dnf install -y \
-      gcc gcc-c++ cmake make curl tar gzip shadow-utils findutils git ca-certificates \
+      gcc gcc-c++ cmake make curl-minimal tar gzip shadow-utils findutils git ca-certificates \
  && dnf clean all
 
 # Pinned source archive, verified by SHA-256 before extraction.
@@ -56,7 +56,7 @@ RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
 FROM public.ecr.aws/lambda/provided:al2023 AS adapter-build
 
 RUN dnf install -y \
-      gcc cmake make perl ca-certificates curl \
+      gcc cmake make perl ca-certificates curl-minimal \
  && dnf clean all
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --profile minimal --default-toolchain stable
