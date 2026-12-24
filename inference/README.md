@@ -119,8 +119,9 @@ Defaults: 6,144 MB RAM, 900 s timeout, x86_64 container image, unreserved
 concurrency (`reserved_concurrency = -1`), Function URL, public URL guarded by
 app-level keys. Two extractor Lambdas run the same adapter at 3,008 MB:
 `fitmentor-inference-vision` (SmolVLM2-500M-Video Q8, image description/OCR)
-and `fitmentor-inference-asr` (Qwen3-ASR-0.6B Q8, speech transcription; its
-image adds ffmpeg to transcode webm/m4a audio to WAV). The FitMentor API
+and `fitmentor-inference-asr` (Qwen3-ASR-0.6B Q8, speech transcription;
+browser recordings are converted to WAV client-side because llama.cpp's
+audio loader rejects webm). The FitMentor API
 calls them for attached media and feeds extracted text to the main model, so
 image/voice work within the current account memory cap while the main Omni
 function awaits the cap lift described below. The Omni model (2.1 GB weights + 1.54 GB projector) does not

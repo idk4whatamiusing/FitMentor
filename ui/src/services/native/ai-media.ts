@@ -1,6 +1,7 @@
 // Native replacement for `@/services/ai-media`: same exports, talking to the
 // API directly with the Bearer JWT.
 import { request } from "./http";
+import { convertAudioBlobToWav } from "@/utils/audio-wav";
 
 export type AiAttachment = { kind: "image" | "audio" | "pdf"; key: string };
 export type AiReviewResult = {
@@ -31,15 +32,18 @@ type UploadResponse = {
 };
 
 export async function uploadAiBlob(blob: Blob): Promise<AiAttachment> {
-  const contentType = blob.type || "application/octet-stream";
+  const uploadBlob = blob.type.startsWith("audio/")
+    ? await convertAudioBlobToWav(blob)
+    : blob;
+  const contentType = uploadBlob.type || "application/octet-stream";
   const uploaded = await request<UploadResponse>("/v1/ai/uploads", {
     method: "POST",
-    body: JSON.stringify({ content_type: contentType, size: blob.size }),
+    body: JSON.stringify({ content_type: contentType, size: uploadBlob.size }),
   });
   const put = await fetch(uploaded.uploadUrl, {
     method: "PUT",
     headers: { "Content-Type": contentType },
-    body: blob,
+    body: uploadBlob,
   });
   if (!put.ok) throw new Error("Upload failed. Please try again.");
   return { kind: uploaded.kind, key: uploaded.key };

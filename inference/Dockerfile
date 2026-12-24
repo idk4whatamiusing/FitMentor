@@ -79,10 +79,8 @@ FROM public.ecr.aws/lambda/provided:al2023 AS runtime
 
 ARG MODEL_FILE=Qwen2.5-Omni-3B-Q4_K_M.gguf
 ARG MMPROJ_FILE=mmproj-Qwen2.5-Omni-3B-Q8_0.gguf
-ARG INSTALL_FFMPEG=false
 
 RUN dnf install -y libstdc++ libgcc \
- && if [ "${INSTALL_FFMPEG}" = "true" ]; then dnf install -y ffmpeg; fi \
  && dnf clean all
 
 COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server

@@ -130,7 +130,6 @@ jobs:
             --build-arg MODEL_SHA256=05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d \
             --build-arg MMPROJ_FILE=mmproj-Qwen3-ASR-0.6B-Q8_0.gguf \
             --build-arg MMPROJ_SHA256=3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d \
-            --build-arg INSTALL_FFMPEG=true \
             -f Dockerfile .
           media_type=$(aws ecr batch-get-image \
             --repository-name "$ASR_REPOSITORY" \

@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { convertAudioBlobToWav } from "@/utils/audio-wav";
 
 export type AiAttachment = { kind: "image" | "audio" | "pdf"; key: string };
 export type AiReviewResult = {
@@ -84,13 +85,18 @@ export const reviewMedia = createServerFn({ method: "POST" })
 
 /** Upload one blob straight to S3 via a presigned URL, returning its AI key. */
 export async function uploadAiBlob(blob: Blob): Promise<AiAttachment> {
-  const contentType = blob.type || "application/octet-stream";
-  const request = await requestAiUpload({ data: { contentType, size: blob.size } });
+  // Browser recordings (webm/mp4) are converted to WAV locally: the ASR
+  // worker's audio loader accepts wav/mp3 but rejects webm.
+  const uploadBlob = blob.type.startsWith("audio/")
+    ? await convertAudioBlobToWav(blob)
+    : blob;
+  const contentType = uploadBlob.type || "application/octet-stream";
+  const request = await requestAiUpload({ data: { contentType, size: uploadBlob.size } });
   if (!request.ok) throw new Error(request.error);
   const put = await fetch(request.data.uploadUrl, {
     method: "PUT",
     headers: { "Content-Type": contentType },
-    body: blob,
+    body: uploadBlob,
   });
   if (!put.ok) throw new Error("Upload failed. Please try again.");
   return { kind: request.data.kind, key: request.data.key };
