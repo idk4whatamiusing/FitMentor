@@ -139,7 +139,11 @@ input), and enforces monthly request caps per project/global via DynamoDB;
 see `inference/README.md`. Attachments ride as short-lived presigned S3 GET
 URLs in `media[]` (host-allowlisted in the adapter); PDFs are text-extracted
 in the API (`api/src/pdf_text.rs`) and only a bounded excerpt enters the
-prompt.
+prompt. Image/audio extraction currently runs on dedicated SmolVLM2 vision
+and Qwen3-ASR Lambdas (3,008 MB each); setting `AI_MAIN_MULTIMODAL=true` on
+the API routes the same extraction calls to the main Omni Lambda instead,
+which is the intended end state once the account memory cap allows the main
+function to run at 6,144 MB.
 
 Coach memory (`api/src/memory.rs`) still injects durable facts, existing
 per-session summaries, and bounded keyword recall over stored messages, while

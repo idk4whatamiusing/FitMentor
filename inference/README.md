@@ -124,7 +124,10 @@ browser recordings are converted to WAV client-side because llama.cpp's
 audio loader rejects webm). The FitMentor API
 calls them for attached media and feeds extracted text to the main model, so
 image/voice work within the current account memory cap while the main Omni
-function awaits the cap lift described below. The Omni model (2.1 GB weights + 1.54 GB projector) does not
+function awaits the cap lift described below. Once the main Omni Lambda is
+live at 6,144 MB, set `AI_MAIN_MULTIMODAL=true` on the API Lambda
+(`infra/app`) and image/audio extraction routes to the main function instead
+of the dedicated vision/ASR Lambdas, which can then be decommissioned. The Omni model (2.1 GB weights + 1.54 GB projector) does not
 fit the previous 3,008 MB ceiling: the account's Lambda memory cap is a
 new-account restriction (not a Service Quotas quota) that AWS Support lifts
 via an Account & Billing case — `MemorySize` above 3,008 is rejected until

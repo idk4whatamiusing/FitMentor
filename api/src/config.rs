@@ -10,6 +10,10 @@ pub struct Config {
     pub ai_worker_url: String,
     pub ai_vision_url: String,
     pub ai_asr_url: String,
+    /// Route image/audio extraction to the main (Omni) inference Lambda
+    /// instead of the dedicated vision/ASR Lambdas. Only enable once the
+    /// main Lambda actually runs the multimodal model.
+    pub ai_main_multimodal: bool,
     pub polar_access_token: String,
     pub polar_webhook_secret: String,
     pub polar_premium_product_id: String,
@@ -28,6 +32,17 @@ pub struct Config {
     pub google_tokeninfo_url: String,
     pub media_bucket: String,
     pub media_region: String,
+}
+
+fn parse_flag(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+    )
+}
+
+fn env_flag(name: &str) -> bool {
+    env::var(name).is_ok_and(|value| parse_flag(&value))
 }
 
 impl Config {
@@ -58,6 +73,7 @@ impl Config {
             ai_worker_url,
             ai_vision_url,
             ai_asr_url,
+            ai_main_multimodal: env_flag("AI_MAIN_MULTIMODAL"),
             polar_access_token: env::var("POLAR_ACCESS_TOKEN").unwrap_or_default(),
             polar_webhook_secret: env::var("POLAR_WEBHOOK_SECRET").unwrap_or_default(),
             polar_premium_product_id: env::var("POLAR_PREMIUM_PRODUCT_ID").unwrap_or_default(),
@@ -88,5 +104,22 @@ impl Config {
                 .or_else(|_| env::var("AWS_REGION"))
                 .unwrap_or_else(|_| "ap-south-1".to_string()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_flag;
+
+    #[test]
+    fn flags_accept_truthy_spellings_only() {
+        assert!(parse_flag("true"));
+        assert!(parse_flag(" TRUE "));
+        assert!(parse_flag("1"));
+        assert!(parse_flag("yes"));
+        assert!(!parse_flag("false"));
+        assert!(!parse_flag("0"));
+        assert!(!parse_flag(""));
+        assert!(!parse_flag("yep"));
     }
 }

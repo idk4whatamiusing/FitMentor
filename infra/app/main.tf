@@ -146,14 +146,18 @@ variable "log_retention_days" {
 
 locals {
   environment = {
-    RUST_LOG                 = "info"
-    DYNAMODB_TABLE           = aws_dynamodb_table.app_data.name
-    MEDIA_BUCKET             = aws_s3_bucket.media.id
-    MEDIA_REGION             = var.aws_region
-    API_SHARED_SECRET        = var.api_shared_secret
-    AI_WORKER_URL            = "${trimsuffix(data.terraform_remote_state.inference.outputs.function_url, "/")}/api/ai/complete"
-    AI_VISION_URL            = try("${trimsuffix(data.terraform_remote_state.inference.outputs.vision_function_url, "/")}/api/ai/complete", "")
-    AI_ASR_URL               = try("${trimsuffix(data.terraform_remote_state.inference.outputs.asr_function_url, "/")}/api/ai/complete", "")
+    RUST_LOG          = "info"
+    DYNAMODB_TABLE    = aws_dynamodb_table.app_data.name
+    MEDIA_BUCKET      = aws_s3_bucket.media.id
+    MEDIA_REGION      = var.aws_region
+    API_SHARED_SECRET = var.api_shared_secret
+    AI_WORKER_URL     = "${trimsuffix(data.terraform_remote_state.inference.outputs.function_url, "/")}/api/ai/complete"
+    AI_VISION_URL     = try("${trimsuffix(data.terraform_remote_state.inference.outputs.vision_function_url, "/")}/api/ai/complete", "")
+    AI_ASR_URL        = try("${trimsuffix(data.terraform_remote_state.inference.outputs.asr_function_url, "/")}/api/ai/complete", "")
+    # Flip to "true" only after the main inference Lambda runs the Omni model
+    # at 6,144 MB (needs the AWS memory-cap lift); until then image/audio
+    # extraction uses the dedicated vision/ASR Lambdas above.
+    AI_MAIN_MULTIMODAL       = "false"
     AI_SHARED_SECRET         = data.terraform_remote_state.inference.outputs.fitmentor_api_key
     POLAR_ACCESS_TOKEN       = var.polar_access_token
     POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret

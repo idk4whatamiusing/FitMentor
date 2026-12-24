@@ -151,6 +151,17 @@ pub struct AttachmentContext {
     pub keys: Vec<String>,
 }
 
+/// Which worker handles an extracted-media call: the main inference Lambda
+/// when it runs the multimodal model (`AI_MAIN_MULTIMODAL`), otherwise the
+/// dedicated vision/ASR Lambda for that modality.
+fn media_worker_url<'a>(state: &'a AppState, dedicated: &'a str) -> &'a str {
+    if state.config.ai_main_multimodal {
+        &state.config.ai_worker_url
+    } else {
+        dedicated
+    }
+}
+
 async fn describe_images(
     state: &AppState,
     image_urls: &[String],
@@ -159,7 +170,7 @@ async fn describe_images(
     if image_urls.is_empty() {
         return Ok(Vec::new());
     }
-    let base = state.config.ai_vision_url.trim();
+    let base = media_worker_url(state, &state.config.ai_vision_url).trim();
     if base.is_empty() {
         return Err(ApiError::ServiceUnavailable(
             "Image analysis is unavailable.".into(),
@@ -199,7 +210,7 @@ async fn transcribe_audios(
     if audio_urls.is_empty() {
         return Ok(Vec::new());
     }
-    let base = state.config.ai_asr_url.trim();
+    let base = media_worker_url(state, &state.config.ai_asr_url).trim();
     if base.is_empty() {
         return Err(ApiError::ServiceUnavailable(
             "Voice transcription is unavailable.".into(),
