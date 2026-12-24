@@ -141,6 +141,8 @@ data "aws_iam_policy_document" "deploy" {
       "s3:GetEncryptionConfiguration",
       "s3:PutEncryptionConfiguration",
       "s3:GetLifecycleConfiguration",
+      "s3:PutLifecycleConfiguration",
+      "s3:DeleteLifecycleConfiguration",
       "s3:GetReplicationConfiguration",
     ]
     resources = [
