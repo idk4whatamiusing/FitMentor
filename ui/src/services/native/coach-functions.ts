@@ -9,6 +9,7 @@ import { getChatTitle } from "../coach-title";
 type ChatInput = {
   session_id?: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
+  attachments?: Array<{ kind: "image" | "audio" | "pdf"; key: string }>;
 };
 
 let dashboardSessionId: string | null = null;
@@ -33,14 +34,16 @@ export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: stri
     .reverse()
     .find((message) => message.role === "user");
   const message = lastUser?.content?.trim() ?? "";
-  if (!message) return { reply: "Ask me anything about your plan." };
+  const attachments = opts.data.attachments ?? [];
+  if (!message && attachments.length === 0) return { reply: "Ask me anything about your plan." };
 
   let sessionId = await ensureSession(opts.data.session_id);
 
   const send = (id: string) =>
     request<{ reply: string }>("/v1/coach/chat", {
       method: "POST",
-      body: JSON.stringify({ session_id: id, message }),
+      body: JSON.stringify({ session_id: id, message, attachments }),
+      signal: AbortSignal.timeout(320_000),
     });
 
   try {

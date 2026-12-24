@@ -18,6 +18,7 @@ pub const MAX_IMAGE_BYTES: i64 = 8 * 1024 * 1024;
 pub const MAX_AUDIO_BYTES: i64 = 25 * 1024 * 1024;
 pub const MAX_VIDEO_BYTES: i64 = 200 * 1024 * 1024;
 pub const MAX_VIDEO_SECONDS: i64 = 300;
+pub const MAX_PDF_BYTES: i64 = 10 * 1024 * 1024;
 pub const DAILY_UPLOAD_LIMIT: i64 = 100;
 pub const TOTAL_STORAGE_BYTES: i64 = 1024 * 1024 * 1024;
 pub const PUT_TTL_SECONDS: u64 = 900;
@@ -104,6 +105,36 @@ impl MediaStore {
         }
     }
 
+    /// Download one object (presigned GET) with a hard size cap. Used for
+    /// transient AI uploads such as PDFs, which are processed then deleted.
+    pub async fn download_object(&self, key: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let url = self.presign_get(key, 900);
+        let response = reqwest::Client::new()
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await
+            .map_err(|_| "download_failed".to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("download_status: {}", response.status()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > max_bytes as u64)
+        {
+            return Err("file_too_large".to_string());
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| "download_failed".to_string())?
+            .to_vec();
+        if bytes.len() > max_bytes {
+            return Err("file_too_large".to_string());
+        }
+        Ok(bytes)
+    }
+
     fn presign(&self, method: &str, key: &str, expires: u64, content_type: Option<&str>) -> String {
         let now = Utc::now();
         let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -188,10 +219,39 @@ fn encode(value: &str, keep_slash: bool) -> String {
 
 /// Object keys are scoped by a hash of the user id so they never expose the
 /// identity provider subject and never contain characters that need escaping.
-pub fn object_key(user_id: &str, content_type: &str) -> String {
+fn user_prefix(user_id: &str) -> String {
     let prefix = hex::encode(Sha256::digest(user_id.as_bytes()));
+    prefix[..16].to_string()
+}
+
+pub fn object_key(user_id: &str, content_type: &str) -> String {
     let extension = extension_for(content_type);
-    format!("u/{}/{}.{extension}", &prefix[..16], uuid::Uuid::new_v4())
+    format!(
+        "u/{}/{}.{extension}",
+        user_prefix(user_id),
+        uuid::Uuid::new_v4()
+    )
+}
+
+/// Transient AI uploads (photos, voice notes, PDFs). Kept under a separate
+/// `ai/` prefix so they can be ownership-checked, deleted after processing,
+/// and expired by bucket lifecycle independently of community media.
+pub fn ai_object_key(user_id: &str, content_type: &str) -> String {
+    let extension = extension_for(content_type);
+    format!(
+        "ai/{}/{}.{extension}",
+        user_prefix(user_id),
+        uuid::Uuid::new_v4()
+    )
+}
+
+/// True when `key` was issued to this user by the AI upload endpoint.
+pub fn ai_key_belongs_to(key: &str, user_id: &str) -> bool {
+    if !key.starts_with(&format!("ai/{}/", user_prefix(user_id))) || key.contains("..") {
+        return false;
+    }
+    let mut parts = key.split('/');
+    matches!((parts.next(), parts.next(), parts.next(), parts.next()), (Some("ai"), Some(_), Some(file), None) if !file.is_empty())
 }
 
 pub fn kind_for(content_type: &str) -> Option<&'static str> {
@@ -202,13 +262,25 @@ pub fn kind_for(content_type: &str) -> Option<&'static str> {
         Some("video")
     } else if content_type.starts_with("audio/") {
         Some("audio")
+    } else if content_type == "application/pdf" {
+        Some("pdf")
     } else {
         None
     }
 }
 
 fn extension_for(content_type: &str) -> &'static str {
-    match content_type.trim().to_ascii_lowercase().as_str() {
+    // Browser-recorded audio reports parameters such as
+    // "audio/webm;codecs=opus" — match on the bare mime type.
+    let mime = content_type
+        .trim()
+        .to_ascii_lowercase()
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    match mime.as_str() {
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
@@ -220,6 +292,7 @@ fn extension_for(content_type: &str) -> &'static str {
         "audio/wav" | "audio/x-wav" => "wav",
         "audio/webm" => "weba",
         "audio/ogg" => "ogg",
+        "application/pdf" => "pdf",
         _ => "bin",
     }
 }
@@ -238,6 +311,7 @@ pub fn validate_upload(
     let max = match inferred {
         "image" => MAX_IMAGE_BYTES,
         "video" => MAX_VIDEO_BYTES,
+        "pdf" => MAX_PDF_BYTES,
         _ => MAX_AUDIO_BYTES,
     };
     if size <= 0 || size > max {
@@ -382,7 +456,8 @@ mod tests {
         assert_eq!(kind_for("image/webp"), Some("image"));
         assert_eq!(kind_for("video/mp4"), Some("video"));
         assert_eq!(kind_for("audio/mpeg"), Some("audio"));
-        assert_eq!(kind_for("application/pdf"), None);
+        assert_eq!(kind_for("application/pdf"), Some("pdf"));
+        assert_eq!(kind_for("application/zip"), None);
     }
 
     #[test]
@@ -422,6 +497,20 @@ mod tests {
         assert!(validate_upload("video", "video/mp4", 1024, Some(301)).is_err());
         assert!(validate_upload("audio", "audio/mpeg", MAX_AUDIO_BYTES + 1, None).is_err());
         assert!(validate_upload("image", "video/mp4", 1024, None).is_err());
+        assert!(validate_upload("pdf", "application/pdf", MAX_PDF_BYTES, None).is_ok());
+        assert!(validate_upload("pdf", "application/pdf", MAX_PDF_BYTES + 1, None).is_err());
+    }
+
+    #[test]
+    fn ai_keys_are_user_scoped() {
+        let key = ai_object_key("google:123", "image/jpeg");
+        assert!(key.starts_with("ai/"));
+        assert!(key.ends_with(".jpg"));
+        assert!(ai_object_key("google:123", "audio/webm;codecs=opus").ends_with(".weba"));
+        assert!(ai_key_belongs_to(&key, "google:123"));
+        assert!(!ai_key_belongs_to(&key, "google:999"));
+        assert!(!ai_key_belongs_to("ai/abc/../secret.jpg", "google:123"));
+        assert!(!ai_key_belongs_to("u/abc/file.jpg", "google:123"));
     }
 
     #[test]

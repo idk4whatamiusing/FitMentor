@@ -1,18 +1,491 @@
-//! Image review endpoint.
+//! Multimodal AI attachments: transient uploads, vision review, and the
+//! shared attachment resolution used by coach chat.
 //!
-//! Vision analysis is intentionally disabled: FitMentor no longer sends meal,
-//! exercise or prescription images to any third-party AI provider.
+//! Flow: the client requests a presigned PUT (`request_upload`), uploads the
+//! file straight to the private S3 bucket, then references the returned key.
+//! Keys are scoped to the owning user, presigned GET URLs are handed to the
+//! self-hosted omni inference service, and the objects are deleted after
+//! processing. PDFs never reach the model as bytes — their text is extracted
+//! in [`crate::pdf_text`] and only a bounded excerpt enters the prompt.
 
+use std::time::Duration;
+
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
+use axum::Json;
+use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
+use crate::dynamo::user_partition;
+use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
+use crate::handlers::{planner, quota};
+use crate::media::{self, MediaStore};
+use crate::pdf_text;
 
-pub async fn analyze(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    auth::require_user(&headers, &state.config)?;
-    Err(ApiError::ServiceUnavailable(
-        "Image analysis is unavailable.".into(),
-    ))
+const DISCLAIMER: &str = "AI output can be wrong. Check the original photo, document or prescription yourself. FitMentor does not provide diagnosis or medical clearance.";
+const MAX_ATTACHMENTS: usize = 4;
+const PDF_EXCERPT_CHARS: usize = 1500;
+
+/// One attached file as sent by clients: a declared kind plus the S3 object
+/// key returned by [`request_upload`].
+#[derive(Debug, Clone)]
+pub struct AttachmentInput {
+    pub kind: String,
+    pub key: String,
+}
+
+pub fn attachments_from_value(value: &Value) -> Result<Vec<AttachmentInput>, ApiError> {
+    let Some(items) = value.as_array() else {
+        return Err(ApiError::BadRequest("attachments must be an array".into()));
+    };
+    if items.len() > MAX_ATTACHMENTS {
+        return Err(ApiError::BadRequest("too many attachments".into()));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let key = item
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !matches!(kind.as_str(), "image" | "audio" | "pdf") || key.is_empty() || key.len() > 300
+        {
+            return Err(ApiError::BadRequest("invalid attachment".into()));
+        }
+        out.push(AttachmentInput { kind, key });
+    }
+    Ok(out)
+}
+
+fn kind_for_key(key: &str) -> Option<&'static str> {
+    let ext = key.rsplit('.').next()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" | "gif" => Some("image"),
+        "wav" | "mp3" | "ogg" | "weba" | "m4a" => Some("audio"),
+        "pdf" => Some("pdf"),
+        _ => None,
+    }
+}
+
+/// Attachments resolved for one model call: presigned media URLs for the
+/// inference adapter plus extracted PDF text (already excerpted).
+pub struct ResolvedAttachments {
+    pub media: Vec<Value>,
+    pub pdf_excerpt: String,
+    pub keys: Vec<String>,
+}
+
+pub async fn resolve_attachments(
+    state: &AppState,
+    user_id: &str,
+    attachments: &[AttachmentInput],
+    query: &str,
+) -> Result<ResolvedAttachments, ApiError> {
+    let store = MediaStore::from_config(&state.config).ok_or_else(|| {
+        ApiError::ServiceUnavailable("AI media uploads are not configured".into())
+    })?;
+    let mut media = Vec::new();
+    let mut excerpts = Vec::new();
+    let mut keys = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        if !media::ai_key_belongs_to(&attachment.key, user_id) {
+            return Err(ApiError::BadRequest("invalid media key".into()));
+        }
+        let ext_kind = kind_for_key(&attachment.key)
+            .ok_or_else(|| ApiError::BadRequest("unsupported media type".into()))?;
+        if ext_kind != attachment.kind {
+            return Err(ApiError::BadRequest("media kind mismatch".into()));
+        }
+        keys.push(attachment.key.clone());
+        if attachment.kind == "pdf" {
+            let bytes = store
+                .download_object(&attachment.key, media::MAX_PDF_BYTES as usize)
+                .await
+                .map_err(|_| ApiError::BadRequest("could not read uploaded PDF".into()))?;
+            let text = pdf_text::extract_text_capped(&bytes).map_err(ApiError::BadRequest)?;
+            if text.trim().is_empty() {
+                return Err(ApiError::BadRequest(
+                    "PDF has no readable text layer; upload photos of its pages instead".into(),
+                ));
+            }
+            excerpts.push(pdf_text::excerpt_for_query(&text, query, PDF_EXCERPT_CHARS));
+        } else {
+            media.push(json!({
+                "kind": attachment.kind,
+                "url": store.presign_get(&attachment.key, 900),
+            }));
+        }
+    }
+    Ok(ResolvedAttachments {
+        media,
+        pdf_excerpt: excerpts.join("\n\n"),
+        keys,
+    })
+}
+
+/// Best-effort deletion of transient AI uploads after processing.
+pub async fn delete_ai_keys(state: &AppState, keys: &[String]) {
+    if let Some(store) = MediaStore::from_config(&state.config) {
+        for key in keys {
+            let _ = store.delete_object(key).await;
+        }
+    }
+}
+
+async fn user_tier(state: &AppState, auth_user_id: &str) -> Result<String, ApiError> {
+    let store = &state.dynamo;
+    let (user, _) = dynamo_user::find_user(store, auth_user_id)
+        .await
+        .map_err(|_| ApiError::Internal("coach storage failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let mut subscriptions = store
+        .query(&user_partition("subscriptions", &user.id))
+        .await
+        .map_err(|_| ApiError::Internal("coach storage failed".into()))?
+        .into_iter()
+        .filter(|row| {
+            row.payload["user_id"].as_str() == Some(&user.id)
+                && matches!(row.payload["status"].as_str(), Some("active" | "past_due"))
+        })
+        .collect::<Vec<_>>();
+    subscriptions.sort_by(|a, b| {
+        b.payload["updated_at"]
+            .as_str()
+            .cmp(&a.payload["updated_at"].as_str())
+    });
+    Ok(subscriptions
+        .first()
+        .and_then(|row| row.payload["tier"].as_str())
+        .unwrap_or("free")
+        .to_string())
+}
+
+/// POST /v1/ai/uploads — issue a presigned PUT URL for a transient AI file.
+pub async fn request_upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let body: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let content_type = body
+        .get("content_type")
+        .or_else(|| body.get("contentType"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let size = body.get("size").and_then(Value::as_i64).unwrap_or(0);
+    let duration = body.get("duration").and_then(Value::as_i64);
+    media::validate_upload("", &content_type, size, duration).map_err(ApiError::BadRequest)?;
+
+    let store = MediaStore::from_config(&state.config).ok_or_else(|| {
+        ApiError::ServiceUnavailable("AI media uploads are not configured".into())
+    })?;
+    let key = media::ai_object_key(&auth_user.user_id, &content_type);
+    Ok(Json(json!({
+        "uploadUrl": store.presign_put(&key, &content_type, media::PUT_TTL_SECONDS),
+        "key": key,
+        "kind": media::kind_for(&content_type),
+        "expiresIn": media::PUT_TTL_SECONDS,
+        "headers": { "Content-Type": content_type },
+    })))
+}
+
+fn purpose_prompt(purpose: &str, user_prompt: &str, pdf_excerpt: &str) -> (String, String, i64) {
+    let (system, default_prompt, max_tokens) = match purpose {
+        "meal" => (
+            "You are FitMentor's meal estimator. Reply with ONLY valid JSON (no markdown): \
+             {\"name\":\"...\",\"items\":\"...\",\"kcal\":450,\"protein\":20,\"carbs\":50,\"fat\":15,\"note\":\"...\"}. \
+             Estimate the visible food and portions conservatively. Numbers must be realistic; if unsure, estimate a typical serving."
+                .to_string(),
+            "Estimate the meal in this photo.",
+            256,
+        ),
+        "prescription" => (
+            "You are FitMentor's prescription reader. Reply with ONLY valid JSON (no markdown): \
+             {\"extracted_text\":\"...\",\"restrictions\":[\"...\"],\"warnings\":[\"...\"]}. \
+             Transcribe only what is legible in the image; never invent doses or instructions. \
+             List activity restrictions (lifting, running, bending, driving) in restrictions and anything unclear in warnings."
+                .to_string(),
+            "Read this prescription image and list activity restrictions.",
+            512,
+        ),
+        "form" => (
+            "You are FitMentor's exercise form reviewer. The images are frames from one exercise clip, in order. \
+             Reply with ONLY valid JSON (no markdown): \
+             {\"summary\":\"...\",\"observations\":[{\"frame\":1,\"issue\":\"...\",\"tip\":\"...\"}]}. \
+             Describe only visible posture/movement issues; give one practical tip each. No medical diagnosis."
+                .to_string(),
+            "Review the form in these frames.",
+            512,
+        ),
+        _ => (
+            "You are FitMentor. Reply with ONLY valid JSON (no markdown): \
+             {\"summary\":\"...\",\"details\":[\"...\"]}. Answer about the attached image, audio or PDF excerpt."
+                .to_string(),
+            "Describe what you can see or hear in this attachment.",
+            320,
+        ),
+    };
+    let mut prompt = if user_prompt.is_empty() {
+        default_prompt.to_string()
+    } else {
+        user_prompt.to_string()
+    };
+    if !pdf_excerpt.is_empty() {
+        prompt.push_str("\n\nAttached PDF text excerpt:\n");
+        prompt.push_str(pdf_excerpt);
+    }
+    (system, prompt, max_tokens)
+}
+
+fn truncated(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
+}
+
+fn string_list(value: Option<&Value>, max_items: usize, max_len: usize) -> Option<Vec<String>> {
+    let items = value?.as_array()?;
+    if items.len() > max_items {
+        return None;
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let text = item.as_str()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        out.push(truncated(text, max_len));
+    }
+    Some(out)
+}
+
+fn validate_result(purpose: &str, value: &Value) -> Option<Value> {
+    match purpose {
+        "meal" => {
+            let name = value.get("name")?.as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let number = |key: &str| value.get(key).and_then(Value::as_f64);
+            let kcal = number("kcal")?;
+            let protein = number("protein")?;
+            if !(1.0..=3000.0).contains(&kcal) || !(1.0..=500.0).contains(&protein) {
+                return None;
+            }
+            let optional = |key: &str, max: f64| -> Option<u64> {
+                match value.get(key) {
+                    None => Some(0),
+                    Some(v) => {
+                        let n = v.as_f64()?;
+                        (0.0..=max).contains(&n).then(|| n.round() as u64)
+                    }
+                }
+            };
+            Some(json!({
+                "name": truncated(name, 120),
+                "items": truncated(value.get("items").and_then(Value::as_str).unwrap_or(name), 300),
+                "kcal": kcal.round() as u64,
+                "protein": protein.round() as u64,
+                "carbs": optional("carbs", 1000.0)?,
+                "fat": optional("fat", 500.0)?,
+                "note": truncated(value.get("note").and_then(Value::as_str).unwrap_or(""), 300),
+            }))
+        }
+        "prescription" => {
+            let extracted = value.get("extracted_text")?.as_str()?.trim();
+            if extracted.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "extracted_text": truncated(extracted, 2000),
+                "restrictions": string_list(value.get("restrictions"), 10, 300).unwrap_or_default(),
+                "warnings": string_list(value.get("warnings"), 10, 300).unwrap_or_default(),
+            }))
+        }
+        "form" => {
+            let summary = value.get("summary")?.as_str()?.trim();
+            let observations = value.get("observations")?.as_array()?;
+            if summary.is_empty() || observations.is_empty() || observations.len() > 8 {
+                return None;
+            }
+            let mut out = Vec::with_capacity(observations.len());
+            for (index, item) in observations.iter().enumerate() {
+                let tip = item.get("tip")?.as_str()?.trim();
+                if tip.is_empty() {
+                    return None;
+                }
+                let frame = item
+                    .get("frame")
+                    .and_then(Value::as_i64)
+                    .filter(|n| (1..=99).contains(n))
+                    .unwrap_or(index as i64 + 1);
+                out.push(json!({
+                    "frame": frame,
+                    "issue": truncated(item.get("issue").and_then(Value::as_str).unwrap_or(""), 300),
+                    "tip": truncated(tip, 300),
+                }));
+            }
+            Some(json!({ "summary": truncated(summary, 500), "observations": out }))
+        }
+        _ => {
+            let summary = value.get("summary")?.as_str()?.trim();
+            if summary.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "summary": truncated(summary, 2000),
+                "details": string_list(value.get("details"), 10, 500).unwrap_or_default(),
+            }))
+        }
+    }
+}
+
+/// POST /v1/vision/review — multimodal review of uploaded images, audio or
+/// PDFs. Body: `{purpose, prompt?, attachments?|media_keys?}`.
+pub async fn analyze(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let body: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+
+    let purpose = body
+        .get("purpose")
+        .and_then(Value::as_str)
+        .unwrap_or("generic")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        purpose.as_str(),
+        "meal" | "prescription" | "form" | "generic"
+    ) {
+        return Err(ApiError::BadRequest("invalid purpose".into()));
+    }
+    let user_prompt = body
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if user_prompt.chars().count() > 1000 {
+        return Err(ApiError::BadRequest("prompt is too long".into()));
+    }
+
+    let attachments = if let Some(value) = body.get("attachments") {
+        attachments_from_value(value)?
+    } else if let Some(keys) = body.get("media_keys").and_then(Value::as_array) {
+        if keys.len() > MAX_ATTACHMENTS {
+            return Err(ApiError::BadRequest("too many attachments".into()));
+        }
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            let key = key.as_str().unwrap_or("").trim().to_string();
+            let kind = kind_for_key(&key)
+                .ok_or_else(|| ApiError::BadRequest("unsupported media type".into()))?;
+            out.push(AttachmentInput {
+                kind: kind.to_string(),
+                key,
+            });
+        }
+        out
+    } else {
+        Vec::new()
+    };
+    if attachments.is_empty() && purpose != "generic" {
+        return Err(ApiError::BadRequest("no media attached".into()));
+    }
+
+    let tier = user_tier(&state, &auth_user.user_id).await?;
+    let quota = quota::check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, &tier)
+        .await
+        .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
+    if !quota.allowed {
+        return Err(ApiError::BadRequest(format!(
+            "Daily AI limit reached ({} / {}).",
+            quota.used, quota.limit
+        )));
+    }
+
+    let resolved =
+        match resolve_attachments(&state, &auth_user.user_id, &attachments, &user_prompt).await {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
+                delete_ai_keys(&state, &keys).await;
+                return Err(error);
+            }
+        };
+
+    let (system, prompt, max_tokens) =
+        purpose_prompt(&purpose, &user_prompt, &resolved.pdf_excerpt);
+    let reply = planner::call_ai_media(
+        &state,
+        &system,
+        &prompt,
+        max_tokens,
+        &resolved.media,
+        Duration::from_secs(300),
+    )
+    .await;
+    delete_ai_keys(&state, &resolved.keys).await;
+
+    let reply = reply.ok_or_else(|| {
+        ApiError::ServiceUnavailable("AI is unavailable right now. Please try again.".into())
+    })?;
+    let parsed = planner::parse_plan(&reply)
+        .ok_or_else(|| ApiError::Internal("AI returned an invalid response".into()))?;
+    let result = validate_result(&purpose, &parsed)
+        .ok_or_else(|| ApiError::Internal("AI returned an invalid response".into()))?;
+
+    Ok(Json(json!({
+        "purpose": purpose,
+        "result": result,
+        "disclaimer": DISCLAIMER,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meal_result_validates_ranges() {
+        let ok = json!({"name":"Dal bowl","kcal":450,"protein":18,"carbs":60,"fat":10});
+        let validated = validate_result("meal", &ok).expect("valid meal");
+        assert_eq!(validated["kcal"], 450);
+        assert_eq!(validated["carbs"], 60);
+
+        let absurd = json!({"name":"Dal bowl","kcal":99999,"protein":18});
+        assert!(validate_result("meal", &absurd).is_none());
+        let missing = json!({"kcal":450,"protein":18});
+        assert!(validate_result("meal", &missing).is_none());
+    }
+
+    #[test]
+    fn prescription_result_requires_text() {
+        assert!(validate_result(
+            "prescription",
+            &json!({"extracted_text":"no lifting >5kg","restrictions":["no lifting"]})
+        )
+        .is_some());
+        assert!(validate_result("prescription", &json!({"restrictions":[]})).is_none());
+    }
+
+    #[test]
+    fn attachments_parse_shapes() {
+        let parsed = attachments_from_value(&json!([{"kind":"image","key":"ai/x/a.jpg"}])).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert!(attachments_from_value(&json!([{"kind":"video","key":"ai/x/a.mp4"}])).is_err());
+        assert!(attachments_from_value(&json!("nope")).is_err());
+    }
 }

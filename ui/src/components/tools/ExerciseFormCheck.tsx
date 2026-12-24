@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import { Camera, Sparkles, X } from "lucide-react";
+import { reviewAiMedia, uploadAiBlob, type AiAttachment } from "@/services/ai-media";
+
+type FormFeedback = {
+  summary: string;
+  observations: Array<{ frame: number; issue: string; tip: string }>;
+};
 
 export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
   const video = useRef<HTMLVideoElement>(null);
   const [exercise, setExercise] = useState("");
   const [source, setSource] = useState<File | "camera" | null>(null);
   const [status, setStatus] = useState("");
+  const [frames, setFrames] = useState<AiAttachment[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<FormFeedback | null>(null);
   const selected = exercise || exercises[0] || "";
 
   useEffect(() => {
@@ -27,7 +37,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
           return player.play();
         })
         .then(() => {
-          if (!cancelled) setStatus("Camera preview is on. Video stays on this device.");
+          if (!cancelled) setStatus("Camera preview is on. Only frames you capture are uploaded.");
         })
         .catch(() => {
           if (cancelled) return;
@@ -47,7 +57,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
 
     const url = URL.createObjectURL(source);
     player.src = url;
-    setStatus("Play the clip to review your form. Video stays on this device.");
+    setStatus("Play the clip to review your form. Capture frames to send them for AI feedback.");
     const handleError = () => setStatus("Couldn’t open this video. Try an MP4 or WebM clip.");
     player.addEventListener("error", handleError);
     return () => {
@@ -58,17 +68,60 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
     };
   }, [source]);
 
+  async function captureFrame() {
+    const player = video.current;
+    if (!player?.videoWidth) {
+      setStatus("Play the clip or start the camera first, then capture a frame.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = player.videoWidth;
+      canvas.height = player.videoHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Frame capture is unavailable on this device.");
+      context.drawImage(player, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.82),
+      );
+      if (!blob) throw new Error("Could not capture this frame.");
+      const attachment = await uploadAiBlob(blob);
+      setFrames((prev) => [...prev, attachment].slice(0, 4));
+      setFeedback(null);
+      setStatus("Frame captured. Capture up to 4 frames from different moments, then analyse.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Frame capture failed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function analyseFrames() {
+    if (frames.length === 0 || busy) return;
+    setBusy(true);
+    setStatus("Analysing your form with AI… this can take a minute.");
+    try {
+      const reviewed = await reviewAiMedia("form", frames);
+      setFeedback(reviewed.result as unknown as FormFeedback);
+      setStatus("");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "AI form analysis is unavailable right now.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="rounded-2xl border border-border p-5">
       <h2 className="text-lg font-semibold">Exercise form check</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Keep your full body in frame. Automatic form feedback is unavailable, but you can still
-        use the camera or a recorded clip on this device to check your movement yourself or with
-        a trusted coach.
+        Keep your full body in frame. Preview your movement with the camera or a recorded clip,
+        capture up to 4 frames, and FitMentor AI will review them.
       </p>
       <p className="mt-4 rounded-xl border border-border bg-secondary p-3 text-sm">
-        AI form analysis is unavailable. Camera preview and video playback stay on this device and
-        are not uploaded.
+        Captured frames are uploaded to FitMentor AI for feedback, then deleted. The live video
+        itself is not uploaded. This is not medical advice.
       </p>
       <label className="mt-4 grid gap-1 text-sm">
         Exercise
@@ -90,6 +143,8 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
           className="min-h-11 rounded-full bg-foreground px-4 text-background"
           onClick={() => {
             setSource(source ? null : "camera");
+            setFrames([]);
+            setFeedback(null);
             setStatus("");
           }}
         >
@@ -126,6 +181,58 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
           className="mt-4 max-h-80 w-full rounded-xl bg-black"
         />
       )}
+      {source ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void captureFrame()}
+            disabled={busy || frames.length >= 4}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-5 text-sm font-semibold disabled:opacity-50"
+          >
+            <Camera className="h-4 w-4" aria-hidden="true" />
+            Capture frame ({frames.length}/4)
+          </button>
+          <button
+            type="button"
+            onClick={() => void analyseFrames()}
+            disabled={busy || frames.length === 0}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-ink disabled:opacity-50"
+          >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            {busy ? "Analysing…" : "Analyse form with AI"}
+          </button>
+          {frames.map((frame, index) => (
+            <span
+              key={`${frame.key}-${index}`}
+              className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs font-medium"
+            >
+              Frame {index + 1}
+              <button
+                type="button"
+                aria-label={`Remove frame ${index + 1}`}
+                onClick={() => setFrames((prev) => prev.filter((_, i) => i !== index))}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {feedback ? (
+        <div className="mt-4 rounded-xl border border-border bg-secondary p-4 text-sm leading-relaxed">
+          <p className="font-semibold">{feedback.summary}</p>
+          <ul className="mt-2 list-disc space-y-2 pl-5">
+            {feedback.observations.map((item, index) => (
+              <li key={index}>
+                <span className="font-medium">Frame {item.frame}:</span>{" "}
+                {item.issue ? `${item.issue} ` : ""}
+                <span className="text-muted-foreground">{item.tip}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <p role="status" className="mt-3 text-sm">
         {status}
       </p>

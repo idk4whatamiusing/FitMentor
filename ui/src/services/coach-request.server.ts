@@ -3,6 +3,7 @@ type Session = { sub: string };
 type CoachInput = {
   session_id?: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
+  attachments?: Array<{ kind: "image" | "audio" | "pdf"; key: string }>;
 };
 
 type CoachDependencies = {
@@ -24,7 +25,8 @@ export async function requestCoachReply(
     .reverse()
     .find((entry) => entry.role === "user")
     ?.content.trim();
-  if (!message) return { reply: "Ask me anything about your plan." };
+  const attachments = input.attachments ?? [];
+  if (!message && attachments.length === 0) return { reply: "Ask me anything about your plan." };
 
   const apiUrl = dependencies.getApiUrl().replace(/\/+$/, "");
   const apiKey = dependencies.getApiKey();
@@ -36,7 +38,7 @@ export async function requestCoachReply(
     "X-User-Id": session.sub,
   };
 
-  async function post(path: string, body: object) {
+  async function post(path: string, body: object, timeoutMs = 120_000) {
     try {
       // Workers fetch requires the global receiver.
       return await dependencies.fetch.call(globalThis, `${apiUrl}${path}`, {
@@ -44,7 +46,7 @@ export async function requestCoachReply(
         headers,
         body: JSON.stringify(body),
         redirect: "manual",
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new Error("Coach is unavailable right now. Try again.");
@@ -60,7 +62,11 @@ export async function requestCoachReply(
     sessionId = result.id;
   }
 
-  const response = await post("/v1/coach/chat", { session_id: sessionId, message });
+  const response = await post(
+    "/v1/coach/chat",
+    { session_id: sessionId, message: message ?? "", attachments },
+    320_000,
+  );
   if (response.status === 404) throw new Error("Chat not found.");
   if (response.status === 401) throw new Error("Sign in again to use the coach.");
   const data: { reply?: string; error?: { message?: string } } = await response

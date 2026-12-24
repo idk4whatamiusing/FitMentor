@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Camera, ImagePlus, Trash2 } from "lucide-react";
+import { Camera, ImagePlus, Sparkles, Trash2 } from "lucide-react";
 import { createMeal, deleteMeal, listMeals } from "@/services/meal-entries";
+import { reviewAiMedia, uploadAiBlob } from "@/services/ai-media";
 import { ensureToday, saveLog } from "@/utils/habits";
 import type { MealAmounts, MealEntry } from "@/utils/meal-entries";
 
@@ -114,6 +115,8 @@ export function MealPhotoLog({
 }) {
   const [draft, setDraft] = useState<Meal | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [estimating, setEstimating] = useState(false);
   const [saved, setSaved] = useState<MealEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -169,12 +172,14 @@ export function MealPhotoLog({
     setBusy(true);
     setDraft(null);
     setPhoto(null);
+    setPhotoFile(null);
     setStatus("Preparing your photo…");
     try {
       const thumbnail = await preparePhoto(file);
       setPhoto(thumbnail);
+      setPhotoFile(file);
       setDraft(blankDraft());
-      setStatus("Photo ready. Enter the meal name and macros, then save.");
+      setStatus("Photo ready. Enter the meal name and macros, or tap Estimate with AI, then save.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Couldn’t prepare this photo.");
     } finally {
@@ -215,12 +220,44 @@ export function MealPhotoLog({
       setSaved([...saved, result.data.meal]);
       setDraft(null);
       setPhoto(null);
+      setPhotoFile(null);
       updateLocalProtein(ensureToday().proteinG + result.data.meal.protein);
       setStatus("Meal saved to your account.");
     } catch {
       setStatus("Couldn’t save this meal to your account. Try again.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function estimateFromPhoto() {
+    if (!draft || estimating) return;
+    setEstimating(true);
+    setStatus("Estimating with AI… this can take a minute.");
+    try {
+      const blob =
+        photoFile ?? (photo ? await (await fetch(photo)).blob() : null);
+      if (!blob) throw new Error("Add a photo first.");
+      const attachment = await uploadAiBlob(blob);
+      const reviewed = await reviewAiMedia("meal", [attachment]);
+      const result = reviewed.result;
+      const num = (value: unknown) => (typeof value === "number" ? value : Number.NaN);
+      setDraft({
+        ...draft,
+        name:
+          typeof result.name === "string" && result.name.trim() ? result.name : draft.name,
+        calories: num(result.kcal),
+        protein: num(result.protein),
+        carbs: num(result.carbs),
+        fat: num(result.fat),
+      });
+      setStatus("AI estimate filled in — check and edit the amounts before saving.");
+    } catch (error) {
+      setStatus(
+        error instanceof Error ? error.message : "AI estimate is unavailable right now.",
+      );
+    } finally {
+      setEstimating(false);
     }
   }
 
@@ -260,8 +297,9 @@ export function MealPhotoLog({
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
         Take a clear photo of your plate or choose one, then enter the meal name and macros
-        yourself before saving. Your photo stays on this device; only a small preview is saved
-        with the meal in your account.
+        yourself — or tap Estimate with AI to prefill a suggestion you can edit before saving.
+        Only a small preview is saved with the meal in your account; AI-estimate uploads are
+        processed once by FitMentor AI, then deleted.
       </p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(
@@ -343,6 +381,15 @@ export function MealPhotoLog({
           </div>
           <div className="flex flex-wrap gap-3">
             <button
+              className="min-h-11 inline-flex items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-ink disabled:opacity-50"
+              type="button"
+              onClick={() => void estimateFromPhoto()}
+              disabled={estimating || saving || loading || !photo}
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              {estimating ? "Estimating…" : "Estimate with AI"}
+            </button>
+            <button
               className="min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
               type="submit"
               disabled={saving || loading}
@@ -356,6 +403,7 @@ export function MealPhotoLog({
               onClick={() => {
                 setDraft(null);
                 setPhoto(null);
+                setPhotoFile(null);
                 setStatus("");
               }}
             >

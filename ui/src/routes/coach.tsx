@@ -6,11 +6,15 @@ import {
   ArrowUp,
   History,
   MessageSquare,
+  Mic,
+  Paperclip,
   Pencil,
   Plus,
   Share2,
   Sparkles,
+  Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
@@ -24,6 +28,7 @@ import {
   proxyRenameCoachSession,
 } from "@/services/api-proxy";
 import { askCoach, generateChatTitle } from "@/services/coach-functions";
+import { uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
@@ -60,6 +65,11 @@ function Coach() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
+  const [attachments, setAttachments] = useState<AiAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   const loadSessions = useCallback(async () => {
@@ -163,9 +173,48 @@ function Coach() {
     }
   }
 
+  async function attachBlob(blob: Blob) {
+    setUploading(true);
+    try {
+      const attachment = await uploadAiBlob(blob);
+      setAttachments((prev) => [...prev, attachment].slice(0, 4));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed. Please try again.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function toggleRecording() {
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecording(false);
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        if (blob.size > 0) void attachBlob(blob);
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      toast.error("Microphone is unavailable on this device.");
+    }
+  }
+
   async function send(text: string) {
     const q = text.trim();
-    if (!q || loading) return;
+    if ((!q && attachments.length === 0) || loading || uploading) return;
 
     let sid = activeId;
     let createdNow = false;
@@ -185,7 +234,10 @@ function Coach() {
     const curTitle = sessions.find((s) => s.id === sid)?.title;
     const shouldTitle = createdNow || isFirstMessage || curTitle === "New Chat" || !curTitle;
 
-    const newMsgs: Msg[] = [...messages, { role: "user", content: q }];
+    const newMsgs: Msg[] = [
+      ...messages,
+      { role: "user", content: q || "[attachment]" },
+    ];
     setMessages(newMsgs);
     setInput("");
     setLoading(true);
@@ -195,11 +247,13 @@ function Coach() {
         data: {
           session_id: sid,
           messages: [{ role: "user", content: q }],
+          attachments,
         },
       });
+      setAttachments([]);
       setMessages([...newMsgs, { role: "assistant", content: res.reply }]);
       loadSessions();
-      if (shouldTitle) maybeGenerateTitle(sid, q, curTitle);
+      if (shouldTitle && q) maybeGenerateTitle(sid, q, curTitle);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Coach is unavailable right now.";
       toast.error(msg);
@@ -415,15 +469,79 @@ function Coach() {
                   placeholder="Ask your coach…"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 />
+                <label
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+                  aria-label="Attach image, audio or PDF"
+                  title="Attach a photo, voice note or PDF"
+                >
+                  <Paperclip className="h-4 w-4" />
+                  <input
+                    type="file"
+                    accept="image/*,audio/*,application/pdf"
+                    multiple
+                    className="sr-only"
+                    disabled={uploading || loading}
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      void (async () => {
+                        for (const file of files) await attachBlob(file);
+                      })();
+                      event.currentTarget.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void toggleRecording()}
+                  disabled={loading}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                    recording ? "bg-orange text-ink" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  aria-label={recording ? "Stop recording" : "Record a voice note"}
+                  title={recording ? "Stop recording" : "Record a voice note"}
+                >
+                  {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                </button>
                 <button
                   type="submit"
-                  disabled={loading || !input.trim()}
+                  disabled={loading || uploading || (!input.trim() && attachments.length === 0)}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105 disabled:opacity-40"
                   aria-label="Send message"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
               </div>
+              {uploading || recording || attachments.length > 0 ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 px-2">
+                  {recording ? (
+                    <span className="text-xs font-semibold text-orange">Recording… tap stop to attach</span>
+                  ) : null}
+                  {uploading ? (
+                    <span className="text-xs text-muted-foreground">Uploading…</span>
+                  ) : null}
+                  {attachments.map((attachment, index) => (
+                    <span
+                      key={`${attachment.key}-${index}`}
+                      className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs font-medium"
+                    >
+                      {attachment.kind}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${attachment.kind} attachment`}
+                        onClick={() =>
+                          setAttachments((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <p className="mt-2 px-2 text-[11px] text-muted-foreground">
+                Attachments are processed once by FitMentor AI, then deleted.
+              </p>
             </form>
           </section>
         </div>

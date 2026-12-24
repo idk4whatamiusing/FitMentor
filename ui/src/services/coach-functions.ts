@@ -24,6 +24,10 @@ const input = z.object({
     )
     .min(1)
     .max(128),
+  attachments: z
+    .array(z.object({ kind: z.enum(["image", "audio", "pdf"]), key: z.string().min(1).max(300) }))
+    .max(4)
+    .optional(),
 });
 
 export const askCoach = createServerFn({ method: "POST" })

@@ -5,6 +5,8 @@
 //! JSON mirror for older clients; reads prefer the rows and fall back to the
 //! blob for sessions that predate the table.
 
+use std::time::Duration;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -17,7 +19,7 @@ use crate::dynamo::{user_partition, DynamoStore};
 use crate::dynamo_coach;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
-use crate::handlers::{planner, quota};
+use crate::handlers::{planner, quota, vision};
 use crate::memory;
 use crate::models::ProfileRow;
 
@@ -295,11 +297,11 @@ fn chat_system_prompt(profile: Option<&ProfileRow>) -> String {
 /// 2,048-token context alongside the system/memory block and max_tokens=320.
 const PROMPT_MAX_CHARS: usize = 2_300;
 
-fn chat_prompt(messages: &[Value], message: &str) -> String {
+fn chat_prompt_budget(messages: &[Value], message: &str, prompt_max_chars: usize) -> String {
     let header = "Conversation so far:\n";
     let tail = format!("user: {message}\nassistant:");
     let fixed = header.chars().count() + tail.chars().count();
-    let budget = PROMPT_MAX_CHARS.saturating_sub(fixed);
+    let budget = prompt_max_chars.saturating_sub(fixed);
     let mut selected: Vec<String> = Vec::new();
     let mut used = 0usize;
 
@@ -319,7 +321,7 @@ fn chat_prompt(messages: &[Value], message: &str) -> String {
     }
     selected.reverse();
 
-    let mut prompt = String::with_capacity(PROMPT_MAX_CHARS.min(fixed + used + 64));
+    let mut prompt = String::with_capacity(prompt_max_chars.min(fixed + used + 64));
     prompt.push_str(header);
     for line in selected {
         prompt.push_str(&line);
@@ -339,7 +341,10 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    if session_id.is_empty() || message.is_empty() {
+    let attachments = vision::attachments_from_value(
+        body.get("attachments").unwrap_or(&Value::Array(Vec::new())),
+    )?;
+    if session_id.is_empty() || (message.is_empty() && attachments.is_empty()) {
         return Err(ApiError::BadRequest("missing session_id or message".into()));
     }
     if message.chars().count() > 2000 {
@@ -351,6 +356,14 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .await
         .map_err(|_| coach_error())?
         .ok_or(ApiError::NotFound)?;
+
+    // Resolve attachments (ownership, PDF text) before quota is consumed;
+    // image/audio stay as presigned URLs for the inference adapter.
+    let resolved = if attachments.is_empty() {
+        None
+    } else {
+        Some(vision::resolve_attachments(&state, &auth_user.user_id, &attachments, message).await?)
+    };
 
     let messages = dynamo_coach::messages(store, &row.user_id, session_id)
         .await
@@ -386,6 +399,9 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {
+        if let Some(resolved) = &resolved {
+            vision::delete_ai_keys(&state, &resolved.keys).await;
+        }
         return Err(ApiError::BadRequest(format!(
             "Daily AI limit reached ({} / {}).",
             quota.used, quota.limit
@@ -405,27 +421,77 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         memory::render(&recall)
     );
     let recent = memory::recent_messages(&messages);
-    let prompt = chat_prompt(&recent, message);
-    let Some(reply) = planner::call_ai(&state, &system, &prompt, 320).await else {
+    let effective_message = match &resolved {
+        Some(resolved) if !resolved.pdf_excerpt.is_empty() || !resolved.media.is_empty() => {
+            let mut text = if message.is_empty() {
+                "Please look at the attached file.".to_string()
+            } else {
+                message.to_string()
+            };
+            if !resolved.media.is_empty() {
+                text.push_str("\n[Attached image/audio is provided with this conversation.]");
+            }
+            if !resolved.pdf_excerpt.is_empty() {
+                text.push_str("\n\n[Attached PDF excerpt]\n");
+                text.push_str(&resolved.pdf_excerpt);
+            }
+            text
+        }
+        _ => message.to_string(),
+    };
+    let prompt_budget = if resolved.is_some() {
+        1100
+    } else {
+        PROMPT_MAX_CHARS
+    };
+    let prompt = chat_prompt_budget(&recent, &effective_message, prompt_budget);
+    let reply = match &resolved {
+        Some(resolved) => {
+            planner::call_ai_media(
+                &state,
+                &system,
+                &prompt,
+                320,
+                &resolved.media,
+                Duration::from_secs(300),
+            )
+            .await
+        }
+        None => planner::call_ai(&state, &system, &prompt, 320).await,
+    };
+    if let Some(resolved) = &resolved {
+        vision::delete_ai_keys(&state, &resolved.keys).await;
+    }
+    let Some(reply) = reply else {
         return Err(ApiError::Internal(
             "AI is unavailable right now. Please try again.".into(),
         ));
     };
 
+    let stored_message = if message.is_empty() {
+        "[sent an attachment]".to_string()
+    } else {
+        message.to_string()
+    };
     let items = vec![
-        ("user".to_string(), message.to_string()),
+        ("user".to_string(), stored_message.clone()),
         ("assistant".to_string(), reply.clone()),
     ];
     insert_messages(&state, session_id, &auth_user.user_id, &items).await?;
 
     // JSON mirror for clients that still read chat_sessions.messages.
     let mut mirrored = messages;
-    mirrored.push(json!({ "role": "user", "content": message }));
+    mirrored.push(json!({ "role": "user", "content": stored_message }));
     mirrored.push(json!({ "role": "assistant", "content": reply }));
     let encoded = serde_json::to_string(&mirrored)
         .map_err(|error| ApiError::Internal(format!("Could not save chat: {error}")))?;
     let title = if row.title == "New Chat" {
-        message.chars().take(40).collect::<String>()
+        let from_message: String = message.chars().take(40).collect();
+        if from_message.is_empty() {
+            "Attachment".to_string()
+        } else {
+            from_message
+        }
     } else {
         row.title.clone()
     };

@@ -52,7 +52,7 @@ variable "usage_table_name" {
 
 variable "memory_size" {
   type    = number
-  default = 3008
+  default = 6144
 }
 
 variable "timeout" {
@@ -82,22 +82,32 @@ variable "key_monthly_limit" {
 
 variable "model_alias" {
   type    = string
-  default = "qwen2.5-1.5b-instruct"
+  default = "qwen2.5-omni-3b"
+}
+
+variable "model_path" {
+  type    = string
+  default = "/opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf"
+}
+
+variable "mmproj_path" {
+  type    = string
+  default = "/opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf"
 }
 
 variable "context_size" {
   type    = number
-  default = 2048
+  default = 4096
 }
 
 variable "threads" {
   type    = number
-  default = 2
+  default = 4
 }
 
 variable "max_output_tokens" {
   type    = number
-  default = 1024
+  default = 2048
 }
 
 variable "load_mode" {
@@ -267,7 +277,10 @@ resource "aws_lambda_function" "inference" {
       INFERENCE_API_KEYS             = jsonencode(local.api_keys)
       INFERENCE_GLOBAL_MONTHLY_LIMIT = tostring(var.global_monthly_limit)
       INFERENCE_KEY_MONTHLY_LIMIT    = tostring(var.key_monthly_limit)
+      INFERENCE_MODEL_PATH           = var.model_path
+      INFERENCE_MMPROJ_PATH          = var.mmproj_path
       INFERENCE_MODEL_ALIAS          = var.model_alias
+      INFERENCE_STARTUP_TIMEOUT_SECS = "300"
       INFERENCE_CTX_SIZE             = tostring(var.context_size)
       INFERENCE_THREADS              = tostring(var.threads)
       INFERENCE_MAX_OUTPUT_TOKENS    = tostring(var.max_output_tokens)

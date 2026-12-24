@@ -1,13 +1,15 @@
 //! Deterministic plan and advice templates.
 //!
-//! The planner no longer calls a language model for meals, workouts, BMI tips
-//! or sleep tips. These functions build valid, bounded JSON directly from the
-//! user's profile so plan generation stays fast and works without inference.
+//! These functions build valid, bounded JSON directly from the user's
+//! profile. The planner tries the self-hosted inference service first and
+//! falls back to these templates whenever inference is unavailable, times
+//! out, or returns unusable output, so plan generation stays fast and
+//! always works.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-const WEEKDAYS: [&str; 7] = [
+pub(crate) const WEEKDAYS: [&str; 7] = [
     "Monday",
     "Tuesday",
     "Wednesday",
@@ -303,7 +305,7 @@ fn health_note(health: &[String]) -> String {
     notes.join("; ")
 }
 
-fn health_caution(health: &[String]) -> Option<String> {
+pub(crate) fn health_caution(health: &[String]) -> Option<String> {
     let conditions = clean_health(health);
     if conditions.is_empty() {
         return None;

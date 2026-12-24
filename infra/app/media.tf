@@ -52,6 +52,23 @@ resource "aws_s3_bucket_cors_configuration" "media" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "media_ai_tmp" {
+  bucket = aws_s3_bucket.media.id
+
+  rule {
+    id     = "expire-ai-tmp-uploads"
+    status = "Enabled"
+
+    filter {
+      prefix = "ai/"
+    }
+
+    expiration {
+      days = 1
+    }
+  }
+}
+
 resource "aws_iam_role_policy" "media" {
   name = "fitmentor-s3-media"
   role = aws_iam_role.lambda.id

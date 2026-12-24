@@ -797,6 +797,7 @@ version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
+ "base64 0.22.1",
  "chrono",
  "http",
  "lambda_http",

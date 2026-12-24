@@ -1,15 +1,17 @@
 # syntax=docker/dockerfile:1
 
-# Build llama.cpp (llama-server only) and bake the pinned Qwen2.5 GGUF into
-# /opt. Both stages use Amazon Linux 2023 so the binary matches the Lambda
-# runtime's glibc.
+# Build llama.cpp (llama-server only) and bake the pinned Qwen2.5-Omni GGUF
+# plus its multimodal projector into /opt. Both stages use Amazon Linux 2023
+# so the binary matches the Lambda runtime's glibc.
 FROM public.ecr.aws/lambda/provided:al2023 AS llama-build
 
 ARG LLAMA_COMMIT=7b923e60af99239b876f33c192b736623ab573cf
 ARG LLAMA_SHA256=f9de435f3b356d0be32198a3db551c100dcf2f6a4c85afb9c0f69a986a422fc0
-ARG MODEL_REVISION=91cad51170dc346986eccefdc2dd33a9da36ead9
-ARG MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
-ARG MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf
+ARG MODEL_REVISION=75f1b73b657a50f5092502799457ccb4a4a1f9df
+ARG MODEL_SHA256=4b0bd358c1e9ec55dd3055ef6d71c958c821533d85916a10cfa89c4552a86e29
+ARG MODEL_FILE=Qwen2.5-Omni-3B-Q4_K_M.gguf
+ARG MMPROJ_SHA256=4e6c816cd33f7298d07cb780c136a396631e50e62f6501660271f8c6e302e565
+ARG MMPROJ_FILE=mmproj-Qwen2.5-Omni-3B-Q8_0.gguf
 
 RUN dnf install -y \
       gcc gcc-c++ cmake make curl-minimal tar gzip shadow-utils findutils git ca-certificates \
@@ -46,11 +48,15 @@ RUN mkdir -p /tmp/llama /opt/models \
  && install -D -m 0755 "${server_bin}" /opt/bin/llama-server \
  && rm -rf /tmp/llama /tmp/llama-build /tmp/llama.tar.gz
 
-# Pinned GGUF model, verified by SHA-256.
+# Pinned GGUF model and multimodal projector, verified by SHA-256.
 RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
-      "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
+      "https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
  && echo "${MODEL_SHA256}  /opt/models/${MODEL_FILE}" | sha256sum -c - \
- && chmod 0444 "/opt/models/${MODEL_FILE}"
+ && chmod 0444 "/opt/models/${MODEL_FILE}" \
+ && curl -fsSL -o "/opt/models/${MMPROJ_FILE}" \
+      "https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF/resolve/${MODEL_REVISION}/${MMPROJ_FILE}?download=true" \
+ && echo "${MMPROJ_SHA256}  /opt/models/${MMPROJ_FILE}" | sha256sum -c - \
+ && chmod 0444 "/opt/models/${MMPROJ_FILE}"
 
 # Build the Rust Lambda adapter on the same AL2023 userland.
 FROM public.ecr.aws/lambda/provided:al2023 AS adapter-build
@@ -74,7 +80,8 @@ RUN dnf install -y libstdc++ libgcc \
  && dnf clean all
 
 COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server
-COPY --from=llama-build /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf /opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+COPY --from=llama-build /opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf /opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf
+COPY --from=llama-build /opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf /opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf
 COPY --from=adapter-build /build/target/release/inference /var/task/bootstrap
 
 CMD ["bootstrap"]

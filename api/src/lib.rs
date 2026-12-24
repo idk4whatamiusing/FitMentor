@@ -21,4 +21,5 @@ pub mod media;
 pub mod memory;
 pub mod milestones;
 pub mod models;
+pub mod pdf_text;
 pub mod templates;

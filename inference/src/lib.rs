@@ -21,6 +21,7 @@ use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
 use aws_sdk_dynamodb::types::{AttributeValue, TransactWriteItem, Update};
 use aws_sdk_dynamodb::Client as DynamoClient;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use http::{header, HeaderMap, Method, Request, Response, StatusCode};
 use lambda_http::{service_fn, Body};
@@ -34,6 +35,9 @@ const MAX_SYSTEM_CHARS: usize = 8_000;
 const MAX_PROMPT_CHARS: usize = 32_000;
 const DEFAULT_COMPLETE_MAX_TOKENS: u32 = 256;
 const DEFAULT_CHAT_MAX_TOKENS: u32 = 256;
+const MAX_MEDIA_ITEMS: usize = 4;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_AUDIO_BYTES: usize = 16 * 1024 * 1024;
 
 type LambdaRequest = Request<Body>;
 type LambdaResponse = Response<Body>;
@@ -46,6 +50,7 @@ pub struct Config {
     pub global_monthly_limit: i64,
     pub key_monthly_limit: i64,
     pub model_path: String,
+    pub mmproj_path: String,
     pub model_alias: String,
     pub llama_server_bin: String,
     pub listen_port: u16,
@@ -105,9 +110,10 @@ impl Config {
             key_monthly_limit,
             model_path: env_or(
                 "INFERENCE_MODEL_PATH",
-                "/opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                "/opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf",
             ),
-            model_alias: env_or("INFERENCE_MODEL_ALIAS", "qwen2.5-1.5b-instruct"),
+            mmproj_path: env_or("INFERENCE_MMPROJ_PATH", ""),
+            model_alias: env_or("INFERENCE_MODEL_ALIAS", "qwen2.5-omni-3b"),
             llama_server_bin: env_or("INFERENCE_LLAMA_SERVER", "/opt/bin/llama-server"),
             listen_port,
             context_size,
@@ -152,6 +158,9 @@ impl AppState {
     pub async fn from_config(config: Config) -> Result<Self, String> {
         if !std::path::Path::new(&config.model_path).is_file() {
             return Err(format!("model file is missing: {}", config.model_path));
+        }
+        if !config.mmproj_path.is_empty() && !std::path::Path::new(&config.mmproj_path).is_file() {
+            return Err(format!("mmproj file is missing: {}", config.mmproj_path));
         }
         if !std::path::Path::new(&config.llama_server_bin).is_file() {
             return Err(format!(
@@ -315,6 +324,188 @@ struct CompleteRequest {
     prompt: String,
     #[serde(default)]
     max_tokens: Option<u32>,
+    #[serde(default)]
+    media: Vec<MediaRequest>,
+}
+
+/// One attached image or audio clip. `url` is a short-lived presigned S3 GET
+/// URL issued by the FitMentor API (or a base64 data URL for local tests);
+/// bytes are downloaded here and never logged.
+#[derive(Deserialize)]
+struct MediaRequest {
+    kind: String,
+    url: String,
+}
+
+struct ResolvedMedia {
+    kind: String,
+    mime: String,
+    bytes: Vec<u8>,
+}
+
+/// Only presigned S3 HTTPS URLs (and inline data URLs) may be fetched, which
+/// keeps the adapter from becoming an SSRF path to instance metadata or
+/// arbitrary hosts.
+fn media_url_allowed(url: &str) -> bool {
+    if url.starts_with("data:image/") || url.starts_with("data:audio/") {
+        return true;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    host.ends_with(".amazonaws.com") && host.contains(".s3.")
+}
+
+fn audio_format(mime: &str) -> &'static str {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/ogg" => "ogg",
+        "audio/webm" => "webm",
+        "audio/mp4" | "audio/aac" | "audio/x-m4a" | "audio/m4a" => "m4a",
+        _ => "wav",
+    }
+}
+
+async fn resolve_media(
+    state: &AppState,
+    items: &[MediaRequest],
+) -> Result<Vec<ResolvedMedia>, LambdaResponse> {
+    let bad = |message: &str| error_response(StatusCode::BAD_REQUEST, "invalid_request", message);
+    if items.len() > MAX_MEDIA_ITEMS {
+        return Err(bad("too many media attachments"));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let cap = match item.kind.as_str() {
+            "image" => MAX_IMAGE_BYTES,
+            "audio" => MAX_AUDIO_BYTES,
+            _ => return Err(bad("unsupported media kind")),
+        };
+        if item.url.is_empty() || item.url.len() > 4096 || !media_url_allowed(&item.url) {
+            return Err(bad("media url not allowed"));
+        }
+        if let Some(data_url) = item.url.strip_prefix("data:") {
+            let Some((header, payload)) = data_url.split_once(',') else {
+                return Err(bad("invalid media data url"));
+            };
+            let mime = header.trim_end_matches(";base64").trim().to_string();
+            let bytes = BASE64
+                .decode(payload)
+                .map_err(|_| bad("invalid media data url"))?;
+            if bytes.len() > cap {
+                return Err(error_response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "payload_too_large",
+                    "media attachment is too large",
+                ));
+            }
+            out.push(ResolvedMedia {
+                kind: item.kind.clone(),
+                mime,
+                bytes,
+            });
+            continue;
+        }
+        let response = match state
+            .http
+            .get(&item.url)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => {
+                return Err(error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "media_unavailable",
+                    "media download failed",
+                ))
+            }
+        };
+        if !response.status().is_success() {
+            return Err(error_response(
+                StatusCode::BAD_GATEWAY,
+                "media_unavailable",
+                "media download failed",
+            ));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > cap as u64)
+        {
+            return Err(error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "media attachment is too large",
+            ));
+        }
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.split(';').next().unwrap_or("").trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                if item.kind == "image" {
+                    "image/jpeg".to_string()
+                } else {
+                    "audio/wav".to_string()
+                }
+            });
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes.to_vec(),
+            Err(_) => {
+                return Err(error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "media_unavailable",
+                    "media download failed",
+                ))
+            }
+        };
+        if bytes.len() > cap {
+            return Err(error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "media attachment is too large",
+            ));
+        }
+        out.push(ResolvedMedia {
+            kind: item.kind.clone(),
+            mime,
+            bytes,
+        });
+    }
+    Ok(out)
+}
+
+/// Build the upstream user message: a plain string for text-only calls, or an
+/// OpenAI-style content-parts array when media is attached.
+fn user_content(prompt: &str, media: &[ResolvedMedia]) -> Value {
+    if media.is_empty() {
+        return json!(prompt);
+    }
+    let mut parts = vec![json!({ "type": "text", "text": prompt })];
+    for item in media {
+        let encoded = BASE64.encode(&item.bytes);
+        if item.kind == "image" {
+            parts.push(json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{};base64,{}", item.mime, encoded) },
+            }));
+        } else {
+            parts.push(json!({
+                "type": "input_audio",
+                "input_audio": { "data": encoded, "format": audio_format(&item.mime) },
+            }));
+        }
+    }
+    Value::Array(parts)
 }
 
 async fn complete(request: LambdaRequest, state: SharedState) -> LambdaResponse {
@@ -364,6 +555,18 @@ async fn complete(request: LambdaRequest, state: SharedState) -> LambdaResponse 
         );
     }
 
+    if !parsed.media.is_empty() && state.config.mmproj_path.is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "multimodal media is not configured",
+        );
+    }
+    let media = match resolve_media(&state, &parsed.media).await {
+        Ok(media) => media,
+        Err(response) => return response,
+    };
+
     if let Err(response) = enforce_quota(&state, &project, ENDPOINT).await {
         return response;
     }
@@ -372,7 +575,7 @@ async fn complete(request: LambdaRequest, state: SharedState) -> LambdaResponse 
     if !system.trim().is_empty() {
         messages.push(json!({ "role": "system", "content": system }));
     }
-    messages.push(json!({ "role": "user", "content": parsed.prompt }));
+    messages.push(json!({ "role": "user", "content": user_content(&parsed.prompt, &media) }));
     let payload = json!({
         "model": state.config.model_alias,
         "messages": messages,
@@ -685,6 +888,40 @@ async fn ensure_llama(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+/// llama-server arguments for the configured model. The multimodal projector
+/// is only passed when configured, keeping text-only deployments unchanged.
+fn llama_args(config: &Config) -> Vec<String> {
+    let mut args = vec![
+        "--model".to_string(),
+        config.model_path.clone(),
+        "--alias".to_string(),
+        config.model_alias.clone(),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        config.listen_port.to_string(),
+        "--ctx-size".to_string(),
+        config.context_size.to_string(),
+        "--parallel".to_string(),
+        "1".to_string(),
+        "--threads".to_string(),
+        config.threads.to_string(),
+        "--no-warmup".to_string(),
+        "--no-context-shift".to_string(),
+        "--no-ui".to_string(),
+        "--metrics".to_string(),
+        "--log-disable".to_string(),
+        "--load-mode".to_string(),
+        config.load_mode.clone(),
+    ];
+    if !config.mmproj_path.is_empty() {
+        args.push("--mmproj".to_string());
+        args.push(config.mmproj_path.clone());
+        args.push("--no-mmproj-offload".to_string());
+    }
+    args
+}
+
 async fn spawn_llama(state: &AppState) -> Result<Child, String> {
     let config = &state.config;
     tracing::info!(
@@ -697,27 +934,7 @@ async fn spawn_llama(state: &AppState) -> Result<Child, String> {
     );
     let mut command = Command::new(&config.llama_server_bin);
     command
-        .arg("--model")
-        .arg(&config.model_path)
-        .arg("--alias")
-        .arg(&config.model_alias)
-        .arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
-        .arg(config.listen_port.to_string())
-        .arg("--ctx-size")
-        .arg(config.context_size.to_string())
-        .arg("--parallel")
-        .arg("1")
-        .arg("--threads")
-        .arg(config.threads.to_string())
-        .arg("--no-warmup")
-        .arg("--no-context-shift")
-        .arg("--no-ui")
-        .arg("--metrics")
-        .arg("--log-disable")
-        .arg("--load-mode")
-        .arg(&config.load_mode)
+        .args(llama_args(config))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -917,5 +1134,84 @@ mod tests {
                 "timings": { "prompt_ms": 2.5, "predicted_ms": 30.0 }
             }),
         );
+    }
+
+    #[test]
+    fn media_urls_are_restricted_to_s3_https_and_data_urls() {
+        assert!(media_url_allowed(
+            "https://fitmentor-media-1.s3.ap-south-1.amazonaws.com/ai/u/file.jpg?X-Amz-Signature=abc"
+        ));
+        assert!(media_url_allowed("data:image/jpeg;base64,/9j/abc"));
+        assert!(media_url_allowed("data:audio/wav;base64,UklGRg=="));
+        assert!(!media_url_allowed(
+            "http://fitmentor-media-1.s3.ap-south-1.amazonaws.com/file.jpg"
+        ));
+        assert!(!media_url_allowed(
+            "https://169.254.169.254/latest/meta-data/"
+        ));
+        assert!(!media_url_allowed("https://example.com/file.jpg"));
+        assert!(!media_url_allowed("not a url"));
+    }
+
+    #[test]
+    fn user_content_builds_text_image_and_audio_parts() {
+        assert_eq!(user_content("hello", &[]), json!("hello"));
+        let media = vec![
+            ResolvedMedia {
+                kind: "image".to_string(),
+                mime: "image/jpeg".to_string(),
+                bytes: vec![1, 2, 3],
+            },
+            ResolvedMedia {
+                kind: "audio".to_string(),
+                mime: "audio/webm".to_string(),
+                bytes: vec![4, 5],
+            },
+        ];
+        let content = user_content("describe this", &media);
+        let parts = content.as_array().expect("content parts");
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(
+            parts[1]["image_url"]["url"],
+            format!("data:image/jpeg;base64,{}", BASE64.encode([1u8, 2, 3]))
+        );
+        assert_eq!(parts[2]["type"], "input_audio");
+        assert_eq!(parts[2]["input_audio"]["format"], "webm");
+    }
+
+    fn test_config(mmproj_path: &str) -> Config {
+        Config {
+            api_keys: HashMap::new(),
+            table_name: "inference-usage".to_string(),
+            global_monthly_limit: 1500,
+            key_monthly_limit: 1500,
+            model_path: "/opt/models/model.gguf".to_string(),
+            mmproj_path: mmproj_path.to_string(),
+            model_alias: "qwen2.5-omni-3b".to_string(),
+            llama_server_bin: "/opt/bin/llama-server".to_string(),
+            listen_port: 8090,
+            context_size: 4096,
+            threads: 4,
+            max_output_tokens: 1024,
+            load_mode: "none".to_string(),
+            startup_timeout: Duration::from_secs(120),
+            request_timeout: Duration::from_secs(600),
+        }
+    }
+
+    #[test]
+    fn llama_args_include_mmproj_only_when_configured() {
+        let text_args = llama_args(&test_config(""));
+        assert!(!text_args.iter().any(|arg| arg == "--mmproj"));
+
+        let omni_args = llama_args(&test_config("/opt/models/mmproj.gguf"));
+        let pos = omni_args
+            .iter()
+            .position(|arg| arg == "--mmproj")
+            .expect("mmproj arg");
+        assert_eq!(omni_args[pos + 1], "/opt/models/mmproj.gguf");
+        assert!(omni_args.iter().any(|arg| arg == "--no-mmproj-offload"));
     }
 }
