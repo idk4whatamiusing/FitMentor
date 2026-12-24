@@ -59,7 +59,7 @@ test("the coach forwards only the authenticated identity and blocks cross-accoun
       {
         url: "https://api.example.test/v1/coach/chat",
         sub: caller,
-        body: { session_id: `${other}-chat`, message: message.content },
+        body: { session_id: `${other}-chat`, message: message.content, attachments: [] },
         redirect: "manual",
       },
     ]);
