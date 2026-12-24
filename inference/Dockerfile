@@ -7,6 +7,7 @@ FROM public.ecr.aws/lambda/provided:al2023 AS llama-build
 
 ARG LLAMA_COMMIT=7b923e60af99239b876f33c192b736623ab573cf
 ARG LLAMA_SHA256=f9de435f3b356d0be32198a3db551c100dcf2f6a4c85afb9c0f69a986a422fc0
+ARG MODEL_REPO=ggml-org/Qwen2.5-Omni-3B-GGUF
 ARG MODEL_REVISION=75f1b73b657a50f5092502799457ccb4a4a1f9df
 ARG MODEL_SHA256=4b0bd358c1e9ec55dd3055ef6d71c958c821533d85916a10cfa89c4552a86e29
 ARG MODEL_FILE=Qwen2.5-Omni-3B-Q4_K_M.gguf
@@ -50,11 +51,11 @@ RUN mkdir -p /tmp/llama /opt/models \
 
 # Pinned GGUF model and multimodal projector, verified by SHA-256.
 RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
-      "https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
+      "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
  && echo "${MODEL_SHA256}  /opt/models/${MODEL_FILE}" | sha256sum -c - \
  && chmod 0444 "/opt/models/${MODEL_FILE}" \
  && curl -fsSL -o "/opt/models/${MMPROJ_FILE}" \
-      "https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF/resolve/${MODEL_REVISION}/${MMPROJ_FILE}?download=true" \
+      "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MMPROJ_FILE}?download=true" \
  && echo "${MMPROJ_SHA256}  /opt/models/${MMPROJ_FILE}" | sha256sum -c - \
  && chmod 0444 "/opt/models/${MMPROJ_FILE}"
 
@@ -76,12 +77,17 @@ RUN cargo build --release --locked --bin inference
 # Lambda container image: only the adapter, llama-server and the model.
 FROM public.ecr.aws/lambda/provided:al2023 AS runtime
 
+ARG MODEL_FILE=Qwen2.5-Omni-3B-Q4_K_M.gguf
+ARG MMPROJ_FILE=mmproj-Qwen2.5-Omni-3B-Q8_0.gguf
+ARG INSTALL_FFMPEG=false
+
 RUN dnf install -y libstdc++ libgcc \
+ && if [ "${INSTALL_FFMPEG}" = "true" ]; then dnf install -y ffmpeg; fi \
  && dnf clean all
 
 COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server
-COPY --from=llama-build /opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf /opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf
-COPY --from=llama-build /opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf /opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf
+COPY --from=llama-build /opt/models/${MODEL_FILE} /opt/models/${MODEL_FILE}
+COPY --from=llama-build /opt/models/${MMPROJ_FILE} /opt/models/${MMPROJ_FILE}
 COPY --from=adapter-build /build/target/release/inference /var/task/bootstrap
 
 CMD ["bootstrap"]

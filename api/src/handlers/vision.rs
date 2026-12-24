@@ -77,10 +77,11 @@ fn kind_for_key(key: &str) -> Option<&'static str> {
     }
 }
 
-/// Attachments resolved for one model call: presigned media URLs for the
-/// inference adapter plus extracted PDF text (already excerpted).
+/// Attachments resolved for one model call: presigned media URLs split by
+/// kind, plus extracted PDF text (already excerpted).
 pub struct ResolvedAttachments {
-    pub media: Vec<Value>,
+    pub image_urls: Vec<String>,
+    pub audio_urls: Vec<String>,
     pub pdf_excerpt: String,
     pub keys: Vec<String>,
 }
@@ -94,7 +95,8 @@ pub async fn resolve_attachments(
     let store = MediaStore::from_config(&state.config).ok_or_else(|| {
         ApiError::ServiceUnavailable("AI media uploads are not configured".into())
     })?;
-    let mut media = Vec::new();
+    let mut image_urls = Vec::new();
+    let mut audio_urls = Vec::new();
     let mut excerpts = Vec::new();
     let mut keys = Vec::with_capacity(attachments.len());
     for attachment in attachments {
@@ -119,15 +121,15 @@ pub async fn resolve_attachments(
                 ));
             }
             excerpts.push(pdf_text::excerpt_for_query(&text, query, PDF_EXCERPT_CHARS));
+        } else if attachment.kind == "image" {
+            image_urls.push(store.presign_get(&attachment.key, 900));
         } else {
-            media.push(json!({
-                "kind": attachment.kind,
-                "url": store.presign_get(&attachment.key, 900),
-            }));
+            audio_urls.push(store.presign_get(&attachment.key, 900));
         }
     }
     Ok(ResolvedAttachments {
-        media,
+        image_urls,
+        audio_urls,
         pdf_excerpt: excerpts.join("\n\n"),
         keys,
     })
@@ -140,6 +142,122 @@ pub async fn delete_ai_keys(state: &AppState, keys: &[String]) {
             let _ = store.delete_object(key).await;
         }
     }
+}
+
+/// Text extracted from attachments (vision descriptions, ASR transcripts,
+/// PDF excerpts) ready to enter a text-model prompt.
+pub struct AttachmentContext {
+    pub text: String,
+    pub keys: Vec<String>,
+}
+
+async fn describe_images(
+    state: &AppState,
+    image_urls: &[String],
+    prompt: &str,
+) -> Result<Vec<String>, ApiError> {
+    if image_urls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = state.config.ai_vision_url.trim();
+    if base.is_empty() {
+        return Err(ApiError::ServiceUnavailable(
+            "Image analysis is unavailable.".into(),
+        ));
+    }
+    let mut out = Vec::with_capacity(image_urls.len());
+    for (index, url) in image_urls.iter().enumerate() {
+        let media = vec![json!({ "kind": "image", "url": url })];
+        let reply = planner::call_ai_media_at(
+            state,
+            base,
+            "You describe images for a fitness app. Be factual and specific about visible foods, portions, text, posture or objects. Do not estimate calories and do not give medical advice.",
+            prompt,
+            512,
+            &media,
+            Duration::from_secs(300),
+        )
+        .await
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable("Image analysis is unavailable right now. Please try again.".into())
+        })?;
+        let reply = reply.trim();
+        if reply.is_empty() {
+            return Err(ApiError::ServiceUnavailable(
+                "Image analysis returned nothing. Please try another photo.".into(),
+            ));
+        }
+        out.push(format!("[Image {}] {}", index + 1, truncated(reply, 800)));
+    }
+    Ok(out)
+}
+
+async fn transcribe_audios(
+    state: &AppState,
+    audio_urls: &[String],
+) -> Result<Vec<String>, ApiError> {
+    if audio_urls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = state.config.ai_asr_url.trim();
+    if base.is_empty() {
+        return Err(ApiError::ServiceUnavailable(
+            "Voice transcription is unavailable.".into(),
+        ));
+    }
+    let mut out = Vec::with_capacity(audio_urls.len());
+    for (index, url) in audio_urls.iter().enumerate() {
+        let media = vec![json!({ "kind": "audio", "url": url })];
+        let reply = planner::call_ai_media_at(
+            state,
+            base,
+            "Transcribe the audio exactly as spoken. Reply with only the transcript, no commentary.",
+            "Transcribe this audio.",
+            512,
+            &media,
+            Duration::from_secs(300),
+        )
+        .await
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable("Voice transcription is unavailable right now. Please try again.".into())
+        })?;
+        let reply = reply.trim();
+        if reply.is_empty() {
+            return Err(ApiError::ServiceUnavailable(
+                "Voice transcription returned nothing. Please try another recording.".into(),
+            ));
+        }
+        out.push(format!(
+            "[Audio {} transcript] {}",
+            index + 1,
+            truncated(reply, 1500)
+        ));
+    }
+    Ok(out)
+}
+
+/// Resolve attachments and extract their content as prompt text: images via
+/// the vision worker, audio via the ASR worker, PDFs via text extraction.
+/// The text model then reasons over the extracted content — it never
+/// receives media it cannot see, so it cannot fabricate from missing inputs.
+pub async fn attachment_context(
+    state: &AppState,
+    user_id: &str,
+    attachments: &[AttachmentInput],
+    query: &str,
+    describe_prompt: &str,
+) -> Result<AttachmentContext, ApiError> {
+    let resolved = resolve_attachments(state, user_id, attachments, query).await?;
+    let mut sections = describe_images(state, &resolved.image_urls, describe_prompt).await?;
+    sections.extend(transcribe_audios(state, &resolved.audio_urls).await?);
+    if !resolved.pdf_excerpt.is_empty() {
+        sections.push(format!("[PDF excerpt]\n{}", resolved.pdf_excerpt));
+    }
+    let text = truncated(&sections.join("\n\n"), 6000);
+    Ok(AttachmentContext {
+        text,
+        keys: resolved.keys,
+    })
 }
 
 async fn user_tier(state: &AppState, auth_user_id: &str) -> Result<String, ApiError> {
@@ -281,7 +399,7 @@ fn validate_result(purpose: &str, value: &Value) -> Option<Value> {
             let number = |key: &str| value.get(key).and_then(Value::as_f64);
             let kcal = number("kcal")?;
             let protein = number("protein")?;
-            if !(1.0..=3000.0).contains(&kcal) || !(1.0..=500.0).contains(&protein) {
+            if !(1.0..=2000.0).contains(&kcal) || !(1.0..=300.0).contains(&protein) {
                 return None;
             }
             let optional = |key: &str, max: f64| -> Option<u64> {
@@ -405,8 +523,45 @@ pub async fn analyze(State(state): State<AppState>, headers: HeaderMap, body: By
         return Err(ApiError::BadRequest("no media attached".into()));
     }
 
-    let tier = user_tier(&state, &auth_user.user_id).await?;
-    let quota = quota::check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, &tier)
+    let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
+    let outcome = process_review(
+        &state,
+        &auth_user.user_id,
+        &purpose,
+        &user_prompt,
+        &attachments,
+    )
+    .await;
+    delete_ai_keys(&state, &keys).await;
+    outcome
+}
+
+fn restriction_supported(restriction: &str, extracted: &str) -> bool {
+    let words: Vec<String> = restriction
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() > 3)
+        .map(|word| word.to_ascii_lowercase())
+        .collect();
+    if words.is_empty() {
+        return true;
+    }
+    let haystack = extracted.to_ascii_lowercase();
+    let hits = words
+        .iter()
+        .filter(|word| haystack.contains(word.as_str()))
+        .count();
+    hits as f64 / words.len() as f64 >= 0.4
+}
+
+async fn process_review(
+    state: &AppState,
+    auth_user_id: &str,
+    purpose: &str,
+    user_prompt: &str,
+    attachments: &[AttachmentInput],
+) -> ApiResult {
+    let tier = user_tier(state, auth_user_id).await?;
+    let quota = quota::check_and_consume_dynamo(&state.dynamo, auth_user_id, &tier)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {
@@ -416,36 +571,66 @@ pub async fn analyze(State(state): State<AppState>, headers: HeaderMap, body: By
         )));
     }
 
-    let resolved =
-        match resolve_attachments(&state, &auth_user.user_id, &attachments, &user_prompt).await {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
-                delete_ai_keys(&state, &keys).await;
-                return Err(error);
+    let describe_prompt = match purpose {
+        "meal" => "Describe every food and drink visible, the container type and approximate portion sizes. Do not estimate calories.",
+        "prescription" => "Transcribe all visible text exactly, line by line. Do not add anything.",
+        "form" => "Describe the person's posture, joint positions and movement in this frame in detail.",
+        _ => {
+            if user_prompt.is_empty() {
+                "Describe this media in detail."
+            } else {
+                user_prompt
             }
-        };
+        }
+    };
+    let context = attachment_context(
+        state,
+        auth_user_id,
+        attachments,
+        user_prompt,
+        describe_prompt,
+    )
+    .await?;
+    if !attachments.is_empty() && context.text.trim().is_empty() {
+        return Err(ApiError::ServiceUnavailable(
+            "AI could not read the attached media. Please try another file.".into(),
+        ));
+    }
 
-    let (system, prompt, max_tokens) =
-        purpose_prompt(&purpose, &user_prompt, &resolved.pdf_excerpt);
-    let reply = planner::call_ai_media(
-        &state,
+    let (system, base_prompt, max_tokens) = purpose_prompt(purpose, user_prompt, "");
+    let prompt = if context.text.is_empty() {
+        base_prompt
+    } else {
+        format!(
+            "{base_prompt}\n\nAttachment content (extracted from the attached media):\n{}",
+            context.text
+        )
+    };
+    let reply = planner::call_ai_with_timeout(
+        state,
         &system,
         &prompt,
         max_tokens,
-        &resolved.media,
-        Duration::from_secs(300),
+        Duration::from_secs(180),
     )
-    .await;
-    delete_ai_keys(&state, &resolved.keys).await;
-
-    let reply = reply.ok_or_else(|| {
+    .await
+    .ok_or_else(|| {
         ApiError::ServiceUnavailable("AI is unavailable right now. Please try again.".into())
     })?;
     let parsed = planner::parse_plan(&reply)
         .ok_or_else(|| ApiError::Internal("AI returned an invalid response".into()))?;
-    let result = validate_result(&purpose, &parsed)
+    let mut result = validate_result(purpose, &parsed)
         .ok_or_else(|| ApiError::Internal("AI returned an invalid response".into()))?;
+
+    if purpose == "prescription" {
+        let extracted = result["extracted_text"].as_str().unwrap_or("").to_string();
+        if let Some(restrictions) = result.get_mut("restrictions").and_then(Value::as_array_mut) {
+            restrictions.retain(|item| {
+                item.as_str()
+                    .is_some_and(|text| restriction_supported(text, &extracted))
+            });
+        }
+    }
 
     Ok(Json(json!({
         "purpose": purpose,
@@ -479,6 +664,14 @@ mod tests {
         )
         .is_some());
         assert!(validate_result("prescription", &json!({"restrictions":[]})).is_none());
+    }
+
+    #[test]
+    fn restrictions_must_overlap_extracted_text() {
+        let extracted = "No running for 2 weeks. No lifting over 5 kg. Walk 20 minutes daily.";
+        assert!(restriction_supported("No running for 2 weeks", extracted));
+        assert!(restriction_supported("no lifting over 5 kg", extracted));
+        assert!(!restriction_supported("swim 500m daily", extracted));
     }
 
     #[test]

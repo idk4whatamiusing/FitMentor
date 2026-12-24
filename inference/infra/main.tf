@@ -244,7 +244,11 @@ resource "aws_iam_role_policy" "ecr_pull" {
           "ecr:BatchGetImage",
           "ecr:GetDownloadUrlForLayer",
         ]
-        Resource = aws_ecr_repository.inference.arn
+        Resource = [
+          aws_ecr_repository.inference.arn,
+          aws_ecr_repository.vision.arn,
+          aws_ecr_repository.asr.arn,
+        ]
       },
       {
         Effect   = "Allow"
@@ -300,10 +304,172 @@ resource "aws_lambda_function_url" "inference" {
   authorization_type = "NONE"
 }
 
+resource "aws_ecr_repository" "vision" {
+  name                 = "fitmentor-inference-vision"
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "vision" {
+  repository = aws_ecr_repository.vision.name
+
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire untagged images after 7 days"
+      selection = {
+        tagStatus   = "untagged"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 7
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
+resource "aws_ecr_repository" "asr" {
+  name                 = "fitmentor-inference-asr"
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "asr" {
+  repository = aws_ecr_repository.asr.name
+
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire untagged images after 7 days"
+      selection = {
+        tagStatus   = "untagged"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 7
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
 resource "aws_lambda_permission" "inference_url" {
   statement_id           = "AllowPublicFunctionUrl"
   action                 = "lambda:InvokeFunctionUrl"
   function_name          = aws_lambda_function.inference.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_cloudwatch_log_group" "vision" {
+  name              = "/aws/lambda/fitmentor-inference-vision"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_lambda_function" "vision" {
+  function_name                  = "fitmentor-inference-vision"
+  role                           = aws_iam_role.inference.arn
+  package_type                   = "Image"
+  image_uri                      = "${aws_ecr_repository.vision.repository_url}:${var.image_tag}"
+  architectures                  = ["x86_64"]
+  memory_size                    = 3008
+  timeout                        = 900
+  reserved_concurrent_executions = var.reserved_concurrency
+
+  environment {
+    variables = {
+      RUST_LOG                       = "info"
+      INFERENCE_USAGE_TABLE          = aws_dynamodb_table.usage.name
+      INFERENCE_API_KEYS             = jsonencode(local.api_keys)
+      INFERENCE_GLOBAL_MONTHLY_LIMIT = tostring(var.global_monthly_limit)
+      INFERENCE_KEY_MONTHLY_LIMIT    = tostring(var.key_monthly_limit)
+      INFERENCE_MODEL_PATH           = "/opt/models/SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
+      INFERENCE_MMPROJ_PATH          = "/opt/models/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
+      INFERENCE_MODEL_ALIAS          = "smolvlm2-500m-video"
+      INFERENCE_STARTUP_TIMEOUT_SECS = "300"
+      INFERENCE_CTX_SIZE             = "4096"
+      INFERENCE_THREADS              = "2"
+      INFERENCE_MAX_OUTPUT_TOKENS    = "512"
+      INFERENCE_LOAD_MODE            = var.load_mode
+    }
+  }
+
+  depends_on = [
+    aws_cloudwatch_log_group.vision,
+    aws_iam_role_policy.usage,
+    aws_iam_role_policy.ecr_pull,
+  ]
+}
+
+resource "aws_lambda_function_url" "vision" {
+  function_name      = aws_lambda_function.vision.function_name
+  authorization_type = "NONE"
+}
+
+resource "aws_lambda_permission" "vision_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.vision.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_cloudwatch_log_group" "asr" {
+  name              = "/aws/lambda/fitmentor-inference-asr"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_lambda_function" "asr" {
+  function_name                  = "fitmentor-inference-asr"
+  role                           = aws_iam_role.inference.arn
+  package_type                   = "Image"
+  image_uri                      = "${aws_ecr_repository.asr.repository_url}:${var.image_tag}"
+  architectures                  = ["x86_64"]
+  memory_size                    = 3008
+  timeout                        = 600
+  reserved_concurrent_executions = var.reserved_concurrency
+
+  environment {
+    variables = {
+      RUST_LOG                       = "info"
+      INFERENCE_USAGE_TABLE          = aws_dynamodb_table.usage.name
+      INFERENCE_API_KEYS             = jsonencode(local.api_keys)
+      INFERENCE_GLOBAL_MONTHLY_LIMIT = tostring(var.global_monthly_limit)
+      INFERENCE_KEY_MONTHLY_LIMIT    = tostring(var.key_monthly_limit)
+      INFERENCE_MODEL_PATH           = "/opt/models/Qwen3-ASR-0.6B-Q8_0.gguf"
+      INFERENCE_MMPROJ_PATH          = "/opt/models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
+      INFERENCE_MODEL_ALIAS          = "qwen3-asr-0.6b"
+      INFERENCE_STARTUP_TIMEOUT_SECS = "300"
+      INFERENCE_CTX_SIZE             = "2048"
+      INFERENCE_THREADS              = "2"
+      INFERENCE_MAX_OUTPUT_TOKENS    = "512"
+      INFERENCE_LOAD_MODE            = var.load_mode
+    }
+  }
+
+  depends_on = [
+    aws_cloudwatch_log_group.asr,
+    aws_iam_role_policy.usage,
+    aws_iam_role_policy.ecr_pull,
+  ]
+}
+
+resource "aws_lambda_function_url" "asr" {
+  function_name      = aws_lambda_function.asr.function_name
+  authorization_type = "NONE"
+}
+
+resource "aws_lambda_permission" "asr_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.asr.function_name
   principal              = "*"
   function_url_auth_type = "NONE"
 }
@@ -315,6 +481,14 @@ output "function_url" {
 output "fitmentor_api_key" {
   value     = random_password.fitmentor_api_key.result
   sensitive = true
+}
+
+output "vision_function_url" {
+  value = aws_lambda_function_url.vision.function_url
+}
+
+output "asr_function_url" {
+  value = aws_lambda_function_url.asr.function_url
 }
 
 output "function_name" {

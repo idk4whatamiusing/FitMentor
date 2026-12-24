@@ -152,6 +152,8 @@ locals {
     MEDIA_REGION             = var.aws_region
     API_SHARED_SECRET        = var.api_shared_secret
     AI_WORKER_URL            = "${trimsuffix(data.terraform_remote_state.inference.outputs.function_url, "/")}/api/ai/complete"
+    AI_VISION_URL            = try("${trimsuffix(data.terraform_remote_state.inference.outputs.vision_function_url, "/")}/api/ai/complete", "")
+    AI_ASR_URL               = try("${trimsuffix(data.terraform_remote_state.inference.outputs.asr_function_url, "/")}/api/ai/complete", "")
     AI_SHARED_SECRET         = data.terraform_remote_state.inference.outputs.fitmentor_api_key
     POLAR_ACCESS_TOKEN       = var.polar_access_token
     POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret

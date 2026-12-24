@@ -8,6 +8,8 @@ pub struct Config {
     pub api_shared_secret: String,
     pub ai_shared_secret: String,
     pub ai_worker_url: String,
+    pub ai_vision_url: String,
+    pub ai_asr_url: String,
     pub polar_access_token: String,
     pub polar_webhook_secret: String,
     pub polar_premium_product_id: String,
@@ -45,6 +47,8 @@ impl Config {
         }
 
         let ai_worker_url = env::var("AI_WORKER_URL").unwrap_or_default();
+        let ai_vision_url = env::var("AI_VISION_URL").unwrap_or_default();
+        let ai_asr_url = env::var("AI_ASR_URL").unwrap_or_default();
         let api_shared_secret = env::var("API_SHARED_SECRET").unwrap_or_default();
         Ok(Self {
             dynamodb_table: env::var("DYNAMODB_TABLE").unwrap_or_default(),
@@ -52,6 +56,8 @@ impl Config {
             ai_shared_secret: env::var("AI_SHARED_SECRET").unwrap_or_default(),
             api_shared_secret,
             ai_worker_url,
+            ai_vision_url,
+            ai_asr_url,
             polar_access_token: env::var("POLAR_ACCESS_TOKEN").unwrap_or_default(),
             polar_webhook_secret: env::var("POLAR_WEBHOOK_SECRET").unwrap_or_default(),
             polar_premium_product_id: env::var("POLAR_PREMIUM_PRODUCT_ID").unwrap_or_default(),

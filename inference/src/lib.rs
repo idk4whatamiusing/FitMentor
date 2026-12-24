@@ -372,6 +372,64 @@ fn audio_format(mime: &str) -> &'static str {
     }
 }
 
+/// Transcode browser-recorded audio (webm/opus, m4a, ogg) to 16 kHz WAV for
+/// llama.cpp's audio loader, which rejects webm. Requires `ffmpeg` in the
+/// runtime image (ASR variant); errors are surfaced, never silently ignored.
+async fn transcode_to_wav(bytes: &[u8], format: &str) -> Result<Vec<u8>, LambdaResponse> {
+    let unavailable = || {
+        error_response(
+            StatusCode::BAD_GATEWAY,
+            "media_unavailable",
+            "audio transcoding unavailable",
+        )
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stem = format!("fitmentor-audio-{}-{nanos}", std::process::id());
+    let dir = std::env::temp_dir();
+    let input = dir.join(format!("{stem}.{format}"));
+    let output = dir.join(format!("{stem}.wav"));
+    tokio::fs::write(&input, bytes)
+        .await
+        .map_err(|_| unavailable())?;
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                &input.to_string_lossy(),
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-f",
+                "wav",
+                &output.to_string_lossy(),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status(),
+    )
+    .await;
+
+    let transcoded = match result {
+        Ok(Ok(status)) if status.success() => {
+            tokio::fs::read(&output).await.map_err(|_| unavailable())
+        }
+        _ => Err(unavailable()),
+    };
+    let _ = tokio::fs::remove_file(&input).await;
+    let _ = tokio::fs::remove_file(&output).await;
+    transcoded
+}
+
 async fn resolve_media(
     state: &AppState,
     items: &[MediaRequest],
@@ -468,6 +526,12 @@ async fn resolve_media(
                 ))
             }
         };
+        let mut mime = mime;
+        let mut bytes = bytes;
+        if item.kind == "audio" && matches!(audio_format(&mime), "webm" | "m4a" | "ogg") {
+            bytes = transcode_to_wav(&bytes, audio_format(&mime)).await?;
+            mime = "audio/wav".to_string();
+        }
         if bytes.len() > cap {
             return Err(error_response(
                 StatusCode::PAYLOAD_TOO_LARGE,

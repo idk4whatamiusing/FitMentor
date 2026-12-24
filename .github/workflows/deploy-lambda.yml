@@ -66,7 +66,7 @@ jobs:
           terraform init -input=false
           for attempt in $(seq 1 160); do
             if outputs=$(terraform output -json 2>/dev/null) && \
-              printf '%s' "$outputs" | python3 -c 'import json, sys; data = json.load(sys.stdin); assert "function_url" in data and "fitmentor_api_key" in data'; then
+              printf '%s' "$outputs" | python3 -c 'import json, sys; data = json.load(sys.stdin); assert "function_url" in data and "fitmentor_api_key" in data and "vision_function_url" in data and "asr_function_url" in data'; then
               exit 0
             fi
             echo "Waiting for inference outputs (attempt ${attempt}/160)..."

@@ -68,7 +68,22 @@ pub async fn call_ai_media(
     media: &[Value],
     timeout: Duration,
 ) -> Option<String> {
-    call_ai_request(state, system, prompt, max_tokens, timeout, media).await
+    let url = state.config.ai_worker_url.trim().to_string();
+    call_ai_request_at(state, &url, system, prompt, max_tokens, timeout, media).await
+}
+
+/// Inference call against an explicit worker URL (vision/ASR Lambdas share
+/// the adapter contract but run different models).
+pub async fn call_ai_media_at(
+    state: &AppState,
+    url: &str,
+    system: &str,
+    prompt: &str,
+    max_tokens: i64,
+    media: &[Value],
+    timeout: Duration,
+) -> Option<String> {
+    call_ai_request_at(state, url, system, prompt, max_tokens, timeout, media).await
 }
 
 async fn call_ai_request(
@@ -79,7 +94,20 @@ async fn call_ai_request(
     timeout: Duration,
     media: &[Value],
 ) -> Option<String> {
-    let url = state.config.ai_worker_url.trim();
+    let url = state.config.ai_worker_url.trim().to_string();
+    call_ai_request_at(state, &url, system, prompt, max_tokens, timeout, media).await
+}
+
+async fn call_ai_request_at(
+    state: &AppState,
+    url: &str,
+    system: &str,
+    prompt: &str,
+    max_tokens: i64,
+    timeout: Duration,
+    media: &[Value],
+) -> Option<String> {
+    let url = url.trim();
     if url.is_empty() {
         return None;
     }

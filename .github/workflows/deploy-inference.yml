@@ -19,6 +19,8 @@ concurrency:
 env:
   AWS_REGION: ap-south-1
   ECR_REPOSITORY: fitmentor-inference
+  VISION_REPOSITORY: fitmentor-inference-vision
+  ASR_REPOSITORY: fitmentor-inference-asr
   IMAGE_TAG: ${{ github.sha }}
 
 jobs:
@@ -48,7 +50,11 @@ jobs:
         run: |
           terraform apply -auto-approve -input=false \
             -target=aws_ecr_repository.inference \
-            -target=aws_ecr_lifecycle_policy.inference
+            -target=aws_ecr_lifecycle_policy.inference \
+            -target=aws_ecr_repository.vision \
+            -target=aws_ecr_lifecycle_policy.vision \
+            -target=aws_ecr_repository.asr \
+            -target=aws_ecr_lifecycle_policy.asr
 
       - name: Build and push pinned llama.cpp image
         working-directory: inference
@@ -74,6 +80,77 @@ jobs:
             echo "Unexpected ECR image manifest media type: $media_type" >&2
             exit 1
           fi
+
+      - name: Build and push vision image
+        working-directory: inference
+        run: |
+          account_id=$(aws sts get-caller-identity --query Account --output text)
+          registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$registry"
+          image="${registry}/${VISION_REPOSITORY}:${IMAGE_TAG}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --output "type=image,name=${image},oci-mediatypes=false,push=true" \
+            --build-arg MODEL_REPO=ggml-org/SmolVLM2-500M-Video-Instruct-GGUF \
+            --build-arg MODEL_REVISION=ccd7aae53bcb1997355c2f094959e72b3642ce17 \
+            --build-arg MODEL_FILE=SmolVLM2-500M-Video-Instruct-Q8_0.gguf \
+            --build-arg MODEL_SHA256=6f67b8036b2469fcd71728702720c6b51aebd759b78137a8120733b4d66438bc \
+            --build-arg MMPROJ_FILE=mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf \
+            --build-arg MMPROJ_SHA256=921dc7e259f308e5b027111fa185efcbf33db13f6e35749ddf7f5cdb60ef520b \
+            -f Dockerfile .
+          media_type=$(aws ecr batch-get-image \
+            --repository-name "$VISION_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --query 'images[0].imageManifestMediaType' \
+            --output text)
+          if [ "$media_type" != "application/vnd.docker.distribution.manifest.v2+json" ]; then
+            echo "Unexpected ECR vision image manifest media type: $media_type" >&2
+            exit 1
+          fi
+
+      - name: Build and push ASR image
+        working-directory: inference
+        run: |
+          account_id=$(aws sts get-caller-identity --query Account --output text)
+          registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$registry"
+          image="${registry}/${ASR_REPOSITORY}:${IMAGE_TAG}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --output "type=image,name=${image},oci-mediatypes=false,push=true" \
+            --build-arg MODEL_REPO=ggml-org/Qwen3-ASR-0.6B-GGUF \
+            --build-arg MODEL_REVISION=b98bf4381df3b400b929dcaff0dc83b6dafe221b \
+            --build-arg MODEL_FILE=Qwen3-ASR-0.6B-Q8_0.gguf \
+            --build-arg MODEL_SHA256=05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d \
+            --build-arg MMPROJ_FILE=mmproj-Qwen3-ASR-0.6B-Q8_0.gguf \
+            --build-arg MMPROJ_SHA256=3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d \
+            --build-arg INSTALL_FFMPEG=true \
+            -f Dockerfile .
+          media_type=$(aws ecr batch-get-image \
+            --repository-name "$ASR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --query 'images[0].imageManifestMediaType' \
+            --output text)
+          if [ "$media_type" != "application/vnd.docker.distribution.manifest.v2+json" ]; then
+            echo "Unexpected ECR ASR image manifest media type: $media_type" >&2
+            exit 1
+          fi
+
+      - name: Apply vision and ASR functions
+        run: |
+          terraform apply -auto-approve -input=false -var="image_tag=${IMAGE_TAG}" \
+            -target=aws_lambda_function.vision \
+            -target=aws_lambda_function_url.vision \
+            -target=aws_lambda_permission.vision \
+            -target=aws_lambda_function.asr \
+            -target=aws_lambda_function_url.asr \
+            -target=aws_lambda_permission.asr
 
       - name: Terraform apply
         run: terraform apply -auto-approve -input=false -var="image_tag=${IMAGE_TAG}"

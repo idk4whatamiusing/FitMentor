@@ -5,8 +5,6 @@
 //! JSON mirror for older clients; reads prefer the rows and fall back to the
 //! blob for sessions that predate the table.
 
-use std::time::Duration;
-
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -357,12 +355,32 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .map_err(|_| coach_error())?
         .ok_or(ApiError::NotFound)?;
 
-    // Resolve attachments (ownership, PDF text) before quota is consumed;
-    // image/audio stay as presigned URLs for the inference adapter.
-    let resolved = if attachments.is_empty() {
+    // Extract attachment content (vision descriptions, transcripts, PDF
+    // text) before quota is consumed; the text model then reasons over it.
+    let context = if attachments.is_empty() {
         None
     } else {
-        Some(vision::resolve_attachments(&state, &auth_user.user_id, &attachments, message).await?)
+        let describe_prompt = if message.is_empty() {
+            "Describe this attached media in detail.".to_string()
+        } else {
+            format!("The user asks: {message}\nDescribe the attached image(s) in detail relevant to the question.")
+        };
+        match vision::attachment_context(
+            &state,
+            &auth_user.user_id,
+            &attachments,
+            message,
+            &describe_prompt,
+        )
+        .await
+        {
+            Ok(context) => Some(context),
+            Err(error) => {
+                let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
+                vision::delete_ai_keys(&state, &keys).await;
+                return Err(error);
+            }
+        }
     };
 
     let messages = dynamo_coach::messages(store, &row.user_id, session_id)
@@ -399,8 +417,8 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {
-        if let Some(resolved) = &resolved {
-            vision::delete_ai_keys(&state, &resolved.keys).await;
+        if let Some(context) = &context {
+            vision::delete_ai_keys(&state, &context.keys).await;
         }
         return Err(ApiError::BadRequest(format!(
             "Daily AI limit reached ({} / {}).",
@@ -421,46 +439,28 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         memory::render(&recall)
     );
     let recent = memory::recent_messages(&messages);
-    let effective_message = match &resolved {
-        Some(resolved) if !resolved.pdf_excerpt.is_empty() || !resolved.media.is_empty() => {
+    let effective_message = match &context {
+        Some(context) if !context.text.is_empty() => {
             let mut text = if message.is_empty() {
                 "Please look at the attached file.".to_string()
             } else {
                 message.to_string()
             };
-            if !resolved.media.is_empty() {
-                text.push_str("\n[Attached image/audio is provided with this conversation.]");
-            }
-            if !resolved.pdf_excerpt.is_empty() {
-                text.push_str("\n\n[Attached PDF excerpt]\n");
-                text.push_str(&resolved.pdf_excerpt);
-            }
+            text.push_str("\n\n[Attachment content]\n");
+            text.push_str(&context.text);
             text
         }
         _ => message.to_string(),
     };
-    let prompt_budget = if resolved.is_some() {
+    let prompt_budget = if context.is_some() {
         1100
     } else {
         PROMPT_MAX_CHARS
     };
     let prompt = chat_prompt_budget(&recent, &effective_message, prompt_budget);
-    let reply = match &resolved {
-        Some(resolved) => {
-            planner::call_ai_media(
-                &state,
-                &system,
-                &prompt,
-                320,
-                &resolved.media,
-                Duration::from_secs(300),
-            )
-            .await
-        }
-        None => planner::call_ai(&state, &system, &prompt, 320).await,
-    };
-    if let Some(resolved) = &resolved {
-        vision::delete_ai_keys(&state, &resolved.keys).await;
+    let reply = planner::call_ai(&state, &system, &prompt, 320).await;
+    if let Some(context) = &context {
+        vision::delete_ai_keys(&state, &context.keys).await;
     }
     let Some(reply) = reply else {
         return Err(ApiError::Internal(
