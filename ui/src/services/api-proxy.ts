@@ -124,6 +124,17 @@ export const proxyCoachSessions = createServerFn({ method: "GET" }).handler(asyn
   return (await res.json()) as Array<{ id: string; title: string; message_count: number }>;
 });
 
+export const proxyCoachQuota = createServerFn({ method: "GET" }).handler(async () => {
+  const session = await resolveSession();
+  if (!session) return null;
+  const res = await fetch(`${apiUrl()}/v1/coach/quota`, {
+    method: "GET",
+    headers: authHeaders(session.sub, session.email),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as { used: number; limit: number; tier: string };
+});
+
 export const proxyCoachSession = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { id: string })
   .handler(async ({ data }) => {

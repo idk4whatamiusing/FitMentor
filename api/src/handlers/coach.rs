@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
-use crate::dynamo::{user_partition, DynamoStore};
+use crate::dynamo::DynamoStore;
 use crate::dynamo_coach;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
@@ -398,31 +398,7 @@ pub async fn chat(
         .await
         .unwrap_or_default();
 
-    let user_id = dynamo_user::find_user(store, &auth_user.user_id)
-        .await
-        .map_err(|_| coach_error())?
-        .map(|(user, _)| user.id)
-        .ok_or(ApiError::Unauthorized)?;
-    let mut subscriptions: Vec<_> = store
-        .query(&user_partition("subscriptions", &user_id))
-        .await
-        .map_err(|_| coach_error())?
-        .into_iter()
-        .filter(|row| {
-            row.payload["user_id"].as_str() == Some(&user_id)
-                && matches!(row.payload["status"].as_str(), Some("active" | "past_due"))
-        })
-        .collect();
-    subscriptions.sort_by(|a, b| {
-        b.payload["updated_at"]
-            .as_str()
-            .cmp(&a.payload["updated_at"].as_str())
-    });
-    let tier = subscriptions
-        .first()
-        .and_then(|row| row.payload["tier"].as_str())
-        .unwrap_or("free")
-        .to_string();
+    let (user_id, tier) = quota::user_and_tier(store, &auth_user.user_id).await?;
 
     let quota = quota::check_and_consume_dynamo(store, &auth_user.user_id, &tier)
         .await

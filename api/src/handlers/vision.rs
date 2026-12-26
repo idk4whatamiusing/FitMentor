@@ -18,8 +18,6 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
-use crate::dynamo::user_partition;
-use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 use crate::handlers::{planner, quota};
 use crate::media::{self, MediaStore};
@@ -272,31 +270,7 @@ pub async fn attachment_context(
 }
 
 async fn user_tier(state: &AppState, auth_user_id: &str) -> Result<String, ApiError> {
-    let store = &state.dynamo;
-    let (user, _) = dynamo_user::find_user(store, auth_user_id)
-        .await
-        .map_err(|_| ApiError::Internal("coach storage failed".into()))?
-        .ok_or(ApiError::Unauthorized)?;
-    let mut subscriptions = store
-        .query(&user_partition("subscriptions", &user.id))
-        .await
-        .map_err(|_| ApiError::Internal("coach storage failed".into()))?
-        .into_iter()
-        .filter(|row| {
-            row.payload["user_id"].as_str() == Some(&user.id)
-                && matches!(row.payload["status"].as_str(), Some("active" | "past_due"))
-        })
-        .collect::<Vec<_>>();
-    subscriptions.sort_by(|a, b| {
-        b.payload["updated_at"]
-            .as_str()
-            .cmp(&a.payload["updated_at"].as_str())
-    });
-    Ok(subscriptions
-        .first()
-        .and_then(|row| row.payload["tier"].as_str())
-        .unwrap_or("free")
-        .to_string())
+    quota::tier_for_user(&state.dynamo, auth_user_id).await
 }
 
 /// POST /v1/ai/uploads — issue a presigned PUT URL for a transient AI file.

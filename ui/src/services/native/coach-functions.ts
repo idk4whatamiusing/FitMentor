@@ -29,7 +29,9 @@ async function ensureSession(sessionId?: string): Promise<string> {
   return dashboardSessionId;
 }
 
-export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: string; sessionId?: string }> {
+export async function askCoach(opts: {
+  data: ChatInput;
+}): Promise<{ reply: string; sessionId?: string; used?: number; limit?: number }> {
   const lastUser = [...opts.data.messages]
     .reverse()
     .find((message) => message.role === "user");
@@ -40,7 +42,7 @@ export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: stri
   let sessionId = await ensureSession(opts.data.session_id);
 
   const send = (id: string) =>
-    request<{ reply: string }>("/v1/coach/chat", {
+    request<{ reply: string; used?: number; limit?: number }>("/v1/coach/chat", {
       method: "POST",
       body: JSON.stringify({ session_id: id, message, attachments }),
       signal: AbortSignal.timeout(320_000),
@@ -48,14 +50,24 @@ export async function askCoach(opts: { data: ChatInput }): Promise<{ reply: stri
 
   try {
     const result = await send(sessionId);
-    return { reply: result.reply, sessionId };
+    return {
+      reply: result.reply,
+      sessionId,
+      ...(typeof result.used === "number" ? { used: result.used } : {}),
+      ...(typeof result.limit === "number" ? { limit: result.limit } : {}),
+    };
   } catch (error) {
     // A cached dashboard session can belong to a signed-out user.
     if (error instanceof ApiError && error.status === 404 && !opts.data.session_id) {
       dashboardSessionId = null;
       sessionId = await ensureSession();
       const result = await send(sessionId);
-      return { reply: result.reply, sessionId };
+      return {
+      reply: result.reply,
+      sessionId,
+      ...(typeof result.used === "number" ? { used: result.used } : {}),
+      ...(typeof result.limit === "number" ? { limit: result.limit } : {}),
+    };
     }
     throw error;
   }

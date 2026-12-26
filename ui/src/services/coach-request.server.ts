@@ -17,7 +17,7 @@ type CoachDependencies = {
 export async function requestCoachReply(
   input: CoachInput,
   dependencies: CoachDependencies,
-): Promise<{ reply: string; sessionId?: string }> {
+): Promise<{ reply: string; sessionId?: string; used?: number; limit?: number }> {
   const session = await dependencies.resolveSession();
   if (!session?.sub) throw new Error("Sign in to use the coach.");
 
@@ -69,9 +69,8 @@ export async function requestCoachReply(
   );
   if (response.status === 404) throw new Error("Chat not found.");
   if (response.status === 401) throw new Error("Sign in again to use the coach.");
-  const data: { reply?: string; error?: { message?: string } } = await response
-    .json()
-    .catch(() => ({}));
+  const data: { reply?: string; used?: number; limit?: number; error?: { message?: string } } =
+    await response.json().catch(() => ({}));
   if (
     response.status === 400 &&
     /^Daily AI limit reached \(\d+ \/ \d+\)\.$/.test(data.error?.message ?? "")
@@ -81,5 +80,10 @@ export async function requestCoachReply(
   if (!response.ok || typeof data.reply !== "string") {
     throw new Error("Coach is unavailable right now. Try again.");
   }
-  return { reply: data.reply, sessionId };
+  return {
+    reply: data.reply,
+    sessionId,
+    ...(typeof data.used === "number" ? { used: data.used } : {}),
+    ...(typeof data.limit === "number" ? { limit: data.limit } : {}),
+  };
 }

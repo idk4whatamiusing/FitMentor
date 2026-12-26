@@ -11,7 +11,7 @@ export type CoachStreamInput = {
 export async function askCoachStream(
   input: CoachStreamInput,
   onDelta: (delta: string) => void,
-): Promise<{ reply: string }> {
+): Promise<{ reply: string; used?: number; limit?: number }> {
   const res = await fetch("/api/coach-stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -32,6 +32,6 @@ export async function askCoachStream(
     if (res.status === 401) throw coded("Sign in again to use the coach.");
     throw coded(message || "Coach is unavailable right now. Try again.");
   }
-  const { reply } = await consumeCoachStream(res.body, onDelta);
-  return { reply };
+  const { reply, used, limit } = await consumeCoachStream(res.body, onDelta);
+  return { reply, used, limit };
 }

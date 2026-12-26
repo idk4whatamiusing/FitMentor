@@ -23,6 +23,7 @@ import type { ShareCard } from "@/utils/community";
 import {
   proxyCoachSessions,
   proxyCoachSession,
+  proxyCoachQuota,
   proxyCreateCoachSession,
   proxyDeleteCoachSession,
   proxyRenameCoachSession,
@@ -33,6 +34,7 @@ import { uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
+import { getPlanName, type PlanTier } from "@/utils/subscription";
 
 export const Route = createFileRoute("/coach")({
   head: () => ({ meta: [{ title: "Coach — FitMentor" }] }),
@@ -40,6 +42,8 @@ export const Route = createFileRoute("/coach")({
 });
 
 type Msg = { role: "user" | "assistant"; content: string };
+
+type QuotaInfo = { used: number; limit: number; tier?: string };
 
 type SessionListItem = {
   id: string;
@@ -55,6 +59,14 @@ const STARTERS = [
   "Is my workout plan good?",
 ];
 
+const COACH_TIPS = [
+  "Sleep is a training day too: 7–9 hours protects tomorrow's workout quality.",
+  "Anchor protein at every meal — dal, eggs, paneer, soya or chicken — instead of one big serving.",
+  "Leave 1–2 reps in reserve on most sets; progress when form stays clean.",
+  "A 10-minute walk after meals blunts glucose spikes and adds up fast.",
+  "Keep lights low and screens away for the last 30 minutes before bed.",
+];
+
 function Coach() {
   const ask = useServerFn(askCoach);
   const genTitle = useServerFn(generateChatTitle);
@@ -63,6 +75,7 @@ function Coach() {
   const [loading, setLoading] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
@@ -91,6 +104,20 @@ function Coach() {
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
+
+  useEffect(() => {
+    let active = true;
+    proxyCoachQuota()
+      .then((data) => {
+        if (active && data && typeof data.used === "number" && typeof data.limit === "number") {
+          setQuota(data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeId && sessions.length > 0) {
@@ -243,7 +270,10 @@ function Coach() {
     setInput("");
     setLoading(true);
 
-    const finishReply = (replyText: string) => {
+    const finishReply = (replyText: string, meta?: { used?: number; limit?: number }) => {
+      if (typeof meta?.used === "number" && typeof meta?.limit === "number") {
+        setQuota((prev) => ({ used: meta.used as number, limit: meta.limit as number, tier: prev?.tier }));
+      }
       setAttachments([]);
       setMessages((prev) => {
         const copy = [...prev];
@@ -273,7 +303,7 @@ function Coach() {
           });
         },
       );
-      finishReply(res.reply);
+      finishReply(res.reply, { used: res.used, limit: res.limit });
     } catch (e) {
       if (streamedText) {
         toast.error("Reply stream interrupted — showing the partial answer.");
@@ -288,7 +318,7 @@ function Coach() {
               attachments,
             },
           });
-          finishReply(res.reply);
+          finishReply(res.reply, { used: res.used, limit: res.limit });
         } catch (fallbackError) {
           setMessages(newMsgs);
           const msg =
@@ -323,6 +353,88 @@ function Coach() {
       toast.error("Could not rename");
     }
   }
+
+  const quotaPct =
+    quota && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
+  const totalMessages = sessions.reduce((n, s) => n + s.messageCount, 0);
+  const tipOfDay = COACH_TIPS[Math.floor(Date.now() / 86_400_000) % COACH_TIPS.length];
+
+  const sidebarInfo = (
+    <div className="space-y-4">
+      <section aria-label="AI usage today" className="rounded-2xl border border-border bg-background p-4">
+        <div className="flex items-center justify-between">
+          <p className="label-micro text-muted-foreground">AI usage today</p>
+          {quota?.tier ? (
+            <span className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+              {getPlanName(quota.tier as PlanTier)}
+            </span>
+          ) : null}
+        </div>
+        {quota ? (
+          <>
+            <p className="mt-2 text-2xl font-semibold">
+              {quota.used}
+              <span className="text-sm font-normal text-muted-foreground"> / {quota.limit} used</span>
+            </p>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-secondary">
+              <div
+                className={`h-full rounded-full transition-all ${quotaPct >= 90 ? "bg-red-500" : "bg-orange"}`}
+                style={{ width: `${quotaPct}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {quotaPct >= 100
+                ? "Limit reached — resets at midnight UTC"
+                : `${Math.max(0, quota.limit - quota.used)} left · resets midnight UTC`}
+            </p>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-muted-foreground">Usage unavailable right now.</p>
+        )}
+        <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-center">
+          <div>
+            <p className="text-base font-semibold">{sessions.length}</p>
+            <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Chats</p>
+          </div>
+          <div>
+            <p className="text-base font-semibold">{totalMessages}</p>
+            <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Messages</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="What your coach knows" className="rounded-2xl border border-border bg-background p-4">
+        <p className="text-sm font-semibold">Your coach knows</p>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
+          <li>Your goal, diet, budget and training place</li>
+          <li>Your recent workouts and meal logs</li>
+          <li>Facts you mention — injuries, equipment, schedule</li>
+        </ul>
+      </section>
+
+      <section aria-label="Try asking" className="rounded-2xl border border-border bg-background p-4">
+        <p className="text-sm font-semibold">Try asking</p>
+        <div className="mt-2 grid gap-2">
+          {STARTERS.map((starter) => (
+            <button
+              key={starter}
+              type="button"
+              disabled={loading}
+              onClick={() => void send(starter)}
+              className="rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-orange hover:bg-orange/5 disabled:opacity-50"
+            >
+              {starter}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section aria-label="Tip of the day" className="rounded-2xl border border-border bg-background p-4">
+        <p className="label-micro text-muted-foreground">Tip of the day</p>
+        <p className="mt-2 text-sm leading-relaxed">{tipOfDay}</p>
+      </section>
+    </div>
+  );
 
   const sessionList = (
     <div className="space-y-1">
@@ -399,7 +511,10 @@ function Coach() {
                     <History className="h-4 w-4" /> Recents
                   </SheetTitle>
                 </SheetHeader>
-                <div className="p-4">{sessionList}</div>
+                <div className="space-y-4 p-4">
+                  {sidebarInfo}
+                  {sessionList}
+                </div>
               </SheetContent>
             </Sheet>
             <button
@@ -413,8 +528,13 @@ function Coach() {
 
         <div className="mt-8 grid gap-4 pb-4 lg:grid-cols-[0.28fr_0.72fr]">
           <aside className="hidden rounded-[1.75rem] border border-border bg-card p-4 lg:block">
-            <SectionLabel className="px-2">Conversations</SectionLabel>
-            <div className="mt-4">{sessionList}</div>
+            <div className="space-y-5">
+              {sidebarInfo}
+              <div>
+                <SectionLabel className="px-2">Conversations</SectionLabel>
+                <div className="mt-4">{sessionList}</div>
+              </div>
+            </div>
           </aside>
 
           <section className="flex min-h-[540px] flex-col overflow-hidden rounded-[2rem] border border-border bg-card">

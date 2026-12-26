@@ -88,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/coach/log", post(coach::log))
         .route("/v1/coach/context", post(coach::context))
         .route("/v1/coach/chat", post(coach::chat))
+        .route("/v1/coach/quota", get(quota::peek))
         // community
         .route("/v1/community/graphql", post(community::graphql))
         .route("/v1/internal/media/cleanup", post(media::cleanup))

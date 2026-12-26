@@ -51,6 +51,14 @@ export async function proxyCoachSessions(): Promise<CoachSessionRow[]> {
   return Array.isArray(body) ? body : [];
 }
 
+export async function proxyCoachQuota(): Promise<{
+  used: number;
+  limit: number;
+  tier: string;
+} | null> {
+  return requestOrNull<{ used: number; limit: number; tier: string }>("/v1/coach/quota");
+}
+
 export async function proxyCoachSession(opts: { data: { id: string } }) {
   return requestOrNull<Record<string, unknown>>(
     `/v1/coach/sessions/${encodeURIComponent(opts.data.id)}`,
