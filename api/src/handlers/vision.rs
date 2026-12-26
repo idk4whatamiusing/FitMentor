@@ -265,9 +265,19 @@ pub async fn attachment_context(
         sections.push(format!("[PDF excerpt]\n{}", resolved.pdf_excerpt));
     }
     let text = truncated(&sections.join("\n\n"), 6000);
+    let transcript = audio_sections
+        .iter()
+        .map(|section| {
+            section
+                .split_once("] ")
+                .map(|(_, rest)| rest)
+                .unwrap_or(section.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(AttachmentContext {
         text,
-        transcript: audio_sections.join("\n"),
+        transcript,
         keys: resolved.keys,
     })
 }
