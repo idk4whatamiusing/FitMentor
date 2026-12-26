@@ -10,8 +10,10 @@ import {
   Loader2,
   MessageSquare,
   Mic,
+  Pause,
   Paperclip,
   Pencil,
+  Play,
   Plus,
   Share2,
   Sparkles,
@@ -81,6 +83,79 @@ function formatDuration(seconds?: number): string | undefined {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+/** Minimal voice-note player that sits directly on the bubble background. */
+function VoicePlayer({ src, label }: { src: string; label: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
+
+  const toggle = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (playing) {
+      audio.pause();
+    } else {
+      void audio.play().catch(() => undefined);
+    }
+  };
+
+  const seek = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const audio = audioRef.current;
+    const next = Number(event.target.value);
+    if (audio) audio.currentTime = next;
+    setCurrent(next);
+  };
+
+  const pct = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
+
+  return (
+    <div className="flex items-center gap-2.5">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={playing ? `Pause ${label}` : `Play ${label}`}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105"
+      >
+        {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={duration || 0}
+        step={0.1}
+        value={current}
+        onChange={seek}
+        aria-label="Seek voice note"
+        className="h-1 w-36 cursor-pointer appearance-none rounded-full sm:w-44 [&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-orange [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-orange"
+        style={{
+          background: `linear-gradient(to right, #f97316 ${pct}%, rgba(127,127,127,0.35) ${pct}%)`,
+        }}
+      />
+      <span className="text-[11px] tabular-nums opacity-80">
+        {formatClock(current)} / {formatClock(duration)}
+      </span>
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+    </div>
+  );
 }
 
 type QuotaInfo = { used: number; limit: number; tier?: string };
@@ -724,9 +799,7 @@ function Coach() {
                                     className="max-h-64 w-auto rounded-xl"
                                   />
                                 ) : att.kind === "audio" && att.previewUrl ? (
-                                  <div key={ai} className="rounded-full bg-background px-2 py-1">
-                                    <audio controls src={att.previewUrl} className="h-9 w-56 max-w-full" />
-                                  </div>
+                                  <VoicePlayer key={ai} src={att.previewUrl} label={att.label} />
                                 ) : (
                                   <div
                                     key={ai}
