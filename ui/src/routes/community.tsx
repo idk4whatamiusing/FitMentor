@@ -1,9 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Ban,
   Bell,
+  Dumbbell,
   Flag,
+  Flame,
+  Hash,
   Heart,
   Home,
   Loader,
@@ -18,6 +21,7 @@ import {
   TrendingUp,
   User,
   Users,
+  UtensilsCrossed,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,6 +37,10 @@ import type {
   UploadedMedia,
 } from "@/utils/community";
 import { useAuth } from "@/utils/oauth";
+import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
+import { computeStreak, last7, mergeServerLogs } from "@/utils/habits";
+import { fetchLogRange } from "@/services/sync";
+import { EXERCISE_LIBRARY } from "@/utils/workouts";
 
 export const Route = createFileRoute("/community")({
   head: () => ({ meta: [{ title: "Community — FitMentor" }] }),
@@ -84,6 +92,10 @@ function CommunityPage() {
   const [myPostsList, setMyPostsList] = useState<CommunityPostView[]>([]);
   const [likedPostsList, setLikedPostsList] = useState<CommunityPostView[]>([]);
   const [myStats, setMyStats] = useState<{ posts: number; likes: number; replies: number } | null>(
+    null,
+  );
+  const { profile } = useProfile();
+  const [weekStats, setWeekStats] = useState<{ workouts: number; loggedDays: number; streak: number } | null>(
     null,
   );
   const [newPost, setNewPost] = useState("");
@@ -158,6 +170,34 @@ function CommunityPage() {
   useEffect(() => {
     void loadMine(false);
   }, [loadMine]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const compute = () => {
+        const week = last7();
+        setWeekStats({
+          workouts: week.filter((l) => l.workoutDone).length,
+          loggedDays: week.filter((l) => l.workoutDone || l.water >= 6 || l.proteinG > 0).length,
+          streak: computeStreak(),
+        });
+      };
+      try {
+        const to = new Date();
+        const from = new Date(to);
+        from.setDate(to.getDate() - 6);
+        const fmt = (d: Date) => d.toISOString().slice(0, 10);
+        const remote = await fetchLogRange({ data: { from: fmt(from), to: fmt(to) } });
+        if (remote.length) mergeServerLogs(remote);
+      } catch {
+        // fall back to locally cached logs below
+      }
+      if (active) compute();
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectTab = (next: "feed" | "mine" | "liked") => {
     setTab(next);
@@ -352,16 +392,18 @@ function CommunityPage() {
     setResharing(null);
   };
 
-  const handleSearch = async () => {
-    if (!searchQuery.trim()) {
+  const handleSearch = async (override?: string) => {
+    const q = (override ?? searchQuery).trim();
+    if (!q) {
       setSearchResults([]);
       setIsSearching(false);
       return;
     }
+    setSearchQuery(q);
     setIsSearching(true);
     try {
       const { community } = await import("@/utils/community");
-      const data = await community.search(searchQuery.trim());
+      const data = await community.search(q);
       setSearchResults(data.search.map(toCommunityView));
     } catch {
       setSearchResults([]);
@@ -449,6 +491,29 @@ function CommunityPage() {
   const scrollToPost = (id: string) => {
     document.getElementById(`post-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
+  const scoreOf = (p: CommunityPostView) => p.likes * 2 + p.replyCount * 3 + p.reshareCount * 5;
+  const topPost =
+    posts
+      .filter((p) => !p.parentId && p.timestamp >= nowMs - 7 * 86_400_000)
+      .sort((a, b) => scoreOf(b) - scoreOf(a))[0] ?? null;
+  const communityStats = {
+    posts: posts.filter((p) => !p.parentId).length,
+    likes: posts.reduce((n, p) => n + p.likes, 0),
+    replies: posts.reduce((n, p) => n + p.replyCount, 0),
+  };
+  const topics = (() => {
+    const counts = new Map<string, number>();
+    for (const p of posts) {
+      if (p.parentId) continue;
+      for (const match of p.text.matchAll(/#[\p{L}\p{N}_]+/gu)) {
+        const tag = match[0].toLowerCase();
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  })();
+  const exerciseCue = EXERCISE_LIBRARY[Math.floor(nowMs / 86_400_000) % EXERCISE_LIBRARY.length];
+  const targets = profile ? calcTargets(profile) : null;
   const focusComposer = () => {
     if (tab !== "feed") selectTab("feed");
     setTimeout(() => {
@@ -522,6 +587,13 @@ function CommunityPage() {
                     <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Replies</p>
                   </div>
                 </div>
+                {profile && targets ? (
+                  <p className="mt-3 flex items-center gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground">
+                    <Flame className="h-3.5 w-3.5 shrink-0 text-orange" />
+                    {GOAL_LABEL[profile.goal]} · {targets.protein}g protein/day
+                    {weekStats ? ` · ${weekStats.streak}-day streak` : ""}
+                  </p>
+                ) : null}
               </section>
 
               <nav aria-label="Community views" className="space-y-1 rounded-2xl border border-border bg-card p-2">
@@ -544,6 +616,63 @@ function CommunityPage() {
                   <Search className="h-4 w-4 shrink-0" /> Search
                 </button>
               </div>
+
+              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your week">
+                <p className="label-micro text-muted-foreground">Your week</p>
+                {weekStats ? (
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                    <div>
+                      <p className="text-base font-semibold">{weekStats.workouts}</p>
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Workouts</p>
+                    </div>
+                    <div>
+                      <p className="text-base font-semibold">{weekStats.loggedDays}/7</p>
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Days logged</p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Log a workout to see your week here.
+                  </p>
+                )}
+              </section>
+
+              <nav className="space-y-1 rounded-2xl border border-border bg-card p-2" aria-label="Quick links">
+                <Link to="/train" className={navClass(false)}>
+                  <Dumbbell className="h-4 w-4 shrink-0" /> Today's workout
+                </Link>
+                <Link to="/food" className={navClass(false)}>
+                  <UtensilsCrossed className="h-4 w-4 shrink-0" /> Meal plan
+                </Link>
+                <Link to="/coach" className={navClass(false)}>
+                  <MessageCircle className="h-4 w-4 shrink-0" /> Ask coach
+                </Link>
+              </nav>
+
+              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Trending topics">
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <Hash className="h-4 w-4 text-orange" /> Trending topics
+                </p>
+                {topics.length > 0 ? (
+                  <div className="mt-2 space-y-1">
+                    {topics.map(([tag, count]) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => void handleSearch(tag)}
+                        className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-secondary"
+                      >
+                        <span className="text-sm font-medium text-orange">{tag}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {count} {count === 1 ? "post" : "posts"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">No hashtags in recent posts yet.</p>
+                )}
+              </section>
             </div>
           </aside>
 
@@ -638,7 +767,7 @@ function CommunityPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSearch();
+                  if (e.key === "Enter") void handleSearch();
                   if (e.key === "Escape") {
                     setSearchQuery("");
                     setSearchResults([]);
@@ -649,7 +778,7 @@ function CommunityPage() {
               />
             </div>
             <button
-              onClick={handleSearch}
+              onClick={() => void handleSearch()}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground text-background"
               aria-label="Search"
             >
@@ -981,6 +1110,49 @@ function CommunityPage() {
 
         <aside className="hidden lg:block">
           <div className="sticky top-6 space-y-4">
+            {topPost ? (
+              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Top post this week">
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <Flame className="h-4 w-4 text-orange" /> Top post this week
+                </p>
+                <div className="mt-3 flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                    {(topPost.author[0] ?? "U").toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold">{topPost.author}</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      {new Date(topPost.timestamp).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </span>
+                  </span>
+                </div>
+                <p className="mt-2 line-clamp-3 text-sm leading-relaxed">
+                  {topPost.text || "Media post"}
+                </p>
+                <p className="mt-2 flex items-center gap-4 text-[11px] text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <Heart className="h-3 w-3" /> {topPost.likes}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <MessageCircle className="h-3 w-3" /> {topPost.replyCount}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Repeat2 className="h-3 w-3" /> {topPost.reshareCount}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => scrollToPost(topPost.id)}
+                  className="mt-3 w-full rounded-full bg-foreground py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-85"
+                >
+                  View post
+                </button>
+              </section>
+            ) : null}
+
             <section className="rounded-2xl border border-border bg-card p-4" aria-label="What's happening today">
               <p className="flex items-center gap-2 text-sm font-semibold">
                 <TrendingUp className="h-4 w-4 text-orange" /> What's happening today
@@ -1053,6 +1225,43 @@ function CommunityPage() {
               ) : (
                 <p className="mt-2 text-sm text-muted-foreground">No activity yet.</p>
               )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Community stats">
+              <p className="label-micro text-muted-foreground">Community</p>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <p className="text-base font-semibold">{communityStats.posts}</p>
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Recent posts</p>
+                </div>
+                <div>
+                  <p className="text-base font-semibold">{communityStats.likes}</p>
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Likes</p>
+                </div>
+                <div>
+                  <p className="text-base font-semibold">{communityStats.replies}</p>
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Replies</p>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Exercise cue of the day">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Dumbbell className="h-4 w-4 text-orange" /> Exercise cue of the day
+              </p>
+              <Link
+                to="/exercise/$name"
+                params={{ name: exerciseCue.name }}
+                className="-mx-2 mt-1 block rounded-xl px-2 py-2 transition-colors hover:bg-secondary"
+              >
+                <p className="truncate text-sm font-semibold">{exerciseCue.name}</p>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                  <span className="font-medium text-foreground">Tip:</span> {exerciseCue.tips}
+                </p>
+                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">Watch:</span> {exerciseCue.mistakes}
+                </p>
+              </Link>
             </section>
           </div>
         </aside>
