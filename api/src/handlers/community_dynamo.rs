@@ -9,7 +9,7 @@
 
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -898,11 +898,37 @@ pub async fn execute(
             }
             newest(&mut selected);
             selected.truncate(limit(vars));
-            Ok(json!({"notifications": selected.iter().map(|r| {
-                let p = &r.payload;
-                json!({"id":s(p,"id"),"actor_id":s(p,"actor_id"),"post_id":p.get("post_id"),
-                    "type":s(p,"type"),"read":n(p,"read") != 0,"created_at":s(p,"created_at")})
-            }).collect::<Vec<_>>() }))
+            let mut names: HashMap<String, String> = HashMap::new();
+            let mut notifications = Vec::with_capacity(selected.len());
+            for row in &selected {
+                let p = &row.payload;
+                let actor_id = s(p, "actor_id");
+                let actor_name = if actor_id.is_empty() {
+                    "User".to_string()
+                } else if let Some(name) = names.get(actor_id) {
+                    name.clone()
+                } else {
+                    let name = dynamo_user::find_user(store, actor_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|(user, _)| user.name)
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or_else(|| "User".to_string());
+                    names.insert(actor_id.to_string(), name.clone());
+                    name
+                };
+                notifications.push(json!({
+                    "id": s(p, "id"),
+                    "actor_id": actor_id,
+                    "actor_name": actor_name,
+                    "post_id": p.get("post_id"),
+                    "type": s(p, "type"),
+                    "read": n(p, "read") != 0,
+                    "created_at": s(p, "created_at"),
+                }));
+            }
+            Ok(json!({"notifications": notifications}))
         }
         "markNotificationsRead" | "markAllNotificationsRead" => {
             let partition = notifications_partition(user_id);

@@ -61,6 +61,7 @@ export interface CommunityPost {
 export interface CommunityNotification {
   id: string;
   actor_id: string;
+  actor_name?: string;
   post_id: string;
   type: string;
   read: boolean;

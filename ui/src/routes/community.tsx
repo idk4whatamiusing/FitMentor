@@ -96,6 +96,7 @@ function CommunityPage() {
   const [isSearching, setIsSearching] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<CommunityNotification[]>([]);
+  const [notifLoading, setNotifLoading] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [resharing, setResharing] = useState<string | null>(null);
@@ -182,6 +183,7 @@ function CommunityPage() {
   }, [loadFeed]);
 
   const loadNotifications = async () => {
+    setNotifLoading(true);
     try {
       const { community } = await import("@/utils/community");
       const [notifData, countData] = await Promise.all([
@@ -192,8 +194,26 @@ function CommunityPage() {
       setUnreadCount(countData.unreadNotificationCount);
     } catch {
       // ignore
+    } finally {
+      setNotifLoading(false);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { community } = await import("@/utils/community");
+        const countData = await community.unreadNotificationCount();
+        if (active) setUnreadCount(countData.unreadNotificationCount);
+      } catch {
+        // badge stays at 0 on transient errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const attachFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -547,19 +567,48 @@ function CommunityPage() {
             aria-label="Community feed"
           >
           {showNotifications ? (
-            <div className="mt-5 rounded-2xl border border-border bg-background p-4">
+            <div className="mb-4 rounded-2xl border border-border bg-background p-4">
               <div className="flex items-center justify-between">
-                <p className="label-micro text-muted-foreground">Notifications</p>
-                {unreadCount > 0 ? (
-                  <button onClick={markAllRead} className="text-[10px] text-orange hover:underline">
-                    Mark all read
+                <p className="text-sm font-semibold">Notifications</p>
+                <div className="flex items-center gap-2">
+                  {unreadCount > 0 ? (
+                    <button
+                      onClick={markAllRead}
+                      className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-orange transition-colors hover:border-orange"
+                    >
+                      Mark all read
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setShowNotifications(false)}
+                    aria-label="Close notifications"
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" />
                   </button>
-                ) : null}
+                </div>
               </div>
-              {notifications.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">Nothing yet.</p>
-              ) : null}
-              <div className="mt-2 space-y-1">
+              {notifLoading ? (
+                <p
+                  role="status"
+                  className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
+                >
+                  <Loader className="h-4 w-4 animate-spin text-orange" />
+                  Loading notifications…
+                </p>
+              ) : notifications.length === 0 ? (
+                <div className="py-8 text-center">
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-secondary">
+                    <Bell className="h-5 w-5 text-muted-foreground" />
+                  </div>
+                  <p className="mt-3 text-sm font-medium">No notifications yet</p>
+                  <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
+                    When someone likes, replies to, or reshares your post, it will show up here.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-2 space-y-1">
                 {notifications.slice(0, 10).map((n) => (
                   <div
                     key={n.id}
@@ -579,9 +628,7 @@ function CommunityPage() {
                     </span>
                     <span className="text-muted-foreground">
                       <span className="font-semibold text-foreground">
-                        {String(n.actor_id ?? "")
-                          .split(":")
-                          .pop()}
+                        {n.actor_name || String(n.actor_id ?? "").split(":").pop()}
                       </span>{" "}
                       {n.type === "like"
                         ? "liked your post"
@@ -591,7 +638,8 @@ function CommunityPage() {
                     </span>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           ) : null}
 
