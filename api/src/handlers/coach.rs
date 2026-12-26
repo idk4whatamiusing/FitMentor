@@ -5,10 +5,16 @@
 //! JSON mirror for older clients; reads prefer the rows and fall back to the
 //! blob for sessions that predate the table.
 
+use std::pin::Pin;
+use std::time::Duration;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
+use bytes::Bytes as ByteBytes;
+use futures_util::{Stream, StreamExt};
 use serde_json::{json, Value};
 
 use crate::app::AppState;
@@ -329,7 +335,11 @@ fn chat_prompt_budget(messages: &[Value], message: &str, prompt_max_chars: usize
 }
 
 /// POST /v1/coach/chat — mobile chat turn (quota + self-hosted inference + memory).
-pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
+pub async fn chat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response<axum::body::Body>, ApiError> {
     let auth_user = auth::require_user(&headers, &state.config)?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
@@ -342,6 +352,7 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     let attachments = vision::attachments_from_value(
         body.get("attachments").unwrap_or(&Value::Array(Vec::new())),
     )?;
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     if session_id.is_empty() || (message.is_empty() && attachments.is_empty()) {
         return Err(ApiError::BadRequest("missing session_id or message".into()));
     }
@@ -458,6 +469,88 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         PROMPT_MAX_CHARS
     };
     let prompt = chat_prompt_budget(&recent, &effective_message, prompt_budget);
+
+    let stored_message = if message.is_empty() {
+        "[sent an attachment]".to_string()
+    } else {
+        message.to_string()
+    };
+    let title = if row.title == "New Chat" {
+        let from_message: String = message.chars().take(40).collect();
+        if from_message.is_empty() {
+            "Attachment".to_string()
+        } else {
+            from_message
+        }
+    } else {
+        row.title.clone()
+    };
+
+    if stream {
+        // Open the upstream stream first: if the worker cannot stream
+        // (e.g. an older adapter answering buffered JSON), fail before
+        // persisting anything so clients can safely fall back to buffered.
+        let Some(upstream) =
+            planner::call_ai_stream(&state, &system, &prompt, 320, Duration::from_secs(300)).await
+        else {
+            if let Some(context) = &context {
+                vision::delete_ai_keys(&state, &context.keys).await;
+            }
+            return Err(ApiError::Internal(
+                "AI is unavailable right now. Please try again.".into(),
+            ));
+        };
+        // Persist the user turn up front so the conversation survives a
+        // disconnected stream; the assistant turn is saved on completion
+        // inside the stream state machine below.
+        insert_messages(
+            &state,
+            session_id,
+            &auth_user.user_id,
+            &[("user".to_string(), stored_message.clone())],
+        )
+        .await?;
+        let mut mirrored_early = messages.clone();
+        mirrored_early.push(json!({ "role": "user", "content": stored_message }));
+        if let Ok(encoded_early) = serde_json::to_string(&mirrored_early) {
+            let _ = dynamo_coach::update_session(
+                store,
+                &auth_user.user_id,
+                session_id,
+                Some(&title),
+                Some(&encoded_early),
+            )
+            .await;
+        }
+        if let Some(context) = &context {
+            vision::delete_ai_keys(&state, &context.keys).await;
+        }
+        let stream_state = CoachStreamState {
+            inner: Box::pin(upstream.bytes_stream()),
+            buffer: String::new(),
+            full: String::new(),
+            pending_done: false,
+            finished: false,
+            state: state.clone(),
+            session_id: session_id.to_string(),
+            auth_user_id: auth_user.user_id.clone(),
+            base_messages: messages.clone(),
+            stored_message,
+            title,
+            used: quota.used,
+            limit: quota.limit,
+        };
+        let stream = futures_util::stream::unfold(stream_state, coach_stream_step);
+        let mut response = Response::new(axum::body::Body::from_stream(stream));
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+        return Ok(response);
+    }
+
     let reply = planner::call_ai(&state, &system, &prompt, 320).await;
     if let Some(context) = &context {
         vision::delete_ai_keys(&state, &context.keys).await;
@@ -468,11 +561,6 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         ));
     };
 
-    let stored_message = if message.is_empty() {
-        "[sent an attachment]".to_string()
-    } else {
-        message.to_string()
-    };
     let items = vec![
         ("user".to_string(), stored_message.clone()),
         ("assistant".to_string(), reply.clone()),
@@ -485,16 +573,6 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     mirrored.push(json!({ "role": "assistant", "content": reply }));
     let encoded = serde_json::to_string(&mirrored)
         .map_err(|error| ApiError::Internal(format!("Could not save chat: {error}")))?;
-    let title = if row.title == "New Chat" {
-        let from_message: String = message.chars().take(40).collect();
-        if from_message.is_empty() {
-            "Attachment".to_string()
-        } else {
-            from_message
-        }
-    } else {
-        row.title.clone()
-    };
 
     dynamo_coach::update_session(
         store,
@@ -511,17 +589,189 @@ pub async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         "reply": reply,
         "used": quota.used,
         "limit": quota.limit,
-    })))
+    }))
+    .into_response())
+}
+
+/// Pull complete `data:` delta lines out of the upstream SSE buffer,
+/// leaving any partial trailing line for the next chunk.
+fn drain_sse_deltas(buffer: &mut String) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Some(pos) = buffer.find('\n') {
+        let line: String = buffer.drain(..=pos).collect();
+        let line = line.trim();
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(data) {
+            if let Some(text) = value
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+            {
+                out.push(text.to_string());
+            }
+        }
+    }
+    out
+}
+
+struct CoachStreamState {
+    inner: Pin<Box<dyn Stream<Item = Result<ByteBytes, reqwest::Error>> + Send>>,
+    buffer: String,
+    full: String,
+    pending_done: bool,
+    finished: bool,
+    state: AppState,
+    session_id: String,
+    auth_user_id: String,
+    base_messages: Vec<Value>,
+    stored_message: String,
+    title: String,
+    used: i64,
+    limit: i64,
+}
+
+impl CoachStreamState {
+    fn event_bytes(value: &Value) -> ByteBytes {
+        ByteBytes::from(format!("data: {value}\n\n"))
+    }
+}
+
+async fn persist_streamed_reply(
+    state: &AppState,
+    session_id: &str,
+    auth_user_id: &str,
+    base_messages: &[Value],
+    stored_message: &str,
+    title: &str,
+    reply: &str,
+) {
+    let items = vec![("assistant".to_string(), reply.to_string())];
+    if insert_messages(state, session_id, auth_user_id, &items)
+        .await
+        .is_err()
+    {
+        tracing::error!("streamed coach reply could not be saved");
+        return;
+    }
+    let mut mirrored = base_messages.to_vec();
+    mirrored.push(json!({ "role": "user", "content": stored_message }));
+    mirrored.push(json!({ "role": "assistant", "content": reply }));
+    if let Ok(encoded) = serde_json::to_string(&mirrored) {
+        let _ = dynamo_coach::update_session(
+            &state.dynamo,
+            auth_user_id,
+            session_id,
+            Some(title),
+            Some(&encoded),
+        )
+        .await;
+    }
+}
+
+async fn coach_stream_step(
+    mut st: CoachStreamState,
+) -> Option<(Result<ByteBytes, std::io::Error>, CoachStreamState)> {
+    if st.finished {
+        return None;
+    }
+    if st.pending_done {
+        st.pending_done = false;
+        st.finished = true;
+        persist_streamed_reply(
+            &st.state,
+            &st.session_id,
+            &st.auth_user_id,
+            &st.base_messages,
+            &st.stored_message,
+            &st.title,
+            &st.full,
+        )
+        .await;
+        let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+        return Some((Ok(CoachStreamState::event_bytes(&event)), st));
+    }
+    loop {
+        match st.inner.next().await {
+            Some(Ok(bytes)) => {
+                st.buffer.push_str(&String::from_utf8_lossy(&bytes));
+                let saw_done = st.buffer.contains("[DONE]");
+                let deltas = drain_sse_deltas(&mut st.buffer);
+                let text: String = deltas.concat();
+                st.full.push_str(&text);
+                if saw_done {
+                    if text.is_empty() {
+                        st.finished = true;
+                        persist_streamed_reply(
+                            &st.state,
+                            &st.session_id,
+                            &st.auth_user_id,
+                            &st.base_messages,
+                            &st.stored_message,
+                            &st.title,
+                            &st.full,
+                        )
+                        .await;
+                        let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+                        return Some((Ok(CoachStreamState::event_bytes(&event)), st));
+                    }
+                    st.pending_done = true;
+                }
+                if !text.is_empty() {
+                    let event = json!({ "delta": text });
+                    return Some((Ok(CoachStreamState::event_bytes(&event)), st));
+                }
+                if saw_done {
+                    // Handled above via pending_done/empty branch; keep pulling
+                    // would block, so fall through to the pending path.
+                    st.finished = true;
+                    persist_streamed_reply(
+                        &st.state,
+                        &st.session_id,
+                        &st.auth_user_id,
+                        &st.base_messages,
+                        &st.stored_message,
+                        &st.title,
+                        &st.full,
+                    )
+                    .await;
+                    let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+                    return Some((Ok(CoachStreamState::event_bytes(&event)), st));
+                }
+                // Partial chunk with no complete line yet: pull the next one.
+            }
+            Some(Err(_)) | None => {
+                st.finished = true;
+                let event = json!({ "error": "AI is unavailable right now. Please try again." });
+                return Some((Ok(CoachStreamState::event_bytes(&event)), st));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::chat_system_prompt;
+    use super::{chat_system_prompt, drain_sse_deltas};
 
     #[test]
     fn system_prompt_keeps_answers_short_and_respects_constraints() {
         let prompt = chat_system_prompt(None);
         assert!(prompt.contains("at most 120 words"));
         assert!(prompt.contains("stated time, equipment, place and diet"));
+    }
+
+    #[test]
+    fn drain_sse_deltas_handles_partial_lines() {
+        let mut buffer =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo".to_string();
+        assert_eq!(drain_sse_deltas(&mut buffer), vec!["Hel".to_string()]);
+        assert!(buffer.contains("lo"));
+        buffer.push_str("\"}}]}\n\ndata: [DONE]\n\n");
+        assert_eq!(drain_sse_deltas(&mut buffer), vec!["lo".to_string()]);
+        assert!(drain_sse_deltas(&mut buffer).is_empty());
     }
 }

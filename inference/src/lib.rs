@@ -11,11 +11,20 @@
 //! counters in DynamoDB before reaching the model. Prompt and completion text
 //! is never logged; only usage counts and timings are recorded.
 
+#![recursion_limit = "256"]
+
 use std::collections::HashMap;
 use std::env;
+use std::io;
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
+use http_body::Frame;
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 
 use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
@@ -40,7 +49,7 @@ const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES: usize = 16 * 1024 * 1024;
 
 type LambdaRequest = Request<Body>;
-type LambdaResponse = Response<Body>;
+type LambdaResponse = Response<UnsyncBoxBody<Bytes, io::Error>>;
 type SharedState = Arc<AppState>;
 
 #[derive(Clone, Debug)]
@@ -203,7 +212,7 @@ pub async fn run() -> Result<(), lambda_http::Error> {
         },
     )?);
 
-    lambda_http::run(service_fn(move |request: LambdaRequest| {
+    lambda_http::run_with_streaming_response(service_fn(move |request: LambdaRequest| {
         let state = state.clone();
         async move { handle_request(request, state).await }
     }))
@@ -244,16 +253,23 @@ fn normalize_path(path: &str) -> String {
     }
 }
 
+fn boxed_body(bytes: Vec<u8>) -> UnsyncBoxBody<Bytes, io::Error> {
+    Full::new(Bytes::from(bytes))
+        .map_err(|err| match err {})
+        .boxed_unsync()
+}
+
 fn json_response(status: StatusCode, value: &Value) -> LambdaResponse {
-    let body = Body::from(value.to_string());
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, "no-store")
-        .body(body)
+        .body(boxed_body(value.to_string().into_bytes()))
         .unwrap_or_else(|_| {
-            let mut fallback = Response::new(Body::from(
-                "{\"error\":{\"code\":\"internal\",\"message\":\"response error\"}}",
+            let mut fallback = Response::new(boxed_body(
+                "{\"error\":{\"code\":\"internal\",\"message\":\"response error\"}}"
+                    .as_bytes()
+                    .to_vec(),
             ));
             *fallback.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
             fallback
@@ -324,6 +340,8 @@ struct CompleteRequest {
     prompt: String,
     #[serde(default)]
     max_tokens: Option<u32>,
+    #[serde(default)]
+    stream: bool,
     #[serde(default)]
     media: Vec<MediaRequest>,
 }
@@ -645,8 +663,12 @@ async fn complete(request: LambdaRequest, state: SharedState) -> LambdaResponse 
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0.3,
-        "stream": false,
+        "stream": parsed.stream,
     });
+
+    if parsed.stream {
+        return upstream_stream(&state, payload, ENDPOINT, &project).await;
+    }
 
     match upstream_chat(&state, payload, ENDPOINT, &project).await {
         Ok(value) => {
@@ -1109,6 +1131,157 @@ async fn upstream_chat(
     }
 }
 
+/// Last SSE chunk carrying usage numbers (for stream completion logging).
+fn usage_value(buffer: &str) -> Option<Value> {
+    buffer.lines().rev().find_map(|line| {
+        let data = line.strip_prefix("data:")?.trim();
+        if data == "[DONE]" {
+            return None;
+        }
+        let value: Value = serde_json::from_str(data).ok()?;
+        value.get("usage")?;
+        Some(value)
+    })
+}
+
+struct StreamLogState {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    buffer: String,
+    logged: bool,
+    finished: bool,
+    endpoint: &'static str,
+    project: String,
+    started: Instant,
+}
+
+impl StreamLogState {
+    fn log_usage_now(&mut self) {
+        if self.logged {
+            return;
+        }
+        self.logged = true;
+        if let Some(value) = usage_value(&self.buffer) {
+            log_usage(
+                self.endpoint,
+                &self.project,
+                self.started.elapsed().as_millis() as u64,
+                &value,
+            );
+        }
+    }
+}
+
+/// Stream a completion through to the caller as SSE passthrough (llama.cpp
+/// `data:` chunks), logging usage once the stream completes. Errors before
+/// the first byte are returned as the usual JSON error envelope.
+async fn upstream_stream(
+    state: &AppState,
+    payload: Value,
+    endpoint: &'static str,
+    project: &str,
+) -> LambdaResponse {
+    let started = Instant::now();
+    if let Err(error) = ensure_llama(state).await {
+        tracing::error!(
+            endpoint,
+            project = %project,
+            error = %error,
+            "inference model startup failed"
+        );
+        return UpstreamError::Unavailable.into_response();
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/v1/chat/completions",
+        state.config.listen_port
+    );
+    let response = match state.http.post(&url).json(&payload).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(
+                endpoint,
+                project = %project,
+                timeout = error.is_timeout(),
+                "inference stream request failed"
+            );
+            let kind = if error.is_timeout() {
+                UpstreamError::Timeout
+            } else {
+                UpstreamError::Failed
+            };
+            return kind.into_response();
+        }
+    };
+    if !response.status().is_success() {
+        let status = response.status();
+        tracing::warn!(
+            endpoint,
+            project = %project,
+            status = status.as_u16(),
+            "inference upstream returned an error"
+        );
+        let kind = if status == reqwest::StatusCode::BAD_REQUEST {
+            UpstreamError::BadRequest
+        } else {
+            UpstreamError::Failed
+        };
+        return kind.into_response();
+    }
+
+    let initial = StreamLogState {
+        inner: Box::pin(response.bytes_stream()),
+        buffer: String::new(),
+        logged: false,
+        finished: false,
+        endpoint,
+        project: project.to_string(),
+        started,
+    };
+    let stream = futures_util::stream::unfold(initial, |mut st| async move {
+        if st.finished {
+            return None;
+        }
+        match st.inner.next().await {
+            Some(Ok(bytes)) => {
+                st.buffer.push_str(&String::from_utf8_lossy(&bytes));
+                if st.buffer.len() > 262_144 {
+                    let drain_to = st.buffer.len() - 65_536;
+                    st.buffer.drain(..drain_to);
+                }
+                if st.buffer.contains("[DONE]") {
+                    st.log_usage_now();
+                }
+                Some((Ok(Frame::data(bytes)), st))
+            }
+            Some(Err(error)) => {
+                st.log_usage_now();
+                st.finished = true;
+                Some((
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        error.to_string(),
+                    )),
+                    st,
+                ))
+            }
+            None => {
+                st.log_usage_now();
+                None
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(StreamBody::new(stream).boxed_unsync())
+        .unwrap_or_else(|_| {
+            let mut fallback = Response::new(boxed_body(Vec::new()));
+            *fallback.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+            fallback
+        })
+}
+
 fn log_usage(endpoint: &'static str, project: &str, latency_ms: u64, response: &Value) {
     let usage = response.get("usage");
     let token = |key: &str| {
@@ -1198,6 +1371,15 @@ mod tests {
                 "timings": { "prompt_ms": 2.5, "predicted_ms": 30.0 }
             }),
         );
+    }
+
+    #[test]
+    fn usage_value_finds_final_usage_chunk() {
+        let buffer = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n";
+        let usage = usage_value(buffer).expect("usage chunk");
+        assert_eq!(usage["usage"]["prompt_tokens"], 10);
+        assert!(usage_value("data: [DONE]\n").is_none());
+        assert!(usage_value("").is_none());
     }
 
     #[test]

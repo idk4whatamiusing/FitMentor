@@ -53,11 +53,13 @@ RUN mkdir -p /tmp/llama /opt/models \
 RUN curl -fsSL -o "/opt/models/${MODEL_FILE}" \
       "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}?download=true" \
  && echo "${MODEL_SHA256}  /opt/models/${MODEL_FILE}" | sha256sum -c - \
- && chmod 0444 "/opt/models/${MODEL_FILE}" \
- && curl -fsSL -o "/opt/models/${MMPROJ_FILE}" \
-      "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MMPROJ_FILE}?download=true" \
- && echo "${MMPROJ_SHA256}  /opt/models/${MMPROJ_FILE}" | sha256sum -c - \
- && chmod 0444 "/opt/models/${MMPROJ_FILE}"
+ && chmod 0444 "/opt/models/${MODEL_FILE}"
+RUN if [ -n "${MMPROJ_FILE}" ]; then \
+      curl -fsSL -o "/opt/models/${MMPROJ_FILE}" \
+        "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MMPROJ_FILE}?download=true" \
+      && echo "${MMPROJ_SHA256}  /opt/models/${MMPROJ_FILE}" | sha256sum -c - \
+      && chmod 0444 "/opt/models/${MMPROJ_FILE}"; \
+    fi
 
 # Build the Rust Lambda adapter on the same AL2023 userland.
 FROM public.ecr.aws/lambda/provided:al2023 AS adapter-build
@@ -84,8 +86,7 @@ RUN dnf install -y libstdc++ libgcc \
  && dnf clean all
 
 COPY --from=llama-build /opt/bin/llama-server /opt/bin/llama-server
-COPY --from=llama-build /opt/models/${MODEL_FILE} /opt/models/${MODEL_FILE}
-COPY --from=llama-build /opt/models/${MMPROJ_FILE} /opt/models/${MMPROJ_FILE}
+COPY --from=llama-build /opt/models/ /opt/models/
 COPY --from=adapter-build /build/target/release/inference /var/task/bootstrap
 
 CMD ["bootstrap"]

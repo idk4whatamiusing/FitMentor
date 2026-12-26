@@ -28,6 +28,7 @@ import {
   proxyRenameCoachSession,
 } from "@/services/api-proxy";
 import { askCoach, generateChatTitle } from "@/services/coach-functions";
+import { askCoachStream } from "@/services/coach-stream";
 import { uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
@@ -238,25 +239,72 @@ function Coach() {
       ...messages,
       { role: "user", content: q || "[attachment]" },
     ];
-    setMessages(newMsgs);
+    setMessages([...newMsgs, { role: "assistant", content: "" }]);
     setInput("");
     setLoading(true);
 
-    try {
-      const res = await ask({
-        data: {
-          session_id: sid,
-          messages: [{ role: "user", content: q }],
-          attachments,
-        },
-      });
+    const finishReply = (replyText: string) => {
       setAttachments([]);
-      setMessages([...newMsgs, { role: "assistant", content: res.reply }]);
+      setMessages((prev) => {
+        const copy = [...prev];
+        if (copy[copy.length - 1]?.role === "assistant") {
+          copy[copy.length - 1] = { role: "assistant", content: replyText };
+        } else {
+          copy.push({ role: "assistant", content: replyText });
+        }
+        return copy;
+      });
       loadSessions();
-      if (shouldTitle && q) maybeGenerateTitle(sid, q, curTitle);
+      if (shouldTitle && q) maybeGenerateTitle(sid as string, q, curTitle);
+    };
+
+    let streamedText = "";
+    try {
+      const res = await askCoachStream(
+        { session_id: sid as string, message: q, attachments },
+        (delta) => {
+          streamedText += delta;
+          setMessages((prev) => {
+            const copy = [...prev];
+            if (copy[copy.length - 1]?.role === "assistant") {
+              copy[copy.length - 1] = { role: "assistant", content: streamedText };
+            }
+            return copy;
+          });
+        },
+      );
+      finishReply(res.reply);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Coach is unavailable right now.";
-      toast.error(msg);
+      if (streamedText) {
+        toast.error("Reply stream interrupted — showing the partial answer.");
+      } else if (typeof (e as { code?: unknown })?.code === "number") {
+        // Streaming failed before any token (HTTP error): the server has not
+        // persisted this turn yet, so the buffered call is safe to retry.
+        try {
+          const res = await ask({
+            data: {
+              session_id: sid,
+              messages: [{ role: "user", content: q }],
+              attachments,
+            },
+          });
+          finishReply(res.reply);
+        } catch (fallbackError) {
+          setMessages(newMsgs);
+          const msg =
+            fallbackError instanceof Error
+              ? fallbackError.message
+              : e instanceof Error
+                ? e.message
+                : "Coach is unavailable right now.";
+          toast.error(msg);
+        }
+      } else {
+        // Mid-stream failure with no text yet: the server already persisted
+        // the user turn, so do not retry (would duplicate it).
+        setMessages(newMsgs);
+        toast.error(e instanceof Error ? e.message : "Coach is unavailable right now.");
+      }
     } finally {
       setLoading(false);
     }

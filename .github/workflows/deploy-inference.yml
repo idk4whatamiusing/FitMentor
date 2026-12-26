@@ -70,6 +70,12 @@ jobs:
             --provenance=false \
             --sbom=false \
             --output "type=image,name=${image},oci-mediatypes=false,push=true" \
+            --build-arg MODEL_REPO=Qwen/Qwen2.5-1.5B-Instruct-GGUF \
+            --build-arg MODEL_REVISION=91cad51170dc346986eccefdc2dd33a9da36ead9 \
+            --build-arg MODEL_FILE=qwen2.5-1.5b-instruct-q4_k_m.gguf \
+            --build-arg MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e \
+            --build-arg MMPROJ_FILE= \
+            --build-arg MMPROJ_SHA256= \
             -f Dockerfile .
           media_type=$(aws ecr batch-get-image \
             --repository-name "$ECR_REPOSITORY" \

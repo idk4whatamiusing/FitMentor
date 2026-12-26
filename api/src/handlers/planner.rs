@@ -98,6 +98,71 @@ async fn call_ai_request(
     call_ai_request_at(state, &url, system, prompt, max_tokens, timeout, media).await
 }
 
+/// Streaming inference call: returns the upstream SSE response (llama.cpp
+/// `data:` chunks) before generation completes. Caller parses deltas,
+/// accumulates the full reply, and persists it on `[DONE]`.
+pub async fn call_ai_stream(
+    state: &AppState,
+    system: &str,
+    prompt: &str,
+    max_tokens: i64,
+    timeout: Duration,
+) -> Option<reqwest::Response> {
+    let url = state.config.ai_worker_url.trim().to_string();
+    let payload = json!({
+        "system": system,
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "media": [],
+        "stream": true,
+    });
+    let response = post_ai(state, &url, &payload, timeout).await?;
+    let is_stream = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("text/event-stream"));
+    if !is_stream {
+        tracing::warn!("AI stream request answered without event-stream content type");
+        return None;
+    }
+    Some(response)
+}
+
+async fn post_ai(
+    state: &AppState,
+    url: &str,
+    payload: &Value,
+    timeout: Duration,
+) -> Option<reqwest::Response> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    match state
+        .http
+        .post(url)
+        .timeout(timeout)
+        .header("x-api-key", &state.config.ai_shared_secret)
+        .json(payload)
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => Some(response),
+        Ok(response) => {
+            tracing::warn!(status = %response.status(), "planner AI request failed");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                timeout = error.is_timeout(),
+                "planner AI request unavailable"
+            );
+            None
+        }
+    }
+}
+
 async fn call_ai_request_at(
     state: &AppState,
     url: &str,
@@ -107,38 +172,13 @@ async fn call_ai_request_at(
     timeout: Duration,
     media: &[Value],
 ) -> Option<String> {
-    let url = url.trim();
-    if url.is_empty() {
-        return None;
-    }
-
-    let response = match state
-        .http
-        .post(url)
-        .timeout(timeout)
-        .header("x-api-key", &state.config.ai_shared_secret)
-        .json(&json!({
-            "system": system,
-            "prompt": prompt,
-            "max_tokens": max_tokens,
-            "media": media,
-        }))
-        .send()
-        .await
-    {
-        Ok(response) if response.status().is_success() => response,
-        Ok(response) => {
-            tracing::warn!(status = %response.status(), "planner AI request failed");
-            return None;
-        }
-        Err(error) => {
-            tracing::warn!(
-                timeout = error.is_timeout(),
-                "planner AI request unavailable"
-            );
-            return None;
-        }
-    };
+    let payload = json!({
+        "system": system,
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "media": media,
+    });
+    let response = post_ai(state, url, &payload, timeout).await?;
 
     let value: Value = response.json().await.ok()?;
     value

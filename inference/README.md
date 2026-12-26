@@ -115,7 +115,9 @@ key as `AI_SHARED_SECRET`; it is separate from `API_SHARED_SECRET`.
 
 ### Resource sizing
 
-Defaults: 6,144 MB RAM, 900 s timeout, x86_64 container image, unreserved
+Defaults: main function currently runs the 1.5B text model at 3,008 MB RAM
+(streaming-capable adapter; see the switch comment on `memory_size`), 900 s
+timeout, x86_64 container image, unreserved
 concurrency (`reserved_concurrency = -1`), Function URL, public URL guarded by
 app-level keys. Two extractor Lambdas run the same adapter at 3,008 MB:
 `fitmentor-inference-vision` (SmolVLM2-500M-Video Q8, image description/OCR)

@@ -23,6 +23,7 @@ const NATIVE_MODULES: Record<string, string> = {
   "@/services/coach-sessions.server": "coach-sessions.ts",
   "@/services/meal-entries": "meal-entries.ts",
   "@/services/ai-media": "ai-media.ts",
+  "@/services/coach-stream": "coach-stream.ts",
 };
 
 function nativeServices(): Plugin {

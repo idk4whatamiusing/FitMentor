@@ -14,5 +14,5 @@ async fn main() -> Result<(), Error> {
         .await
         .map_err(|error| -> Error { error.into() })?;
 
-    lambda_http::run(router(state)).await
+    lambda_http::run_with_streaming_response(router(state)).await
 }

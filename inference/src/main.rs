@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 #[tokio::main]
 async fn main() {
     if let Err(error) = fitmentor_inference::run().await {

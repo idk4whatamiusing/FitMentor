@@ -50,9 +50,15 @@ variable "usage_table_name" {
   default = "inference-usage"
 }
 
+# Main function currently runs the 1.5B text model at 3,008 MB (the account
+# memory cap). To switch it to Qwen2.5-Omni after AWS lifts the cap, set:
+# memory_size=6144, context_size=4096, threads=4, model_alias=qwen2.5-omni-3b,
+# model_path=/opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf,
+# mmproj_path=/opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf,
+# max_output_tokens=2048 — and matching build-args in deploy-inference.yml.
 variable "memory_size" {
   type    = number
-  default = 6144
+  default = 3008
 }
 
 variable "timeout" {
@@ -82,32 +88,32 @@ variable "key_monthly_limit" {
 
 variable "model_alias" {
   type    = string
-  default = "qwen2.5-omni-3b"
+  default = "qwen2.5-1.5b-instruct"
 }
 
 variable "model_path" {
   type    = string
-  default = "/opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf"
+  default = "/opt/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 }
 
 variable "mmproj_path" {
   type    = string
-  default = "/opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf"
+  default = ""
 }
 
 variable "context_size" {
   type    = number
-  default = 4096
+  default = 2048
 }
 
 variable "threads" {
   type    = number
-  default = 4
+  default = 2
 }
 
 variable "max_output_tokens" {
   type    = number
-  default = 2048
+  default = 1024
 }
 
 variable "load_mode" {
@@ -302,6 +308,7 @@ resource "aws_lambda_function" "inference" {
 resource "aws_lambda_function_url" "inference" {
   function_name      = aws_lambda_function.inference.function_name
   authorization_type = "NONE"
+  invoke_mode        = "RESPONSE_STREAM"
 }
 
 resource "aws_ecr_repository" "vision" {
@@ -470,6 +477,7 @@ resource "aws_lambda_function" "vision" {
 resource "aws_lambda_function_url" "vision" {
   function_name      = aws_lambda_function.vision.function_name
   authorization_type = "NONE"
+  invoke_mode        = "RESPONSE_STREAM"
 }
 
 resource "aws_lambda_permission" "vision_url" {
@@ -524,6 +532,7 @@ resource "aws_lambda_function" "asr" {
 resource "aws_lambda_function_url" "asr" {
   function_name      = aws_lambda_function.asr.function_name
   authorization_type = "NONE"
+  invoke_mode        = "RESPONSE_STREAM"
 }
 
 resource "aws_lambda_permission" "asr_url" {
