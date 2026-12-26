@@ -5,6 +5,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import {
   ArrowUp,
   History,
+  Loader2,
   MessageSquare,
   Mic,
   Paperclip,
@@ -81,6 +82,8 @@ function Coach() {
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const [attachments, setAttachments] = useState<AiAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadKind, setUploadKind] = useState<string | null>(null);
+  const [slowHint, setSlowHint] = useState(false);
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -118,6 +121,15 @@ function Coach() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowHint(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowHint(true), 20_000);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   useEffect(() => {
     if (!activeId && sessions.length > 0) {
@@ -203,6 +215,15 @@ function Coach() {
 
   async function attachBlob(blob: Blob) {
     setUploading(true);
+    setUploadKind(
+      blob.type.startsWith("audio/")
+        ? "voice note"
+        : blob.type === "application/pdf"
+          ? "PDF"
+          : blob.type.startsWith("image/")
+            ? "photo"
+            : "file",
+    );
     try {
       const attachment = await uploadAiBlob(blob);
       setAttachments((prev) => [...prev, attachment].slice(0, 4));
@@ -210,6 +231,7 @@ function Coach() {
       toast.error(e instanceof Error ? e.message : "Upload failed. Please try again.");
     } finally {
       setUploading(false);
+      setUploadKind(null);
     }
   }
 
@@ -358,6 +380,15 @@ function Coach() {
     quota && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
   const totalMessages = sessions.reduce((n, s) => n + s.messageCount, 0);
   const tipOfDay = COACH_TIPS[Math.floor(Date.now() / 86_400_000) % COACH_TIPS.length];
+  const pendingStatus = uploading
+    ? `Uploading your ${uploadKind ?? "file"}…`
+    : attachments.some((a) => a.kind === "audio")
+      ? "Listening to your voice note…"
+      : attachments.some((a) => a.kind === "pdf")
+        ? "Reading your PDF…"
+        : attachments.some((a) => a.kind === "image")
+          ? "Looking at your photo…"
+          : "Thinking…";
 
   const sidebarInfo = (
     <div className="space-y-4">
@@ -582,18 +613,28 @@ function Coach() {
                       {m.role === "assistant" ? (
                         <div className="max-w-[92%] rounded-2xl rounded-bl-md bg-secondary px-4 py-3 sm:max-w-[85%]">
                           <p className="label-micro mb-2 text-orange">Coach</p>
-                          <div className="space-y-2 text-sm leading-relaxed [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:leading-relaxed [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5">
-                            <ReactMarkdown>{m.content}</ReactMarkdown>
-                          </div>
-                          <div className="mt-1 flex justify-end">
-                            <button
-                              onClick={() => shareMessage(m.content)}
-                              aria-label="Share this coach message"
-                              className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-orange"
-                            >
-                              <Share2 className="h-4 w-4" />
-                            </button>
-                          </div>
+                          {m.content || !loading ? (
+                            <>
+                              <div className="space-y-2 text-sm leading-relaxed [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:leading-relaxed [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5">
+                                <ReactMarkdown>{m.content}</ReactMarkdown>
+                              </div>
+                              <div className="mt-1 flex justify-end">
+                                <button
+                                  onClick={() => shareMessage(m.content)}
+                                  aria-label="Share this coach message"
+                                  className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-orange"
+                                >
+                                  <Share2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-orange" />
+                              {pendingStatus}
+                              {slowHint ? " — still working, first use can take a minute" : ""}
+                            </p>
+                          )}
                         </div>
                       ) : (
                         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-relaxed text-background">
@@ -602,15 +643,6 @@ function Coach() {
                       )}
                     </div>
                   ))}
-                  {loading ? (
-                    <div className="flex justify-start">
-                      <div className="flex gap-1 rounded-2xl rounded-bl-md bg-secondary px-4 py-4">
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange [animation-delay:-0.3s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange [animation-delay:-0.15s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange" />
-                      </div>
-                    </div>
-                  ) : null}
                   <div ref={endRef} />
                 </div>
               )}
@@ -680,7 +712,9 @@ function Coach() {
                     <span className="text-xs font-semibold text-orange">Recording… tap stop to attach</span>
                   ) : null}
                   {uploading ? (
-                    <span className="text-xs text-muted-foreground">Uploading…</span>
+                    <span className="text-xs text-muted-foreground">
+                      Uploading your {uploadKind ?? "file"}…
+                    </span>
                   ) : null}
                   {attachments.map((attachment, index) => (
                     <span

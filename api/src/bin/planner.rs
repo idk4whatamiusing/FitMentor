@@ -6,7 +6,11 @@ use fitmentor_api::handlers::planner;
 use lambda_runtime::{service_fn, Error, LambdaEvent};
 use serde_json::{json, Value};
 
-async fn handler(state: AppState, _event: LambdaEvent<Value>) -> Result<Value, Error> {
+async fn handler(state: AppState, event: LambdaEvent<Value>) -> Result<Value, Error> {
+    if event.payload.get("job").and_then(Value::as_str) == Some("warm") {
+        planner::warm_workers(&state).await;
+        return Ok(json!({ "ok": true, "warm": true }));
+    }
     // Piggyback daily maintenance on the existing schedule. A cleanup failure
     // must not stop plan generation, so it is logged and retried tomorrow.
     if Utc::now().hour() == 0 {

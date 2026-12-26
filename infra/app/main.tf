@@ -304,6 +304,23 @@ resource "aws_scheduler_schedule" "planner_daily" {
   }
 }
 
+resource "aws_scheduler_schedule" "warm_inference" {
+  name       = "fitmentor-inference-warm"
+  group_name = "default"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  schedule_expression = "rate(5 minutes)"
+
+  target {
+    arn      = aws_lambda_function.planner.arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = jsonencode({ job = "warm" })
+  }
+}
+
 output "api_function_url" {
   value = aws_lambda_function_url.api.function_url
 }

@@ -233,8 +233,9 @@ pub async fn handle_request(
             &json!({ "status": "ok", "service": "inference" }),
         ),
         (Method::POST, "/api/ai/complete") => complete(request, state).await,
+        (Method::POST, "/warm") => warm(request, state).await,
         (Method::POST, "/v1/chat/completions") => chat_completions(request, state).await,
-        (_, "/health" | "/api/ai/complete" | "/v1/chat/completions") => error_response(
+        (_, "/health" | "/warm" | "/api/ai/complete" | "/v1/chat/completions") => error_response(
             StatusCode::METHOD_NOT_ALLOWED,
             "method_not_allowed",
             "Method not allowed",
@@ -588,6 +589,22 @@ fn user_content(prompt: &str, media: &[ResolvedMedia]) -> Value {
         }
     }
     Value::Array(parts)
+}
+
+/// Keep-warm ping: loads the model child process without consuming quota or
+/// generating. Authenticated like other routes; called every few minutes by
+/// the planner Lambda so user requests avoid the cold model-load latency.
+async fn warm(request: LambdaRequest, state: SharedState) -> LambdaResponse {
+    if authenticate(request.headers(), &state.config.api_keys).is_none() {
+        return unauthorized();
+    }
+    match ensure_llama(&state).await {
+        Ok(()) => json_response(StatusCode::OK, &json!({ "status": "warm" })),
+        Err(error) => {
+            tracing::error!(error = %error, "warm-up failed");
+            UpstreamError::Unavailable.into_response()
+        }
+    }
 }
 
 async fn complete(request: LambdaRequest, state: SharedState) -> LambdaResponse {

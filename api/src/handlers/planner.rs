@@ -187,6 +187,49 @@ async fn call_ai_request_at(
         .map(str::to_string)
 }
 
+/// POST /warm on each inference worker (main/vision/ASR) so their model
+/// processes stay loaded. No quota is consumed by warm-up pings.
+pub async fn warm_workers(state: &AppState) {
+    let workers = [
+        ("main", state.config.ai_worker_url.as_str()),
+        ("vision", state.config.ai_vision_url.as_str()),
+        ("asr", state.config.ai_asr_url.as_str()),
+    ];
+    for (label, url) in workers {
+        let base = url.trim().trim_end_matches("/api/ai/complete");
+        if base.is_empty() {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let result = state
+            .http
+            .post(format!("{base}/warm"))
+            .timeout(Duration::from_secs(240))
+            .header("x-api-key", &state.config.ai_shared_secret)
+            .send()
+            .await;
+        match result {
+            Ok(response) if response.status().is_success() => {
+                tracing::info!(
+                    worker = label,
+                    latency_ms = started.elapsed().as_millis() as u64,
+                    "inference warm-up ok"
+                );
+            }
+            Ok(response) => {
+                tracing::warn!(worker = label, status = %response.status(), "inference warm-up failed");
+            }
+            Err(error) => {
+                tracing::warn!(
+                    worker = label,
+                    timeout = error.is_timeout(),
+                    "inference warm-up failed"
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn parse_plan(raw: &str) -> Option<Value> {
     let raw = raw.trim();
     let raw = raw
