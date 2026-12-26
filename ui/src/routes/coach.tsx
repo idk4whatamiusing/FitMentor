@@ -526,15 +526,10 @@ function Coach() {
           </div>
         </div>
 
-        <div className="mt-8 grid gap-4 pb-4 lg:grid-cols-[0.28fr_0.72fr]">
+        <div className="mt-8 grid gap-4 pb-4 lg:grid-cols-[0.24fr_0.52fr_0.24fr]">
           <aside className="hidden rounded-[1.75rem] border border-border bg-card p-4 lg:block">
-            <div className="space-y-5">
-              {sidebarInfo}
-              <div>
-                <SectionLabel className="px-2">Conversations</SectionLabel>
-                <div className="mt-4">{sessionList}</div>
-              </div>
-            </div>
+            <SectionLabel className="px-2">Conversations</SectionLabel>
+            <div className="mt-4">{sessionList}</div>
           </aside>
 
           <section className="flex min-h-[540px] flex-col overflow-hidden rounded-[2rem] border border-border bg-card">
@@ -712,6 +707,10 @@ function Coach() {
               </p>
             </form>
           </section>
+
+          <aside className="hidden lg:block">
+            <div className="sticky top-6">{sidebarInfo}</div>
+          </aside>
         </div>
       </div>
 
