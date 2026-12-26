@@ -27,14 +27,14 @@ export type AiReviewResult = {
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
-async function callAi<T>(path: string, body: unknown, timeoutMs: number): Promise<Result<T>> {
+async function callAi<T>(path: string, body: unknown, timeoutMs: number, method = "POST"): Promise<Result<T>> {
   const raw = getCookie("fitmentor_session");
   const session = raw ? await resolveSessionFromToken(raw) : null;
   const secret = getEnv("API_SHARED_SECRET");
   if (!session || !secret) return { ok: false, error: "Sign in to use AI uploads." };
   try {
     const response = await fetch(`${getEnv("API_URL")}${path}`, {
-      method: "POST",
+      method,
       headers: {
         "Content-Type": "application/json",
         "X-Api-Key": secret,
@@ -111,4 +111,17 @@ export async function reviewAiMedia(
   const reviewed = await reviewMedia({ data: { purpose, prompt, attachments } });
   if (!reviewed.ok) throw new Error(reviewed.error);
   return reviewed.data;
+}
+
+export const deleteAiUploadServer = createServerFn({ method: "POST" })
+  .validator((value: unknown) => value as { key: string })
+  .handler(({ data }) => callAi<{ ok: boolean }>("/v1/ai/uploads", data, 30_000, "DELETE"));
+
+/** Best-effort delete of a transient AI upload the user discarded. */
+export async function deleteAiUpload(key: string): Promise<void> {
+  try {
+    await deleteAiUploadServer({ data: { key } });
+  } catch {
+    // Lifecycle expiry remains the backstop.
+  }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Sparkles, X } from "lucide-react";
-import { reviewAiMedia, uploadAiBlob, type AiAttachment } from "@/services/ai-media";
+import { Camera, Sparkles, Video, X } from "lucide-react";
+import { deleteAiUpload, reviewAiMedia, uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 
 type FormFeedback = {
   summary: string;
@@ -26,7 +26,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
       let cancelled = false;
       setStatus("Starting camera…");
       navigator.mediaDevices
-        .getUserMedia({ video: true, audio: false })
+        .getUserMedia({ video: { facingMode: "user" }, audio: false })
         .then((media) => {
           if (cancelled) {
             media.getTracks().forEach((track) => track.stop());
@@ -77,11 +77,12 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
     setBusy(true);
     try {
       const canvas = document.createElement("canvas");
-      canvas.width = player.videoWidth;
-      canvas.height = player.videoHeight;
+      const scale = Math.min(1, 1280 / player.videoWidth);
+      canvas.width = Math.max(1, Math.round(player.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Frame capture is unavailable on this device.");
-      context.drawImage(player, 0, 0);
+      context.drawImage(player, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/jpeg", 0.82),
       );
@@ -102,7 +103,11 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
     setBusy(true);
     setStatus("Analysing your form with AI… this can take a minute.");
     try {
-      const reviewed = await reviewAiMedia("form", frames);
+      const reviewed = await reviewAiMedia(
+        "form",
+        frames,
+        `Exercise: ${selected}. Review the user's form for this exercise.`,
+      );
       setFeedback(reviewed.result as unknown as FormFeedback);
       setStatus("");
     } catch (error) {
@@ -120,7 +125,8 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
         capture up to 4 frames, and FitMentor AI will review them.
       </p>
       <p className="mt-4 rounded-xl border border-border bg-secondary p-3 text-sm">
-        Captured frames are uploaded to FitMentor AI for feedback, then deleted. The live video
+        Captured frames are uploaded to FitMentor AI for feedback, then deleted. Frames you remove
+        or discard are deleted too, and unused uploads auto-delete within a day. The live video
         itself is not uploaded. This is not medical advice.
       </p>
       <label className="mt-4 grid gap-1 text-sm">
@@ -142,6 +148,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
           disabled={!selected}
           className="min-h-11 rounded-full bg-foreground px-4 text-background"
           onClick={() => {
+            if (source) frames.forEach((frame) => void deleteAiUpload(frame.key));
             setSource(source ? null : "camera");
             setFrames([]);
             setFeedback(null);
@@ -150,10 +157,15 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
         >
           {source ? "Close check" : "Start live camera"}
         </button>
-        <label className="text-sm">
+        <label
+          className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-border px-5 text-sm font-semibold transition-colors hover:border-foreground/40 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-orange ${
+            !selected ? "pointer-events-none opacity-50" : ""
+          }`}
+        >
+          <Video className="h-4 w-4" aria-hidden="true" />
           Record or choose a video
           <input
-            className="mt-1 block max-w-full"
+            className="sr-only"
             type="file"
             accept="video/*"
             disabled={!selected}
@@ -178,7 +190,7 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
           muted
           playsInline
           controls={source !== "camera"}
-          className="mt-4 max-h-80 w-full rounded-xl bg-black"
+          className={`mt-4 max-h-80 w-full rounded-xl bg-black ${source === "camera" ? "-scale-x-100" : ""}`}
         />
       )}
       {source ? (
@@ -210,7 +222,10 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
               <button
                 type="button"
                 aria-label={`Remove frame ${index + 1}`}
-                onClick={() => setFrames((prev) => prev.filter((_, i) => i !== index))}
+                onClick={() => {
+                  void deleteAiUpload(frame.key);
+                  setFrames((prev) => prev.filter((_, i) => i !== index));
+                }}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <X className="h-3 w-3" />

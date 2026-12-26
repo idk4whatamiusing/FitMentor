@@ -4,7 +4,7 @@ import { EXERCISE_LIBRARY } from "@/utils/workouts";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { SectionLabel } from "@/components/editorial";
 import videos from "@/data/exercise-videos.json";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isNative } from "@/utils/platform";
 
 export const Route = createFileRoute("/exercise/$name")({
@@ -18,6 +18,11 @@ function ExerciseDetail() {
   const ex = EXERCISE_LIBRARY.find((e) => e.name === name);
   const tutorial = videos.find((video) => video.name === name);
   const index = EXERCISE_LIBRARY.findIndex((e) => e.name === name);
+
+  // A failed video on one exercise must not mark the next exercise failed.
+  useEffect(() => {
+    setVideoFailed(false);
+  }, [name]);
 
   if (!ex) {
     return (
@@ -80,6 +85,7 @@ function ExerciseDetail() {
                 controls
                 playsInline
                 preload="metadata"
+                poster={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.jpg`}
                 onError={() => setVideoFailed(true)}
                 aria-label={`${tutorial.variant ?? ex.name} demonstration`}
               >

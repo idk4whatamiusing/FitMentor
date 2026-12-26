@@ -66,6 +66,11 @@ for (const video of videos) {
 
   const voice = join(root, "assets/exercise-narration", `${video.slug}.m4a`);
   const spokenDuration = mediaDuration(voice);
+  // Poster frame so the player never sits on a black box while loading.
+  execFileSync("ffmpeg", [
+    "-loglevel", "error", "-y", "-i", silent, "-ss", "1", "-frames:v", "1",
+    "-vf", "scale='min(640,iw)':-2", join(destination, `${video.slug}.jpg`),
+  ], { stdio: "inherit", timeout: 60_000 });
   const duration = Math.max(mediaDuration(silent), spokenDuration + 0.5);
   execFileSync("ffmpeg", [
     "-loglevel", "error", "-y", "-stream_loop", "-1", "-i", silent, "-i", voice,

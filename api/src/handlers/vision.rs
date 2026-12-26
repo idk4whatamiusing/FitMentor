@@ -332,6 +332,29 @@ pub async fn request_upload(
     })))
 }
 
+/// DELETE /v1/ai/uploads — delete one transient AI upload owned by the caller.
+pub async fn delete_upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let body: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+    if !media::ai_key_belongs_to(key, &auth_user.user_id) {
+        return Err(ApiError::BadRequest("invalid media key".into()));
+    }
+    let store = MediaStore::from_config(&state.config).ok_or_else(|| {
+        ApiError::ServiceUnavailable("AI media uploads are not configured".into())
+    })?;
+    store
+        .delete_object(key)
+        .await
+        .map_err(|_| ApiError::Internal("could not delete upload".into()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 fn purpose_prompt(purpose: &str, user_prompt: &str, pdf_excerpt: &str) -> (String, String, i64) {
     let (system, default_prompt, max_tokens) = match purpose {
         "meal" => (
@@ -582,15 +605,21 @@ async fn process_review(
         )));
     }
 
-    let describe_prompt = match purpose {
-        "meal" => "Describe every food and drink visible, the container type and approximate portion sizes. Do not estimate calories.",
-        "prescription" => "Transcribe all visible text exactly, line by line. Do not add anything.",
-        "form" => "Describe the person's posture, joint positions and movement in this frame in detail.",
+    let describe_prompt: String = match purpose {
+        "meal" => "Describe every food and drink visible, the container type and approximate portion sizes. Do not estimate calories.".to_string(),
+        "prescription" => "Transcribe all visible text exactly, line by line. Do not add anything.".to_string(),
+        "form" => {
+            if user_prompt.is_empty() {
+                "Describe the person's posture, joint positions and movement in this frame in detail.".to_string()
+            } else {
+                format!("Describe the person's posture, joint positions and movement in this frame in detail, judged against correct form for the exercise. {user_prompt}")
+            }
+        }
         _ => {
             if user_prompt.is_empty() {
-                "Describe this media in detail."
+                "Describe this media in detail.".to_string()
             } else {
-                user_prompt
+                user_prompt.to_string()
             }
         }
     };
@@ -599,7 +628,7 @@ async fn process_review(
         auth_user_id,
         attachments,
         user_prompt,
-        describe_prompt,
+        &describe_prompt,
     )
     .await?;
     if !attachments.is_empty() && context.text.trim().is_empty() {

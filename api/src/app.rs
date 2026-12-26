@@ -91,7 +91,10 @@ pub fn router(state: AppState) -> Router {
         // community
         .route("/v1/community/graphql", post(community::graphql))
         .route("/v1/internal/media/cleanup", post(media::cleanup))
-        .route("/v1/ai/uploads", post(vision::request_upload))
+        .route(
+            "/v1/ai/uploads",
+            post(vision::request_upload).delete(vision::delete_upload),
+        )
         .route("/v1/vision/review", post(vision::analyze))
         // plans / advice
         .route("/v1/meal/today", get(meal_get))

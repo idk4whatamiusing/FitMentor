@@ -60,3 +60,15 @@ export async function reviewAiMedia(
     signal: AbortSignal.timeout(320_000),
   });
 }
+
+/** Best-effort delete of a transient AI upload the user discarded. */
+export async function deleteAiUpload(key: string): Promise<void> {
+  try {
+    await request("/v1/ai/uploads", {
+      method: "DELETE",
+      body: JSON.stringify({ key }),
+    });
+  } catch {
+    // Lifecycle expiry remains the backstop.
+  }
+}
