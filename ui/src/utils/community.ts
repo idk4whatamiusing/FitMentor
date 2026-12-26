@@ -49,6 +49,7 @@ export interface CommunityPost {
   body: { text: string; media: CommunityMedia[]; card?: ShareCard };
   parent_id: string | null;
   reshare_id: string | null;
+  community_id?: string | null;
   hidden: boolean;
   created_at: string;
   like_count: number;
@@ -56,6 +57,40 @@ export interface CommunityPost {
   reply_count: number;
   reshare_count: number;
   author_name: string;
+}
+
+export interface CommunityMeta {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  creator_id: string;
+  creator_name: string;
+  member_count: number;
+  joined_by_me: boolean;
+  post_count: number;
+  week_post_count: number;
+  created_at: string;
+}
+
+export interface SuggestedUser {
+  user_id: string;
+  name: string;
+  author_name?: string;
+  post_count: number;
+  follower_count: number;
+  following_count: number;
+  followed_by_me?: boolean;
+}
+
+export interface AuthorProfile {
+  user_id: string;
+  name: string;
+  author_name?: string;
+  followed_by_me: boolean;
+  follower_count: number;
+  following_count: number;
+  post_count: number;
 }
 
 export interface CommunityNotification {
@@ -129,11 +164,70 @@ export const community = {
     );
   },
 
+  trendingPosts(limit = 20) {
+    return gql<{ trendingPosts: CommunityPost[] }>(
+      "query trendingPosts($limit: Int)",
+      { limit },
+    );
+  },
+
+  postsByUser(userId: string, limit = 20) {
+    return gql<{ postsByUser: CommunityPost[]; author: AuthorProfile }>(
+      "query postsByUser($userId: String, $limit: Int)",
+      { userId, limit },
+    );
+  },
+
+  suggestedUsers(limit = 10) {
+    return gql<{ suggestedUsers: SuggestedUser[] }>(
+      "query suggestedUsers($limit: Int)",
+      { limit },
+    );
+  },
+
+  followingFeed(limit = 20) {
+    return gql<{ followingFeed: CommunityPost[] }>(
+      "query followingFeed($limit: Int)",
+      { limit },
+    );
+  },
+
+  listCommunities() {
+    return gql<{ communities: CommunityMeta[] }>("query listCommunities");
+  },
+
+  getCommunity(slug: string, limit = 20) {
+    return gql<{ community: CommunityMeta; posts: CommunityPost[] }>(
+      "query getCommunity($slug: String, $limit: Int)",
+      { slug, limit },
+    );
+  },
+
   // Mutations
-  createPost(text: string, media?: UploadedMedia[], card?: ShareCard) {
+  createPost(text: string, media?: UploadedMedia[], card?: ShareCard, communityId?: string) {
     return gql<{ createPost: CommunityPost }>(
-      "mutation createPost($text: String, $media: JSON, $card: JSON)",
-      { text, media: media ?? [], card: card ?? null },
+      "mutation createPost($text: String, $media: JSON, $card: JSON, $communityId: String)",
+      { text, media: media ?? [], card: card ?? null, communityId: communityId ?? "" },
+    );
+  },
+
+  createCommunity(name: string, description: string) {
+    return gql<{ createCommunity: CommunityMeta }>(
+      "mutation createCommunity($name: String, $description: String)",
+      { name, description },
+    );
+  },
+
+  toggleCommunityMembership(communityId: string) {
+    return gql<{
+      toggleCommunityMembership: { joined: boolean; community_id: string; member_count: number };
+    }>("mutation toggleCommunityMembership($communityId: String)", { communityId });
+  },
+
+  toggleFollow(userId: string) {
+    return gql<{ toggleFollow: { following: boolean; followee_id: string; follower_count: number } }>(
+      "mutation toggleFollow($userId: String)",
+      { userId },
     );
   },
 

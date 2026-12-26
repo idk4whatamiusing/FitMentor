@@ -71,6 +71,59 @@ fn likes_by_user_partition(user_id: &str) -> String {
     user_partition("community_likes_by_user", user_id)
 }
 
+fn posts_community_partition(slug: &str) -> String {
+    entity_partition("community_posts", "COMMUNITY", slug)
+}
+
+fn communities_partition() -> String {
+    table_partition("communities")
+}
+
+fn community_members_by_user_partition(user_id: &str) -> String {
+    user_partition("community_members", user_id)
+}
+
+fn community_members_by_community_partition(slug: &str) -> String {
+    entity_partition("community_members", "COMMUNITY", slug)
+}
+
+fn follows_by_user_partition(user_id: &str) -> String {
+    user_partition("community_follows", user_id)
+}
+
+fn followers_by_user_partition(user_id: &str) -> String {
+    user_partition("community_followers", user_id)
+}
+
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn parse_ts(text: &str) -> i64 {
+    let normalized = text.replace(' ', "T");
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&normalized) {
+        return dt.timestamp();
+    }
+    chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S"))
+        .map(|dt| dt.and_utc().timestamp())
+        .unwrap_or(0)
+}
+
 fn notifications_partition(user_id: &str) -> String {
     user_partition("community_notifications", user_id)
 }
@@ -232,6 +285,7 @@ async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result
         "body": body,
         "parent_id": p.get("parent_id"),
         "reshare_id": p.get("reshare_id"),
+        "community_id": p.get("community_id"),
         "hidden": n(p, "hidden") != 0,
         "created_at": s(p, "created_at"),
         "like_count": like_count,
@@ -446,9 +500,33 @@ async fn create_post(
         Some(value) => value,
         None => build_body(store, user_id, vars).await?,
     };
+    let mut community_slug = String::new();
+    if parent.is_none() {
+        if let Some(original_id) = reshare.as_deref() {
+            if let Ok(Some(original)) = get_post(store, original_id).await {
+                community_slug = s(&original.payload, "community_id").to_string();
+            }
+        } else {
+            community_slug = arg(vars, "communityId").trim().to_string();
+        }
+        if !community_slug.is_empty() {
+            let exists = store
+                .get(
+                    &communities_partition(),
+                    &DynamoStore::key_for_id(&community_slug),
+                )
+                .await
+                .map_err(failure)?
+                .is_some();
+            if !exists {
+                return Err("community_not_found".into());
+            }
+        }
+    }
     let id = Uuid::new_v4().to_string();
     let payload = json!({ "id": id, "user_id": user_id, "author_name": author(store,user_id).await,
-        "body": body, "parent_id": parent, "reshare_id": reshare, "hidden": 0, "created_at": now_text() });
+        "body": body, "parent_id": parent, "reshare_id": reshare, "hidden": 0, "created_at": now_text(),
+        "community_id": if community_slug.is_empty() { Value::Null } else { json!(community_slug) } });
     let key = DynamoStore::key_for_id(&id);
     let mut actions = Vec::new();
     if let Some(parent_id) = parent.as_deref() {
@@ -485,6 +563,19 @@ async fn create_post(
                 .put_item(&posts_user_partition(user_id), &key, &payload, None, None)
                 .map_err(failure)?,
         );
+        if !community_slug.is_empty() {
+            actions.push(
+                store
+                    .put_item(
+                        &posts_community_partition(&community_slug),
+                        &key,
+                        &payload,
+                        None,
+                        None,
+                    )
+                    .map_err(failure)?,
+            );
+        }
         if let Some(original_id) = reshare.as_deref() {
             actions.push(
                 store
@@ -738,6 +829,30 @@ async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), S
                         .map_err(failure)?,
                 );
             }
+            if let Some(community_id) = updated
+                .get("community_id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            {
+                let community_pk = posts_community_partition(community_id);
+                if let Some(index_row) = store
+                    .get(&community_pk, &DynamoStore::key_for_id(reshare_post_id))
+                    .await
+                    .map_err(failure)?
+                {
+                    actions.push(
+                        store
+                            .put_item(
+                                &community_pk,
+                                &index_row.key,
+                                &updated,
+                                Some(&index_row.raw_payload),
+                                None,
+                            )
+                            .map_err(failure)?,
+                    );
+                }
+            }
             store.transact(actions).await.map_err(failure)?;
         }
     }
@@ -758,6 +873,20 @@ async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), S
                     .delete_if_unchanged(&user_index_pk, &user_row.key, &user_row.raw_payload)
                     .await
                     .map_err(failure)?;
+            }
+            let community_id = s(&row.payload, "community_id");
+            if !community_id.is_empty() {
+                let community_pk = posts_community_partition(community_id);
+                if let Some(index_row) = store
+                    .get(&community_pk, &DynamoStore::key_for_id(id))
+                    .await
+                    .map_err(failure)?
+                {
+                    store
+                        .delete_if_unchanged(&community_pk, &index_row.key, &index_row.raw_payload)
+                        .await
+                        .map_err(failure)?;
+                }
             }
             let reshare_id = s(&row.payload, "reshare_id");
             if !reshare_id.is_empty() {
@@ -796,6 +925,152 @@ fn clone_row(row: &DynamoRow) -> DynamoRow {
         payload: row.payload.clone(),
         raw_payload: row.raw_payload.clone(),
     }
+}
+
+const SEED_COMMUNITIES: [(&str, &str, &str); 3] = [
+    (
+        "workout-form-checks",
+        "Workout Form Checks",
+        "Post your lifts and get form feedback from the community.",
+    ),
+    (
+        "meal-wins",
+        "Meal Wins",
+        "Share meals that hit your protein and budget goals.",
+    ),
+    (
+        "beginners",
+        "Beginners",
+        "New to training? Ask questions and share small wins.",
+    ),
+];
+
+async fn ensure_seed_communities(store: &DynamoStore) -> Result<(), String> {
+    for (slug, name, description) in SEED_COMMUNITIES {
+        let pk = communities_partition();
+        let key = DynamoStore::key_for_id(slug);
+        if store.get(&pk, &key).await.map_err(failure)?.is_none() {
+            let _ = store
+                .put(
+                    &pk,
+                    &key,
+                    &json!({
+                        "id": slug, "name": name, "description": description,
+                        "creator_id": "system", "creator_name": "FitMentor",
+                        "created_at": now_text(),
+                    }),
+                    None,
+                )
+                .await;
+        }
+    }
+    Ok(())
+}
+
+async fn community_meta(
+    store: &DynamoStore,
+    payload: &Value,
+    viewer: &str,
+) -> Result<Value, String> {
+    let slug = s(payload, "id").to_string();
+    let member_count = store
+        .query(&community_members_by_community_partition(&slug))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| s(&r.payload, "community_id") == slug)
+        .count();
+    let joined = store
+        .query(&community_members_by_user_partition(viewer))
+        .await
+        .map_err(failure)?
+        .iter()
+        .any(|r| s(&r.payload, "community_id") == slug && s(&r.payload, "user_id") == viewer);
+    let posts = store
+        .query(&posts_community_partition(&slug))
+        .await
+        .map_err(failure)?;
+    let cutoff = Utc::now().timestamp() - 7 * 86_400;
+    let mut post_count = 0usize;
+    let mut week_post_count = 0usize;
+    for row in &posts {
+        if is_top_level(&row.payload) && n(&row.payload, "hidden") == 0 {
+            post_count += 1;
+            if parse_ts(s(&row.payload, "created_at")) >= cutoff {
+                week_post_count += 1;
+            }
+        }
+    }
+    Ok(json!({
+        "id": slug, "slug": slug, "name": s(payload, "name"),
+        "description": s(payload, "description"), "creator_id": s(payload, "creator_id"),
+        "creator_name": s(payload, "creator_name"), "member_count": member_count,
+        "joined_by_me": joined, "post_count": post_count, "week_post_count": week_post_count,
+        "created_at": s(payload, "created_at"),
+    }))
+}
+
+async fn following_ids(store: &DynamoStore, user_id: &str) -> Result<HashSet<String>, String> {
+    let mut ids = HashSet::new();
+    for row in store
+        .query(&follows_by_user_partition(user_id))
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "follower_id") == user_id {
+            let followee = s(&row.payload, "followee_id");
+            if !followee.is_empty() {
+                ids.insert(followee.to_string());
+            }
+        }
+    }
+    Ok(ids)
+}
+
+async fn follower_count(store: &DynamoStore, target: &str) -> Result<usize, String> {
+    Ok(store
+        .query(&followers_by_user_partition(target))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| s(&r.payload, "followee_id") == target)
+        .count())
+}
+
+async fn following_count(store: &DynamoStore, target: &str) -> Result<usize, String> {
+    Ok(store
+        .query(&follows_by_user_partition(target))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| s(&r.payload, "follower_id") == target)
+        .count())
+}
+
+async fn score_row(store: &DynamoStore, row: &DynamoRow) -> Result<i64, String> {
+    let id = s(&row.payload, "id").to_string();
+    let likes = store
+        .query(&likes_partition(&id))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| s(&r.payload, "post_id") == id)
+        .count() as i64;
+    let replies = store
+        .query(&posts_parent_partition(&id))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| s(&r.payload, "parent_id") == id)
+        .count() as i64;
+    let reshares = store
+        .query(&posts_reshare_partition(&id))
+        .await
+        .map_err(failure)?
+        .iter()
+        .filter(|r| !s(&r.payload, "id").is_empty())
+        .count() as i64;
+    Ok(likes * 2 + replies * 3 + reshares * 5)
 }
 
 pub async fn execute(
@@ -1151,6 +1426,310 @@ pub async fn execute(
                 }
                 Err(failure("unblock write failed".into()))
             }
+        }
+        "trendingPosts" => {
+            let cutoff = Utc::now().timestamp() - 7 * 86_400;
+            let mut scored: Vec<(i64, DynamoRow)> = Vec::new();
+            for row in visible_feed(store, user_id).await? {
+                if parse_ts(s(&row.payload, "created_at")) >= cutoff {
+                    let score = score_row(store, &row).await?;
+                    scored.push((score, row));
+                }
+            }
+            scored.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| s(&b.1.payload, "created_at").cmp(s(&a.1.payload, "created_at")))
+            });
+            scored.truncate(limit(vars));
+            let rows: Vec<DynamoRow> = scored.into_iter().map(|(_, row)| row).collect();
+            Ok(json!({"trendingPosts": decorate_many(store, rows, user_id).await?}))
+        }
+        "postsByUser" => {
+            let target = arg(vars, "userId").trim().to_string();
+            if target.is_empty() {
+                return Err("invalid_user".into());
+            }
+            let hidden = hidden_authors(store, user_id).await?;
+            let blocked = target != user_id && hidden.contains(&target);
+            let mut posts = Vec::new();
+            if !blocked {
+                posts = store
+                    .query(&posts_user_partition(&target))
+                    .await
+                    .map_err(failure)?;
+                posts.retain(|row| {
+                    s(&row.payload, "user_id") == target
+                        && is_top_level(&row.payload)
+                        && n(&row.payload, "hidden") == 0
+                });
+                newest(&mut posts);
+            }
+            let post_count = posts.len();
+            posts.truncate(limit(vars));
+            let name = if blocked {
+                "User".to_string()
+            } else {
+                author(store, &target).await
+            };
+            let followed_by_me = !blocked
+                && target != user_id
+                && following_ids(store, user_id).await?.contains(&target);
+            Ok(json!({
+                "postsByUser": decorate_many(store, posts, user_id).await?,
+                "author": {
+                    "user_id": target, "name": name, "author_name": name,
+                    "followed_by_me": followed_by_me,
+                    "follower_count": follower_count(store, &target).await?,
+                    "following_count": following_count(store, &target).await?,
+                    "post_count": post_count,
+                },
+            }))
+        }
+        "suggestedUsers" => {
+            let following = following_ids(store, user_id).await?;
+            let mut agg: HashMap<String, (usize, i64)> = HashMap::new();
+            for row in visible_feed(store, user_id).await? {
+                let target = s(&row.payload, "user_id").to_string();
+                if target.is_empty() || target == user_id || following.contains(&target) {
+                    continue;
+                }
+                let entry = agg.entry(target).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 += score_row(store, &row).await?;
+            }
+            let mut people: Vec<(usize, i64, String)> = agg
+                .into_iter()
+                .map(|(id, (posts, score))| (posts, score, id))
+                .collect();
+            people.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+            people.truncate(limit(vars).clamp(1, 20));
+            let mut out = Vec::with_capacity(people.len());
+            for (posts, _score, target) in people {
+                let name = author(store, &target).await;
+                out.push(json!({
+                    "user_id": target, "name": name, "author_name": name,
+                    "post_count": posts,
+                    "follower_count": follower_count(store, &target).await?,
+                    "following_count": following_count(store, &target).await?,
+                    "followed_by_me": false,
+                }));
+            }
+            Ok(json!({"suggestedUsers": out}))
+        }
+        "toggleFollow" => {
+            let target = arg(vars, "userId").trim().to_string();
+            if target.is_empty() || target == user_id {
+                return Err("invalid_user".into());
+            }
+            let follower_pk = follows_by_user_partition(user_id);
+            let followee_pk = followers_by_user_partition(&target);
+            let key = DynamoStore::key_for_pair(user_id, &target);
+            let payload = json!({
+                "follower_id": user_id, "followee_id": target, "created_at": now_text(),
+            });
+            let following =
+                if let Some(row) = store.get(&follower_pk, &key).await.map_err(failure)? {
+                    store
+                        .delete_if_unchanged(&follower_pk, &row.key, &row.raw_payload)
+                        .await
+                        .map_err(failure)?;
+                    if let Ok(Some(reverse)) = store.get(&followee_pk, &key).await {
+                        let _ = store
+                            .delete_if_unchanged(&followee_pk, &reverse.key, &reverse.raw_payload)
+                            .await;
+                    }
+                    false
+                } else {
+                    store
+                        .put(&follower_pk, &key, &payload, None)
+                        .await
+                        .map_err(failure)?;
+                    let _ = store.put(&followee_pk, &key, &payload, None).await;
+                    true
+                };
+            Ok(json!({"toggleFollow": {
+                "following": following, "followee_id": target,
+                "follower_count": follower_count(store, &target).await?,
+            }}))
+        }
+        "followingFeed" => {
+            let ids = following_ids(store, user_id).await?;
+            let mut posts = visible_feed(store, user_id).await?;
+            posts.retain(|row| ids.contains(s(&row.payload, "user_id")));
+            posts.truncate(limit(vars));
+            Ok(json!({"followingFeed": decorate_many(store, posts, user_id).await?}))
+        }
+        "listCommunities" => {
+            ensure_seed_communities(store).await?;
+            let rows = store
+                .query(&communities_partition())
+                .await
+                .map_err(failure)?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                if !s(&row.payload, "id").is_empty() {
+                    out.push(community_meta(store, &row.payload, user_id).await?);
+                }
+            }
+            Ok(json!({"communities": out}))
+        }
+        "getCommunity" => {
+            ensure_seed_communities(store).await?;
+            let slug = [arg(vars, "slug"), arg(vars, "communityId"), arg(vars, "id")]
+                .into_iter()
+                .find(|v| !v.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if slug.is_empty() {
+                return Err("community_not_found".into());
+            }
+            let Some(row) = store
+                .get(&communities_partition(), &DynamoStore::key_for_id(&slug))
+                .await
+                .map_err(failure)?
+            else {
+                return Err("community_not_found".into());
+            };
+            let meta = community_meta(store, &row.payload, user_id).await?;
+            let hidden = hidden_authors(store, user_id).await?;
+            let mut posts = store
+                .query(&posts_community_partition(&slug))
+                .await
+                .map_err(failure)?;
+            posts.retain(|r| {
+                is_top_level(&r.payload)
+                    && n(&r.payload, "hidden") == 0
+                    && !hidden.contains(s(&r.payload, "user_id"))
+            });
+            newest(&mut posts);
+            posts.truncate(limit(vars));
+            Ok(json!({
+                "community": meta,
+                "posts": decorate_many(store, posts, user_id).await?,
+            }))
+        }
+        "createCommunity" => {
+            let name = arg(vars, "name").trim();
+            let name_chars: String = name.chars().take(60).collect();
+            if name_chars.chars().count() < 2 {
+                return Err("invalid_name".into());
+            }
+            let description: String = arg(vars, "description").trim().chars().take(240).collect();
+            let base = slugify(&name_chars);
+            if base.is_empty() {
+                return Err("invalid_name".into());
+            }
+            ensure_seed_communities(store).await?;
+            let creator_name = author(store, user_id).await;
+            let mut created: Option<Value> = None;
+            for suffix in 0..5 {
+                let slug = if suffix == 0 {
+                    base.clone()
+                } else {
+                    format!("{base}-{suffix}")
+                };
+                let payload = json!({
+                    "id": slug, "name": name_chars, "description": description,
+                    "creator_id": user_id, "creator_name": creator_name,
+                    "created_at": now_text(),
+                });
+                let member = json!({
+                    "user_id": user_id, "community_id": slug, "created_at": now_text(),
+                });
+                let key = DynamoStore::key_for_pair(user_id, &slug);
+                let actions = vec![
+                    store
+                        .put_item(
+                            &communities_partition(),
+                            &DynamoStore::key_for_id(&slug),
+                            &payload,
+                            None,
+                            None,
+                        )
+                        .map_err(failure)?,
+                    store
+                        .put_item(
+                            &community_members_by_user_partition(user_id),
+                            &key,
+                            &member,
+                            None,
+                            None,
+                        )
+                        .map_err(failure)?,
+                    store
+                        .put_item(
+                            &community_members_by_community_partition(&slug),
+                            &key,
+                            &member,
+                            None,
+                            None,
+                        )
+                        .map_err(failure)?,
+                ];
+                if store.transact(actions).await.is_ok() {
+                    created = Some(community_meta(store, &payload, user_id).await?);
+                    break;
+                }
+            }
+            match created {
+                Some(meta) => Ok(json!({"createCommunity": meta})),
+                None => Err(failure("community create failed".into())),
+            }
+        }
+        "toggleCommunityMembership" => {
+            let slug = [arg(vars, "communityId"), arg(vars, "slug"), arg(vars, "id")]
+                .into_iter()
+                .find(|v| !v.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if slug.is_empty() {
+                return Err("community_not_found".into());
+            }
+            let exists = store
+                .get(&communities_partition(), &DynamoStore::key_for_id(&slug))
+                .await
+                .map_err(failure)?
+                .is_some();
+            if !exists {
+                return Err("community_not_found".into());
+            }
+            let by_user_pk = community_members_by_user_partition(user_id);
+            let by_community_pk = community_members_by_community_partition(&slug);
+            let key = DynamoStore::key_for_pair(user_id, &slug);
+            let joined = if let Some(row) = store.get(&by_user_pk, &key).await.map_err(failure)? {
+                store
+                    .delete_if_unchanged(&by_user_pk, &row.key, &row.raw_payload)
+                    .await
+                    .map_err(failure)?;
+                if let Ok(Some(reverse)) = store.get(&by_community_pk, &key).await {
+                    let _ = store
+                        .delete_if_unchanged(&by_community_pk, &reverse.key, &reverse.raw_payload)
+                        .await;
+                }
+                false
+            } else {
+                let member = json!({
+                    "user_id": user_id, "community_id": slug, "created_at": now_text(),
+                });
+                store
+                    .put(&by_user_pk, &key, &member, None)
+                    .await
+                    .map_err(failure)?;
+                let _ = store.put(&by_community_pk, &key, &member, None).await;
+                true
+            };
+            let member_count = store
+                .query(&by_community_pk)
+                .await
+                .map_err(failure)?
+                .iter()
+                .filter(|r| s(&r.payload, "community_id") == slug)
+                .count();
+            Ok(json!({"toggleCommunityMembership": {
+                "joined": joined, "community_id": slug, "member_count": member_count,
+            }}))
         }
         "requestUploadUrl" => request_upload(store, config, user_id, vars).await,
         _ => Err(format!("unknown_operation: {operation}")),
