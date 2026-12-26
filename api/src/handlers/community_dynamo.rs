@@ -118,7 +118,33 @@ fn parse_ts(text: &str) -> i64 {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&normalized) {
         return dt.timestamp();
     }
-    chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+    // Stored timestamps end in offsets like "+00" that RFC 3339 parsing
+    // rejects; normalize "+HH"/"+HHMM" to "+HH:00"/"+HH:MM", then retry.
+    let trimmed = normalized.trim_end_matches('Z');
+    let fixed = match trimmed.rfind('+') {
+        Some(pos) if pos > 10 => {
+            let offset = &trimmed[pos + 1..];
+            let digits: String = offset.chars().filter(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 2 && offset.len() == 2 {
+                format!("{trimmed}:00")
+            } else if digits.len() == 4 && offset.len() == 4 {
+                format!("{}+{}:{}", &trimmed[..pos], &digits[..2], &digits[2..])
+            } else {
+                trimmed.to_string()
+            }
+        }
+        _ => trimmed.to_string(),
+    };
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&fixed) {
+        return dt.timestamp();
+    }
+    let naive_text = fixed
+        .rfind('+')
+        .filter(|pos| *pos > 10)
+        .map_or(fixed.as_str(), |pos| &fixed[..pos]);
+    chrono::NaiveDateTime::parse_from_str(naive_text, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(naive_text, "%Y-%m-%dT%H:%M:%S"))
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f"))
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S"))
         .map(|dt| dt.and_utc().timestamp())
         .unwrap_or(0)
@@ -1739,6 +1765,24 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_ts_handles_stored_formats() {
+        // 2026-12-26 16:25:38 UTC == 1798302338
+        assert_eq!(parse_ts("2026-12-26 16:25:38.367134+00"), 1_798_302_338);
+        assert_eq!(parse_ts("2026-12-26T16:25:38+00:00"), 1_798_302_338);
+        assert_eq!(parse_ts("2026-12-26 16:25:38+0000"), 1_798_302_338);
+        assert_eq!(parse_ts("2026-12-26T16:25:38Z"), 1_798_302_338);
+        assert_eq!(parse_ts("2026-12-26 16:25:38"), 1_798_302_338);
+        assert_eq!(parse_ts("nonsense"), 0);
+    }
+
+    #[test]
+    fn slugify_makes_url_safe_slugs() {
+        assert_eq!(slugify("Workout Form Checks"), "workout-form-checks");
+        assert_eq!(slugify("  Meal   Wins!! "), "meal-wins");
+        assert_eq!(slugify("!!!"), "");
+    }
 
     #[test]
     fn community_card_keeps_only_known_fields() {
