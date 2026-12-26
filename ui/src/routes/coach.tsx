@@ -4,7 +4,9 @@ import { MobileShell } from "@/components/MobileShell";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   ArrowUp,
+  FileText,
   History,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
   Mic,
@@ -42,7 +44,44 @@ export const Route = createFileRoute("/coach")({
   component: Coach,
 });
 
-type Msg = { role: "user" | "assistant"; content: string };
+type LocalAttachment = AiAttachment & {
+  label: string;
+  previewUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  durationSec?: number;
+};
+
+type Msg = {
+  role: "user" | "assistant";
+  content: string;
+  attachments?: LocalAttachment[];
+};
+
+function attachmentKindLabel(kind: string): string {
+  return kind === "audio" ? "Voice note" : kind === "image" ? "Photo" : kind === "pdf" ? "PDF" : "Attachment";
+}
+
+function summarizeAttachments(list: Array<{ kind: string }>): string {
+  const labels = [...new Set(list.map((a) => attachmentKindLabel(a.kind)))];
+  if (labels.length === 0) return "Attachment";
+  if (labels.length <= 2) return labels.join(" + ");
+  return `${list.length} attachments`;
+}
+
+function formatFileSize(bytes?: number): string | undefined {
+  if (!bytes) return undefined;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDuration(seconds?: number): string | undefined {
+  if (!seconds || seconds <= 0) return undefined;
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
 
 type QuotaInfo = { used: number; limit: number; tier?: string };
 
@@ -80,12 +119,13 @@ function Coach() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
-  const [attachments, setAttachments] = useState<AiAttachment[]>([]);
+  const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadKind, setUploadKind] = useState<string | null>(null);
   const [slowHint, setSlowHint] = useState(false);
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStartedAt = useRef(0);
   const chunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -164,6 +204,10 @@ function Coach() {
   }
 
   async function newSession() {
+    attachments.forEach((a) => {
+      if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    });
+    setAttachments([]);
     setMessages([]);
     setActiveId(null);
     setSheetOpen(false);
@@ -213,7 +257,7 @@ function Coach() {
     }
   }
 
-  async function attachBlob(blob: Blob) {
+  async function attachBlob(blob: Blob, fileName?: string, durationSec?: number) {
     setUploading(true);
     setUploadKind(
       blob.type.startsWith("audio/")
@@ -226,7 +270,24 @@ function Coach() {
     );
     try {
       const attachment = await uploadAiBlob(blob);
-      setAttachments((prev) => [...prev, attachment].slice(0, 4));
+      const label = attachmentKindLabel(attachment.kind);
+      const ext = blob.type.includes("mp4")
+        ? "m4a"
+        : blob.type.includes("ogg")
+          ? "ogg"
+          : "webm";
+      const name =
+        fileName ?? (attachment.kind === "audio" ? `voice-note.${ext}` : label);
+      const previewUrl =
+        attachment.kind === "image" || attachment.kind === "audio"
+          ? URL.createObjectURL(blob)
+          : undefined;
+      setAttachments((prev) =>
+        [
+          ...prev,
+          { ...attachment, label, previewUrl, fileName: name, fileSize: blob.size, durationSec },
+        ].slice(0, 4),
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed. Please try again.");
     } finally {
@@ -250,11 +311,19 @@ function Coach() {
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         setRecording(false);
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        const mime = recorder.mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: mime });
         chunksRef.current = [];
-        if (blob.size > 0) void attachBlob(blob);
+        const secs = recordingStartedAt.current
+          ? Math.round((Date.now() - recordingStartedAt.current) / 1000)
+          : undefined;
+        if (blob.size > 0) {
+          const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+          void attachBlob(blob, `voice-note.${ext}`, secs && secs > 0 ? secs : undefined);
+        }
       };
       recorderRef.current = recorder;
+      recordingStartedAt.current = Date.now();
       recorder.start();
       setRecording(true);
     } catch {
@@ -284,9 +353,15 @@ function Coach() {
     const curTitle = sessions.find((s) => s.id === sid)?.title;
     const shouldTitle = createdNow || isFirstMessage || curTitle === "New Chat" || !curTitle;
 
+    const sentAttachments = attachments;
+    const wireAttachments = sentAttachments.map(({ kind, key }) => ({ kind, key }));
     const newMsgs: Msg[] = [
       ...messages,
-      { role: "user", content: q || "[attachment]" },
+      {
+        role: "user",
+        content: q || summarizeAttachments(sentAttachments),
+        attachments: sentAttachments.length ? sentAttachments : undefined,
+      },
     ];
     setMessages([...newMsgs, { role: "assistant", content: "" }]);
     setInput("");
@@ -313,7 +388,7 @@ function Coach() {
     let streamedText = "";
     try {
       const res = await askCoachStream(
-        { session_id: sid as string, message: q, attachments },
+        { session_id: sid as string, message: q, attachments: wireAttachments },
         (delta) => {
           streamedText += delta;
           setMessages((prev) => {
@@ -337,7 +412,7 @@ function Coach() {
             data: {
               session_id: sid,
               messages: [{ role: "user", content: q }],
-              attachments,
+              attachments: wireAttachments,
             },
           });
           finishReply(res.reply, { used: res.used, limit: res.limit });
@@ -638,7 +713,44 @@ function Coach() {
                         </div>
                       ) : (
                         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-relaxed text-background">
-                          {m.content}
+                          {m.attachments?.length ? (
+                            <div className="mb-2 space-y-2">
+                              {m.attachments.map((att, ai) =>
+                                att.kind === "image" && att.previewUrl ? (
+                                  <img
+                                    key={ai}
+                                    src={att.previewUrl}
+                                    alt={att.label}
+                                    className="max-h-64 w-auto rounded-xl"
+                                  />
+                                ) : att.kind === "audio" && att.previewUrl ? (
+                                  <div key={ai} className="rounded-full bg-background px-2 py-1">
+                                    <audio controls src={att.previewUrl} className="h-9 w-56 max-w-full" />
+                                  </div>
+                                ) : (
+                                  <div
+                                    key={ai}
+                                    className="flex items-center gap-2 rounded-xl border border-current/25 bg-background/10 px-3 py-2"
+                                  >
+                                    <FileText className="h-5 w-5 shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold">
+                                        {att.fileName ?? att.label}
+                                      </p>
+                                      <p className="text-[11px] opacity-70">
+                                        {[att.label, formatDuration(att.durationSec), formatFileSize(att.fileSize)]
+                                          .filter(Boolean)
+                                          .join(" · ")}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ),
+                              )}
+                            </div>
+                          ) : null}
+                          {m.content && m.content !== summarizeAttachments(m.attachments ?? [])
+                            ? m.content
+                            : null}
                         </div>
                       )}
                     </div>
@@ -679,7 +791,7 @@ function Coach() {
                     onChange={(event) => {
                       const files = Array.from(event.currentTarget.files ?? []);
                       void (async () => {
-                        for (const file of files) await attachBlob(file);
+                        for (const file of files) await attachBlob(file, file.name);
                       })();
                       event.currentTarget.value = "";
                     }}
@@ -719,16 +831,33 @@ function Coach() {
                   {attachments.map((attachment, index) => (
                     <span
                       key={`${attachment.key}-${index}`}
-                      className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs font-medium"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-secondary py-1 pl-2 pr-1 text-xs font-medium"
                     >
-                      {attachment.kind}
+                      {attachment.kind === "image" ? (
+                        <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                      ) : attachment.kind === "audio" ? (
+                        <Mic className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="min-w-0 leading-tight">
+                        <span className="block truncate">
+                          {attachment.fileName ?? attachment.label}
+                        </span>
+                        <span className="block text-[10px] text-muted-foreground">
+                          {[attachment.label, formatDuration(attachment.durationSec), formatFileSize(attachment.fileSize)]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </span>
                       <button
                         type="button"
-                        aria-label={`Remove ${attachment.kind} attachment`}
-                        onClick={() =>
-                          setAttachments((prev) => prev.filter((_, i) => i !== index))
-                        }
-                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={`Remove ${attachment.label} attachment`}
+                        onClick={() => {
+                          if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+                          setAttachments((prev) => prev.filter((_, i) => i !== index));
+                        }}
+                        className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
                       >
                         <X className="h-3 w-3" />
                       </button>

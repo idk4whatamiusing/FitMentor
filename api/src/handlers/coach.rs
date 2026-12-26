@@ -463,14 +463,34 @@ pub async fn chat(
     };
 
     let stored_message = if message.is_empty() {
-        "[sent an attachment]".to_string()
+        let mut labels: Vec<&str> = Vec::new();
+        for attachment in &attachments {
+            let label = match attachment.kind.as_str() {
+                "audio" => "Voice note",
+                "image" => "Photo",
+                "pdf" => "PDF",
+                _ => "Attachment",
+            };
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        if labels.len() == 1 {
+            labels[0].to_string()
+        } else if labels.len() == 2 {
+            format!("{} + {}", labels[0], labels[1])
+        } else if labels.is_empty() {
+            "[sent an attachment]".to_string()
+        } else {
+            format!("{} attachments", attachments.len())
+        }
     } else {
         message.to_string()
     };
     let title = if row.title == "New Chat" {
         let from_message: String = message.chars().take(40).collect();
         if from_message.is_empty() {
-            "Attachment".to_string()
+            stored_message.clone()
         } else {
             from_message
         }
