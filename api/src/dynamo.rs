@@ -11,20 +11,72 @@
 //! - `TABLE#<domain>#<KIND>#<id>`: per-entity partitions (posts, likes,
 //!   replies, identity lookups, etc.).
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem};
 use aws_sdk_dynamodb::Client;
 use serde_json::Value;
+
+/// In-process read cache TTL. Short enough that cross-instance staleness is
+/// negligible (subscription activation polls for ~12s), long enough to absorb
+/// the burst of repeated reads a single page load makes. Writes through this
+/// store instance invalidate immediately; other instances expire naturally.
+const READ_CACHE_TTL: Duration = Duration::from_secs(10);
+const READ_CACHE_MAX_ENTRIES: usize = 512;
 
 #[derive(Clone)]
 pub struct DynamoStore {
     client: Client,
     table: String,
+    cache: Arc<ReadCache>,
 }
 
+#[derive(Clone)]
 pub struct DynamoRow {
     pub key: String,
     pub payload: Value,
     pub raw_payload: String,
+}
+
+/// Tiny TTL cache for DynamoDB read results, shared by all clones of a store
+/// (i.e. all handlers in one Lambda execution environment).
+pub struct ReadCache {
+    entries: Mutex<HashMap<String, (Instant, Vec<DynamoRow>)>>,
+}
+
+impl ReadCache {
+    fn new() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn get(&self, key: &str, now: Instant) -> Option<Vec<DynamoRow>> {
+        let mut entries = self.entries.lock().ok()?;
+        let (expires_at, rows) = entries.get(key)?;
+        if *expires_at <= now {
+            entries.remove(key);
+            return None;
+        }
+        Some(rows.clone())
+    }
+
+    fn put(&self, key: String, rows: Vec<DynamoRow>, now: Instant) {
+        if let Ok(mut entries) = self.entries.lock() {
+            if entries.len() >= READ_CACHE_MAX_ENTRIES {
+                entries.clear();
+            }
+            entries.insert(key, (now + READ_CACHE_TTL, rows));
+        }
+    }
+
+    fn invalidate(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
 }
 
 pub fn table_partition(source_table: &str) -> String {
@@ -55,9 +107,19 @@ pub fn entity_partition(source_table: &str, kind: &str, id: &str) -> String {
     scope_partition(source_table, &format!("{kind}#{id}"))
 }
 
+/// Skip caching oversized results (e.g. community feed partitions) so the
+/// in-process cache cannot bloat a small Lambda's memory.
+fn cacheable(rows: &[DynamoRow]) -> bool {
+    rows.iter().map(|row| row.raw_payload.len()).sum::<usize>() <= 65_536
+}
+
 impl DynamoStore {
     pub fn new(client: Client, table: String) -> Self {
-        Self { client, table }
+        Self {
+            client,
+            table,
+            cache: Arc::new(ReadCache::new()),
+        }
     }
 
     pub fn key_for_id(id: &str) -> String {
@@ -73,6 +135,10 @@ impl DynamoStore {
     }
 
     pub async fn get(&self, pk: &str, sk: &str) -> Result<Option<DynamoRow>, String> {
+        let cache_key = format!("G\0{pk}\0{sk}");
+        if let Some(rows) = self.cache.get(&cache_key, Instant::now()) {
+            return Ok(rows.into_iter().next());
+        }
         let result = self
             .client
             .get_item()
@@ -83,10 +149,16 @@ impl DynamoStore {
             .send()
             .await
             .map_err(|error| error.to_string())?;
-        result.item().map(parse_row).transpose()
+        let row = result.item().map(parse_row).transpose()?;
+        let rows: Vec<DynamoRow> = row.clone().into_iter().collect();
+        if cacheable(&rows) {
+            self.cache.put(cache_key, rows, Instant::now());
+        }
+        Ok(row)
     }
 
     pub async fn transact(&self, actions: Vec<TransactWriteItem>) -> Result<(), String> {
+        self.cache.invalidate();
         self.client
             .transact_write_items()
             .set_transact_items(Some(actions))
@@ -100,6 +172,10 @@ impl DynamoStore {
     /// or per-entity data; `TABLE#users` and the community feed are the only
     /// intentionally global partitions.
     pub async fn query(&self, pk: &str) -> Result<Vec<DynamoRow>, String> {
+        let cache_key = format!("Q\0{pk}");
+        if let Some(rows) = self.cache.get(&cache_key, Instant::now()) {
+            return Ok(rows);
+        }
         let mut rows = Vec::new();
         let mut next = None;
         loop {
@@ -119,6 +195,9 @@ impl DynamoStore {
             }
             next = response.last_evaluated_key().cloned();
             if next.is_none() {
+                if cacheable(&rows) {
+                    self.cache.put(cache_key, rows.clone(), Instant::now());
+                }
                 return Ok(rows);
             }
         }
@@ -144,6 +223,7 @@ impl DynamoStore {
         expected_old: Option<&str>,
         ttl: Option<i64>,
     ) -> Result<(), String> {
+        self.cache.invalidate();
         let serialized = serde_json::to_string(payload).map_err(|error| error.to_string())?;
         let mut request = self
             .client
@@ -172,6 +252,7 @@ impl DynamoStore {
         sk: &str,
         old_payload: &str,
     ) -> Result<(), String> {
+        self.cache.invalidate();
         self.client
             .delete_item()
             .table_name(&self.table)
@@ -258,6 +339,47 @@ fn parse_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(payload: &str) -> DynamoRow {
+        DynamoRow {
+            key: "KEY#[\"a\"]".to_string(),
+            payload: serde_json::json!({ "v": payload }),
+            raw_payload: payload.to_string(),
+        }
+    }
+
+    #[test]
+    fn read_cache_hit_expiry_and_invalidate() {
+        let cache = ReadCache::new();
+        let now = Instant::now();
+        assert!(cache.get("k", now).is_none());
+
+        cache.put("k".to_string(), vec![row("one")], now);
+        assert_eq!(cache.get("k", now).unwrap()[0].raw_payload, "one");
+        assert!(cache
+            .get("k", now + READ_CACHE_TTL - Duration::from_secs(1))
+            .is_some());
+        assert!(cache
+            .get("k", now + READ_CACHE_TTL + Duration::from_secs(1))
+            .is_none());
+
+        cache.put("k".to_string(), vec![row("two")], now);
+        cache.invalidate();
+        assert!(cache.get("k", now).is_none());
+    }
+
+    #[test]
+    fn read_cache_clears_when_full() {
+        let cache = ReadCache::new();
+        let now = Instant::now();
+        for i in 0..READ_CACHE_MAX_ENTRIES {
+            cache.put(format!("k{i}"), vec![row("x")], now);
+        }
+        assert!(cache.get("k0", now).is_some());
+        cache.put("overflow".to_string(), vec![row("y")], now);
+        assert!(cache.get("k0", now).is_none());
+        assert!(cache.get("overflow", now).is_some());
+    }
 
     #[test]
     fn key_matches_expected_format() {
