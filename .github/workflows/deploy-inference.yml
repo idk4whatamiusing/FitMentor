@@ -33,6 +33,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      - uses: docker/setup-buildx-action@v3
+
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: "1.16.4"
@@ -76,6 +78,8 @@ jobs:
             --build-arg MODEL_SHA256=6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e \
             --build-arg MMPROJ_FILE= \
             --build-arg MMPROJ_SHA256= \
+            --cache-from "type=registry,ref=${registry}/${ECR_REPOSITORY}:buildcache" \
+            --cache-to "type=registry,ref=${registry}/${ECR_REPOSITORY}:buildcache,mode=max" \
             -f Dockerfile .
           media_type=$(aws ecr batch-get-image \
             --repository-name "$ECR_REPOSITORY" \
@@ -106,6 +110,8 @@ jobs:
             --build-arg MODEL_SHA256=6f67b8036b2469fcd71728702720c6b51aebd759b78137a8120733b4d66438bc \
             --build-arg MMPROJ_FILE=mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf \
             --build-arg MMPROJ_SHA256=921dc7e259f308e5b027111fa185efcbf33db13f6e35749ddf7f5cdb60ef520b \
+            --cache-from "type=registry,ref=${registry}/${VISION_REPOSITORY}:buildcache" \
+            --cache-to "type=registry,ref=${registry}/${VISION_REPOSITORY}:buildcache,mode=max" \
             -f Dockerfile .
           media_type=$(aws ecr batch-get-image \
             --repository-name "$VISION_REPOSITORY" \
@@ -136,6 +142,8 @@ jobs:
             --build-arg MODEL_SHA256=05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d \
             --build-arg MMPROJ_FILE=mmproj-Qwen3-ASR-0.6B-Q8_0.gguf \
             --build-arg MMPROJ_SHA256=3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d \
+            --cache-from "type=registry,ref=${registry}/${ASR_REPOSITORY}:buildcache" \
+            --cache-to "type=registry,ref=${registry}/${ASR_REPOSITORY}:buildcache,mode=max" \
             -f Dockerfile .
           media_type=$(aws ecr batch-get-image \
             --repository-name "$ASR_REPOSITORY" \
