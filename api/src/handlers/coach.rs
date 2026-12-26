@@ -433,6 +433,11 @@ pub async fn chat(
             } else {
                 message.to_string()
             };
+            if attachments.iter().any(|a| a.kind == "audio") {
+                text.push_str(
+                    "\nIf the user asks you to transcribe the voice note, output the transcript exactly as written in the attachment content above before anything else.",
+                );
+            }
             text.push_str("\n\n[Attachment content]\n");
             text.push_str(&context.text);
             text
