@@ -451,6 +451,17 @@ pub async fn chat(
     };
     let prompt = chat_prompt_budget(&recent, &effective_message, prompt_budget);
 
+    // A literal "transcribe" request is answered with the ASR transcript
+    // verbatim instead of asking the coach model to paraphrase it.
+    let direct_reply = if message.to_ascii_lowercase().contains("transcrib") {
+        context
+            .as_ref()
+            .map(|c| c.transcript.trim().to_string())
+            .filter(|t| !t.is_empty())
+    } else {
+        None
+    };
+
     let stored_message = if message.is_empty() {
         "[sent an attachment]".to_string()
     } else {
@@ -468,6 +479,48 @@ pub async fn chat(
     };
 
     if stream {
+        if let Some(reply_text) = &direct_reply {
+            insert_messages(
+                &state,
+                session_id,
+                &auth_user.user_id,
+                &[("user".to_string(), stored_message.clone())],
+            )
+            .await?;
+            if let Some(context) = &context {
+                vision::delete_ai_keys(&state, &context.keys).await;
+            }
+            persist_streamed_reply(
+                &state,
+                session_id,
+                &auth_user.user_id,
+                &messages,
+                &stored_message,
+                &title,
+                reply_text,
+            )
+            .await;
+            let events = vec![
+                Ok::<ByteBytes, std::io::Error>(ByteBytes::from(format!(
+                    "data: {}\n\n",
+                    json!({ "delta": reply_text })
+                ))),
+                Ok(ByteBytes::from(format!(
+                    "data: {}\n\n",
+                    json!({ "done": true, "used": quota.used, "limit": quota.limit })
+                ))),
+            ];
+            let mut response = Response::new(axum::body::Body::from_stream(
+                futures_util::stream::iter(events),
+            ));
+            response
+                .headers_mut()
+                .insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+            return Ok(response);
+        }
         // Open the upstream stream first: if the worker cannot stream
         // (e.g. an older adapter answering buffered JSON), fail before
         // persisting anything so clients can safely fall back to buffered.
@@ -532,7 +585,10 @@ pub async fn chat(
         return Ok(response);
     }
 
-    let reply = planner::call_ai(&state, &system, &prompt, 320).await;
+    let reply = match direct_reply {
+        Some(text) => Some(text),
+        None => planner::call_ai(&state, &system, &prompt, 320).await,
+    };
     if let Some(context) = &context {
         vision::delete_ai_keys(&state, &context.keys).await;
     }

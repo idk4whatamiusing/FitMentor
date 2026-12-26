@@ -146,6 +146,7 @@ pub async fn delete_ai_keys(state: &AppState, keys: &[String]) {
 /// PDF excerpts) ready to enter a text-model prompt.
 pub struct AttachmentContext {
     pub text: String,
+    pub transcript: String,
     pub keys: Vec<String>,
 }
 
@@ -258,13 +259,15 @@ pub async fn attachment_context(
 ) -> Result<AttachmentContext, ApiError> {
     let resolved = resolve_attachments(state, user_id, attachments, query).await?;
     let mut sections = describe_images(state, &resolved.image_urls, describe_prompt).await?;
-    sections.extend(transcribe_audios(state, &resolved.audio_urls).await?);
+    let audio_sections = transcribe_audios(state, &resolved.audio_urls).await?;
+    sections.extend(audio_sections.iter().cloned());
     if !resolved.pdf_excerpt.is_empty() {
         sections.push(format!("[PDF excerpt]\n{}", resolved.pdf_excerpt));
     }
     let text = truncated(&sections.join("\n\n"), 6000);
     Ok(AttachmentContext {
         text,
+        transcript: audio_sections.join("\n"),
         keys: resolved.keys,
     })
 }
