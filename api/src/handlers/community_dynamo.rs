@@ -67,6 +67,10 @@ fn likes_partition(post_id: &str) -> String {
     entity_partition("community_likes", "POST", post_id)
 }
 
+fn likes_by_user_partition(user_id: &str) -> String {
+    user_partition("community_likes_by_user", user_id)
+}
+
 fn notifications_partition(user_id: &str) -> String {
     user_partition("community_notifications", user_id)
 }
@@ -802,9 +806,33 @@ pub async fn execute(
     vars: &Value,
 ) -> Result<Value, String> {
     match operation {
-        "feed" | "myPosts" | "search" => {
+        "feed" | "myPosts" | "myLikedPosts" | "search" => {
             let mut selected = if operation == "feed" {
                 visible_feed(store, user_id).await?
+            } else if operation == "myLikedPosts" {
+                let mut mirrors = store
+                    .query(&likes_by_user_partition(user_id))
+                    .await
+                    .map_err(failure)?;
+                mirrors.retain(|row| s(&row.payload, "user_id") == user_id);
+                mirrors
+                    .sort_by(|a, b| s(&b.payload, "created_at").cmp(s(&a.payload, "created_at")));
+                let hidden = hidden_authors(store, user_id).await?;
+                let mut posts = Vec::new();
+                for mirror in mirrors.into_iter().take(limit(vars).saturating_mul(3)) {
+                    let post_id = s(&mirror.payload, "post_id");
+                    if post_id.is_empty() {
+                        continue;
+                    }
+                    if let Ok(Some(post)) = get_post(store, post_id).await {
+                        if n(&post.payload, "hidden") == 0
+                            && !hidden.contains(s(&post.payload, "user_id"))
+                        {
+                            posts.push(post);
+                        }
+                    }
+                }
+                posts
             } else if operation == "myPosts" {
                 let mut posts = store
                     .query(&posts_user_partition(user_id))
@@ -832,6 +860,7 @@ pub async fn execute(
             let key = match operation {
                 "feed" => "feed",
                 "myPosts" => "myPosts",
+                "myLikedPosts" => "myLikedPosts",
                 _ => "search",
             };
             Ok(json!({ key: decorate_many(store,selected,user_id).await? }))
@@ -960,12 +989,25 @@ pub async fn execute(
             };
             let partition = likes_partition(id);
             let key = DynamoStore::key_for_pair(id, user_id);
+            let mirror_key = DynamoStore::key_for_pair(user_id, id);
             let existing = store.get(&partition, &key).await.map_err(failure)?;
             let liked = if let Some(row) = existing {
                 store
                     .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
                     .await
                     .map_err(failure)?;
+                if let Ok(Some(mirror)) = store
+                    .get(&likes_by_user_partition(user_id), &mirror_key)
+                    .await
+                {
+                    let _ = store
+                        .delete_if_unchanged(
+                            &likes_by_user_partition(user_id),
+                            &mirror.key,
+                            &mirror.raw_payload,
+                        )
+                        .await;
+                }
                 false
             } else {
                 store
@@ -978,6 +1020,15 @@ pub async fn execute(
                     .await
                     .map_err(failure)?;
                 notify(store, s(&post.payload, "user_id"), user_id, id, "like").await?;
+                // Mirror under the liker so "Liked" can list their posts.
+                let _ = store
+                    .put(
+                        &likes_by_user_partition(user_id),
+                        &mirror_key,
+                        &json!({"post_id":id,"user_id":user_id,"created_at":now_text()}),
+                        None,
+                    )
+                    .await;
                 true
             };
             let count = store

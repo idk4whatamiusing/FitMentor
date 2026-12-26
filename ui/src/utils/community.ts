@@ -101,6 +101,13 @@ export const community = {
     );
   },
 
+  myLikedPosts(limit = 20) {
+    return gql<{ myLikedPosts: CommunityPost[] }>(
+      "query myLikedPosts($limit: Int)",
+      { limit },
+    );
+  },
+
   search(query: string, limit = 20) {
     return gql<{ search: CommunityPost[] }>(
       "query search($query: String, $limit: Int)",
