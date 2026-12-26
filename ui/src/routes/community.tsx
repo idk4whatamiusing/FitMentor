@@ -534,21 +534,6 @@ function CommunityPage() {
                 <button type="button" onClick={() => selectTab("liked")} className={navClass(tab === "liked" && !isSearching)}>
                   <Heart className="h-4 w-4 shrink-0" /> Liked
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNotifications(!showNotifications);
-                    if (!showNotifications) loadNotifications();
-                  }}
-                  className={navClass(showNotifications)}
-                >
-                  <Bell className="h-4 w-4 shrink-0" /> Notifications
-                  {unreadCount > 0 ? (
-                    <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1 text-[10px] font-bold text-ink">
-                      {unreadCount > 9 ? "9+" : unreadCount}
-                    </span>
-                  ) : null}
-                </button>
               </nav>
 
               <div className="space-y-1 rounded-2xl border border-border bg-card p-2">
