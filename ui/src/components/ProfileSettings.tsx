@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import { SectionLabel } from "@/components/editorial";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
-const PLANS: {
+export const PLANS: {
   tier: PlanTier;
   name: string;
   price: number;
@@ -361,7 +361,7 @@ export function ProfileSettings() {
   );
 }
 
-function PolarCheckout({ tier, onClose }: { tier: PlanTier; onClose: () => void }) {
+export function PolarCheckout({ tier, onClose }: { tier: PlanTier; onClose: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const plan = PLANS.find((p) => p.tier === tier);

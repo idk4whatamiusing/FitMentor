@@ -1,0 +1,1172 @@
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  ArrowLeft,
+  Bell,
+  Camera,
+  ChevronRight,
+  CreditCard,
+  Download,
+  Loader,
+  LogOut,
+  Palette,
+  Search,
+  Shield,
+  User,
+  type LucideIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+import { MobileShell } from "@/components/MobileShell";
+import { Avatar } from "@/components/Avatar";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { PLANS, PolarCheckout } from "@/components/ProfileSettings";
+import { cn } from "@/utils/cn";
+import { useAuth, logout, forgetDevice } from "@/utils/oauth";
+import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
+import type { Profile } from "@fitmentor/shared";
+import {
+  loadSubscription,
+  saveSubscription,
+  clearSubscription,
+  getPlanName,
+  type PlanTier,
+  type Subscription,
+} from "@/utils/subscription";
+import {
+  syncProfile,
+  fetchProfile,
+  fetchSubscription,
+  fetchLogRange,
+  requestAvatarUpload,
+  saveAvatar,
+  removeAvatar,
+} from "@/services/sync";
+import { prepareAvatarImage, uploadAvatarNative } from "@/utils/avatar";
+import { isPlayBuild } from "@/utils/distribution";
+import type { SuggestedUser } from "@/utils/community";
+
+export const Route = createFileRoute("/settings")({
+  head: () => ({ meta: [{ title: "Settings — FitMentor" }] }),
+  component: SettingsPage,
+});
+
+type SectionId = "profile" | "plan" | "appearance" | "notifications" | "privacy" | "session";
+
+const SECTIONS: {
+  id: SectionId;
+  label: string;
+  group: string;
+  icon: LucideIcon;
+  keywords: string;
+  blurb: string;
+}[] = [
+  {
+    id: "profile",
+    label: "Personal details",
+    group: "Account",
+    icon: User,
+    keywords: "avatar photo name age height weight goal diet budget profile picture",
+    blurb: "Your photo, basics and daily targets.",
+  },
+  {
+    id: "plan",
+    label: "Plan & billing",
+    group: "Account",
+    icon: CreditCard,
+    keywords: "subscription premium pro elite price upgrade payment polar renew cancel",
+    blurb: "Free, Basic and Elite — upgrade or manage your plan.",
+  },
+  {
+    id: "appearance",
+    label: "Appearance",
+    group: "Preferences",
+    icon: Palette,
+    keywords: "theme dark light mode",
+    blurb: "Light or dark, your call.",
+  },
+  {
+    id: "notifications",
+    label: "Notifications",
+    group: "Preferences",
+    icon: Bell,
+    keywords: "replies reshares followers alerts notify",
+    blurb: "Choose what pings you inside the app.",
+  },
+  {
+    id: "privacy",
+    label: "Privacy & your data",
+    group: "Privacy & data",
+    icon: Shield,
+    keywords: "blocked block download export data privacy",
+    blurb: "Blocked accounts and a copy of everything we hold on you.",
+  },
+  {
+    id: "session",
+    label: "Session & sign-in",
+    group: "Security & session",
+    icon: LogOut,
+    keywords: "sign out logout forget device account security",
+    blurb: "Sign-in state and this device.",
+  },
+];
+
+const SECTION_IDS = SECTIONS.map((s) => s.id);
+
+type NotifPrefs = { reply: boolean; reshare: boolean; follow: boolean };
+
+function Toggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "relative h-6 w-11 shrink-0 rounded-full transition-colors",
+        checked ? "bg-orange" : "bg-secondary",
+      )}
+    >
+      <span
+        className={cn(
+          "absolute top-0.5 h-5 w-5 rounded-full bg-cream shadow transition-all",
+          checked ? "left-[1.375rem]" : "left-0.5 bg-muted-foreground/60",
+        )}
+      />
+    </button>
+  );
+}
+
+const inputClass =
+  "h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-orange disabled:opacity-50";
+const labelClass = "label-micro text-muted-foreground";
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className={labelClass}>{label}</span>
+      <span className="mt-1.5 block">{children}</span>
+    </label>
+  );
+}
+
+function SettingsPage() {
+  const authUser = useAuth();
+  const userId = authUser?.sub ?? "";
+  const hash = useLocation({ select: (location) => location.hash });
+  const { profile, loading: profileLoading } = useProfile();
+  const saveProfileServer = useServerFn(syncProfile);
+  const getSubServer = useServerFn(fetchSubscription);
+  const requestAvatarServer = useServerFn(requestAvatarUpload);
+  const saveAvatarServer = useServerFn(saveAvatar);
+  const removeAvatarServer = useServerFn(removeAvatar);
+
+  const [section, setSection] = useState<SectionId | null>(null);
+  const [query, setQuery] = useState("");
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [sub, setSub] = useState<Subscription | null>(() => loadSubscription());
+  const [checkoutTier, setCheckoutTier] = useState<PlanTier | null>(null);
+  const [prefs, setPrefs] = useState<NotifPrefs>({ reply: true, reshare: true, follow: true });
+  const [blocked, setBlocked] = useState<SuggestedUser[]>([]);
+  const [blockedLoading, setBlockedLoading] = useState(false);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  // Deep links: /settings#plan (coach badge), #privacy, etc.
+  useEffect(() => {
+    if (SECTION_IDS.includes(hash as SectionId)) {
+      setSection(hash as SectionId);
+    }
+  }, [hash]);
+
+  // Keep the edit draft in sync with the loaded profile.
+  useEffect(() => {
+    if (profile) {
+      setDraft(profile);
+      setPrefs({
+        reply: profile.notificationPrefs?.reply ?? true,
+        reshare: profile.notificationPrefs?.reshare ?? true,
+        follow: profile.notificationPrefs?.follow ?? true,
+      });
+    }
+  }, [profile]);
+
+  const applyServerSubscription = (json: any): boolean => {
+    const srv = json?.data?.subscription;
+    if (!srv?.tier || srv.tier === "free") return false;
+    const now = new Date();
+    saveSubscription({
+      tier: srv.tier as PlanTier,
+      startDate: now.toISOString(),
+      expiryDate: srv.currentPeriodEnd || now.toISOString(),
+      paymentMethod: "polar",
+    });
+    setSub(loadSubscription());
+    return true;
+  };
+
+  useEffect(() => {
+    setSub(loadSubscription());
+    const handler = () => setSub(loadSubscription());
+    window.addEventListener("fitmentor:subscription", handler);
+    getSubServer()
+      .then(applyServerSubscription)
+      .catch(() => undefined);
+    return () => window.removeEventListener("fitmentor:subscription", handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Polar checkout returns to ?checkout=success — activate + poll here.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "success") return;
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}#plan`);
+    setSection("plan");
+    let attempts = 6;
+    const poll = () => {
+      getSubServer()
+        .then((json: any) => {
+          if (applyServerSubscription(json)) {
+            toast.success(`${getPlanName(json.data.subscription.tier)} plan activated`);
+          } else if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          } else {
+            toast.message("Payment received — refresh in a moment if your plan hasn't updated.");
+          }
+        })
+        .catch(() => {
+          if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          }
+        });
+    };
+    poll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadBlocked = async () => {
+    setBlockedLoading(true);
+    try {
+      const { community } = await import("@/utils/community");
+      const data = await community.blockedUsers(50);
+      setBlocked(data.blockedUsers);
+    } catch {
+      setBlocked([]);
+    } finally {
+      setBlockedLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (section === "privacy") void loadBlocked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
+
+  const draftTargets = draft ? calcTargets(draft) : null;
+  const activeSub =
+    sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date() ? sub : null;
+  const displayName = profile?.name || authUser?.email?.split("@")[0] || "User";
+
+  const persistProfile = async (next: Profile): Promise<boolean> => {
+    const res: any = await saveProfileServer({ data: next });
+    if (res && res.ok === false) return false;
+    saveProfile(next);
+    return true;
+  };
+
+  const saveEdits = async () => {
+    if (!draft || savingProfile) return;
+    setSavingProfile(true);
+    try {
+      const ok = await persistProfile({
+        ...draft,
+        avatarKey: profile?.avatarKey ?? null,
+        avatarUrl: profile?.avatarUrl ?? null,
+      });
+      if (ok) toast.success("Profile saved");
+      else toast.error("Could not save your profile");
+    } catch {
+      toast.error("Could not save your profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const togglePref = async (key: keyof NotifPrefs) => {
+    if (!profile) return;
+    const next = { ...prefs, [key]: !prefs[key] };
+    setPrefs(next);
+    try {
+      const ok = await persistProfile({ ...profile, notificationPrefs: next });
+      if (!ok) throw new Error("save failed");
+    } catch {
+      setPrefs(prefs);
+      toast.error("Could not save notification settings");
+    }
+  };
+
+  const applySavedAvatar = (saved: Profile | null | undefined) => {
+    if (!saved?.avatarUrl || !profile) return;
+    const updated = { ...profile, avatarKey: saved.avatarKey ?? null, avatarUrl: saved.avatarUrl };
+    saveProfile(updated);
+    setDraft((prev) => (prev ? { ...prev, avatarKey: updated.avatarKey, avatarUrl: updated.avatarUrl } : prev));
+    toast.success("Avatar updated");
+  };
+
+  const pickAvatar = async () => {
+    if (avatarBusy) return;
+    try {
+      const { isNativePlatform, pickNativeMedia } = await import("@/utils/community");
+      if (isNativePlatform()) {
+        setAvatarBusy(true);
+        const picked = await pickNativeMedia();
+        const image = picked.find((p) => p.mimeType.startsWith("image/")) ?? picked[0];
+        if (!image) return;
+        applySavedAvatar(await uploadAvatarNative(image));
+      } else {
+        avatarInputRef.current?.click();
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update your avatar");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const onAvatarFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setAvatarBusy(true);
+    const preview = URL.createObjectURL(file);
+    setAvatarPreview(preview);
+    try {
+      const { blob, contentType } = await prepareAvatarImage(file);
+      // Route through the same server-fn pair uploadAvatarBlob uses, but with
+      // this page's useServerFn wrappers for native compatibility.
+      const presigned = await requestAvatarServer({ data: { contentType, size: blob.size } });
+      const upload = (presigned as any)?.data;
+      if (!upload) throw new Error("Avatar uploads are not available right now.");
+      const response = await fetch(upload.uploadUrl, {
+        method: "PUT",
+        headers: upload.headers,
+        body: blob,
+      });
+      if (!response.ok) throw new Error("Upload failed. Try again.");
+      const saved = await saveAvatarServer({ data: { key: upload.key } });
+      applySavedAvatar(saved?.data?.profile ?? null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update your avatar");
+    } finally {
+      setAvatarBusy(false);
+      setTimeout(() => setAvatarPreview(null), 800);
+    }
+  };
+
+  const removeAvatarFlow = async () => {
+    if (avatarBusy || !profile) return;
+    setAvatarBusy(true);
+    try {
+      const res: any = await removeAvatarServer();
+      const updated = { ...profile, avatarKey: null, avatarUrl: null };
+      saveProfile(updated);
+      setDraft((prev) => (prev ? { ...prev, avatarKey: null, avatarUrl: null } : prev));
+      void res;
+      toast.success("Avatar removed");
+    } catch {
+      toast.error("Could not remove your avatar");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const unblock = async (person: SuggestedUser) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.unblockUser(person.user_id);
+      setBlocked((prev) => prev.filter((u) => u.user_id !== person.user_id));
+      toast.success(`Unblocked ${person.name}`);
+    } catch {
+      toast.error("Could not unblock this account");
+    }
+  };
+
+  const downloadData = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const { community } = await import("@/utils/community");
+      const to = new Date();
+      const from = new Date(to);
+      from.setDate(to.getDate() - 364);
+      const fmt = (d: Date) => d.toISOString().slice(0, 10);
+      const [serverProfile, logs, postsData, commentsData, subJson] = await Promise.all([
+        fetchProfile().catch(() => null),
+        fetchLogRange({ data: { from: fmt(from), to: fmt(to) } }).catch(() => []),
+        userId
+          ? community.postsByUser(userId, 50, "posts").catch(() => null)
+          : Promise.resolve(null),
+        userId
+          ? community.postsByUser(userId, 50, "comments").catch(() => null)
+          : Promise.resolve(null),
+        getSubServer().catch(() => null),
+      ]);
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        profile: serverProfile ?? profile,
+        logs,
+        posts: postsData?.postsByUser ?? [],
+        comments: commentsData?.postsByUser ?? [],
+        subscription: (subJson as any)?.data?.subscription ?? null,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "fitmentor-data.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast.success("Your data export downloaded");
+    } catch {
+      toast.error("Could not export your data");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const navValue = (id: SectionId): string | undefined => {
+    switch (id) {
+      case "plan":
+        return getPlanName(activeSub?.tier ?? "free");
+      case "notifications": {
+        const on = Object.values(prefs).filter(Boolean).length;
+        return `${on} of 3 on`;
+      }
+      case "privacy":
+        return blocked.length > 0 ? `${blocked.length} blocked` : undefined;
+      case "session":
+        return authUser?.email ?? undefined;
+      default:
+        return undefined;
+    }
+  };
+
+  const groupLabels = ["Account", "Preferences", "Privacy & data", "Security & session"];
+  const searchResults = query.trim()
+    ? SECTIONS.filter((s) =>
+        `${s.label} ${s.group} ${s.keywords}`.toLowerCase().includes(query.trim().toLowerCase()),
+      )
+    : [];
+
+  const goToSection = (id: SectionId) => {
+    setSection(id);
+    setQuery("");
+  };
+
+  const navRow = (item: (typeof SECTIONS)[number]) => {
+    const Icon = item.icon;
+    const value = navValue(item.id);
+    const active = (section ?? "profile") === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => setSection(item.id)}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
+          active
+            ? "bg-secondary text-foreground"
+            : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+        )}
+      >
+        <Icon className="h-4 w-4 shrink-0 text-orange" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{item.label}</span>
+          {value ? <span className="block truncate text-xs text-muted-foreground">{value}</span> : null}
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground lg:hidden" />
+      </button>
+    );
+  };
+
+  const sectionShell = (id: SectionId, title: string, blurb: string, children: React.ReactNode) => (
+    <section aria-label={title}>
+      <button
+        type="button"
+        onClick={() => setSection(null)}
+        className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground lg:hidden"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" /> Settings
+      </button>
+      <h2 className="mt-4 text-xl font-semibold lg:mt-0">{title}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">{blurb}</p>
+      <div className="mt-4 space-y-4">{children}</div>
+      <span className="hidden">{id}</span>
+    </section>
+  );
+
+  const setDraftField = <K extends keyof Profile>(field: K, value: Profile[K]) => {
+    setDraft((prev) => (prev ? { ...prev, [field]: value } : prev));
+  };
+
+  const profilePane = profile ? (
+    sectionShell(
+      "profile",
+      "Personal details",
+      "Your photo, basics and daily targets. Changes save to your coach everywhere.",
+      <>
+        <div className="rounded-[2rem] border border-border bg-card p-6">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={pickAvatar}
+                disabled={avatarBusy || profileLoading}
+                aria-label="Change avatar"
+                className="relative block rounded-[2rem] transition-opacity hover:opacity-90 disabled:opacity-60"
+              >
+                <Avatar
+                  url={avatarPreview ?? profile.avatarUrl}
+                  name={profile.name}
+                  className="h-24 w-24 rounded-[2rem]"
+                  textClassName="text-2xl"
+                />
+                <span className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-ink text-cream shadow">
+                  {avatarBusy ? (
+                    <Loader className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Camera className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={onAvatarFile}
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-lg font-semibold">{profile.name}</p>
+              <p className="truncate text-sm text-muted-foreground">
+                {authUser?.email ?? "Community member"}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {GOAL_LABEL[profile.goal]} · {profile.experience} · {profile.place}
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={pickAvatar}
+                  disabled={avatarBusy}
+                  className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground disabled:opacity-50"
+                >
+                  {avatarBusy ? "Uploading…" : "Change photo"}
+                </button>
+                {profile.avatarKey ? (
+                  <button
+                    type="button"
+                    onClick={removeAvatarFlow}
+                    disabled={avatarBusy}
+                    className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-destructive disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {draft ? (
+          <div className="rounded-[2rem] border border-border bg-card p-6">
+            <p className="label-micro text-muted-foreground">The basics</p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field label="Name">
+                <input
+                  className={inputClass}
+                  value={draft.name}
+                  onChange={(e) => setDraftField("name", e.target.value)}
+                />
+              </Field>
+              <Field label="Age">
+                <input
+                  type="number"
+                  min={10}
+                  max={100}
+                  className={inputClass}
+                  value={draft.age}
+                  onChange={(e) => setDraftField("age", Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Gender">
+                <select
+                  className={inputClass}
+                  value={draft.gender}
+                  onChange={(e) => setDraftField("gender", e.target.value as Profile["gender"])}
+                >
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="other">Other</option>
+                </select>
+              </Field>
+              <Field label="Goal">
+                <select
+                  className={inputClass}
+                  value={draft.goal}
+                  onChange={(e) => setDraftField("goal", e.target.value as Profile["goal"])}
+                >
+                  {(Object.keys(GOAL_LABEL) as (keyof typeof GOAL_LABEL)[]).map((goal) => (
+                    <option key={goal} value={goal}>
+                      {GOAL_LABEL[goal]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Height (cm)">
+                <input
+                  type="number"
+                  min={100}
+                  max={250}
+                  className={inputClass}
+                  value={draft.heightCm}
+                  onChange={(e) => setDraftField("heightCm", Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Weight (kg)">
+                <input
+                  type="number"
+                  min={30}
+                  max={300}
+                  className={inputClass}
+                  value={draft.weightKg}
+                  onChange={(e) => setDraftField("weightKg", Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Experience">
+                <select
+                  className={inputClass}
+                  value={draft.experience}
+                  onChange={(e) =>
+                    setDraftField("experience", e.target.value as Profile["experience"])
+                  }
+                >
+                  <option value="beginner">Beginner</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="advanced">Advanced</option>
+                </select>
+              </Field>
+              <Field label="Diet">
+                <select
+                  className={inputClass}
+                  value={draft.diet}
+                  onChange={(e) => setDraftField("diet", e.target.value as Profile["diet"])}
+                >
+                  <option value="veg">Vegetarian</option>
+                  <option value="egg">Egg</option>
+                  <option value="nonveg">Non-veg</option>
+                </select>
+              </Field>
+              <Field label="Training place">
+                <select
+                  className={inputClass}
+                  value={draft.place}
+                  onChange={(e) => setDraftField("place", e.target.value as Profile["place"])}
+                >
+                  <option value="gym">Gym</option>
+                  <option value="home">Home</option>
+                </select>
+              </Field>
+              <Field label="Workout days / week">
+                <select
+                  className={inputClass}
+                  value={draft.daysPerWeek}
+                  onChange={(e) => setDraftField("daysPerWeek", Number(e.target.value))}
+                >
+                  {[2, 3, 4, 5, 6].map((days) => (
+                    <option key={days} value={days}>
+                      {days} days
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Food budget (₹/day)">
+                <input
+                  type="number"
+                  min={0}
+                  step={10}
+                  className={inputClass}
+                  value={draft.budgetPerDay}
+                  onChange={(e) => setDraftField("budgetPerDay", Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Health conditions">
+                <input
+                  className={inputClass}
+                  value={draft.healthConditions.join(", ")}
+                  placeholder="e.g. knee pain, asthma"
+                  onChange={(e) =>
+                    setDraftField(
+                      "healthConditions",
+                      e.target.value.split(",").map((v) => v.trim()).filter(Boolean),
+                    )
+                  }
+                />
+              </Field>
+            </div>
+            {draftTargets ? (
+              <div className="mt-5 grid grid-cols-2 gap-4 border-t border-border pt-4 sm:grid-cols-4">
+                {[
+                  ["Calories", draftTargets.calories, "kcal"],
+                  ["Protein", draftTargets.protein, "g"],
+                  ["Carbs", draftTargets.carbs, "g"],
+                  ["Fat", draftTargets.fat, "g"],
+                ].map(([label, value, unit]) => (
+                  <div key={label as string}>
+                    <p className="label-micro text-muted-foreground">{label}</p>
+                    <p className="mt-1 text-xl font-medium tabular-nums">{value}</p>
+                    <p className="text-[10px] text-muted-foreground">{unit}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={saveEdits}
+              disabled={savingProfile}
+              className="mt-5 inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-background disabled:opacity-50"
+            >
+              {savingProfile ? <Loader className="h-3.5 w-3.5 animate-spin" /> : null}
+              Save changes
+            </button>
+          </div>
+        ) : null}
+      </>,
+    )
+  ) : (
+    sectionShell(
+      "profile",
+      "Personal details",
+      "Your photo, basics and daily targets.",
+      <div className="rounded-[2rem] border border-border bg-card p-6">
+        <p className="text-sm text-muted-foreground">
+          Finish setup to see and edit your profile here.
+        </p>
+        <Link
+          to="/onboarding"
+          className="mt-3 inline-block rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background"
+        >
+          Set up profile
+        </Link>
+      </div>,
+    )
+  );
+
+  const planPane = sectionShell(
+    "plan",
+    "Plan & billing",
+    "Free is a real plan. Paid tiers unlock the full coach and deeper feedback.",
+    <>
+      {activeSub ? (
+        <div className="rounded-[2rem] bg-ink p-6 text-cream lg:p-8">
+          <p className="label-micro text-orange">Active plan</p>
+          <h3 className="mt-3 text-2xl font-semibold">{getPlanName(activeSub.tier)}</h3>
+          <p className="mt-1 text-sm text-cream/60">
+            Renews {new Date(activeSub.expiryDate).toLocaleDateString("en-IN")}
+          </p>
+          <div className="mt-5 border-t border-white/10 pt-4">
+            <p className="text-xs leading-relaxed text-cream/55">
+              Billing is handled by Polar. To stop future charges, cancel from the link in your
+              Polar receipt email. Removing below only signs this device out of the premium plan.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                clearSubscription();
+                setSub(null);
+                toast.success("Premium removed from this device");
+              }}
+              className="mt-3 rounded-full border border-white/20 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-cream/80 hover:text-cream"
+            >
+              Remove from this device
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-[2rem] border border-border bg-card p-6">
+          <p className="text-sm font-semibold">You’re on Free</p>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            {isPlayBuild
+              ? "Paid plans arrive on Google Play soon. Training, logging and your daily coach stay free."
+              : "Upgrade for an unlimited coach, custom meal plans and deeper feedback. Cancel any time."}
+          </p>
+          {!isPlayBuild ? (
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+              {PLANS.map((plan) => (
+                <button
+                  key={plan.tier}
+                  type="button"
+                  onClick={() => setCheckoutTier(plan.tier)}
+                  className={cn(
+                    "rounded-2xl border p-5 text-left transition-colors",
+                    plan.accent
+                      ? "border-orange bg-orange/5"
+                      : "border-border hover:border-foreground/25",
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="font-wordmark text-[11px] uppercase tracking-[0.14em]">
+                      {plan.name}
+                    </p>
+                    {plan.accent ? (
+                      <span className="rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-ink">
+                        Best
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-4 text-3xl font-medium tabular-nums">
+                    ₹{plan.price}
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">
+                      /{plan.period}
+                    </span>
+                  </p>
+                  <ul className="mt-4 space-y-1.5">
+                    {plan.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-2 text-xs text-muted-foreground">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange" />
+                        {feature}
+                      </li>
+                    ))}
+                  </ul>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </>,
+  );
+
+  const appearancePane = sectionShell(
+    "appearance",
+    "Appearance",
+    "Light or dark — applies everywhere instantly.",
+    <div className="flex items-center justify-between rounded-[2rem] border border-border bg-card p-6">
+      <div>
+        <p className="text-sm font-medium">Theme</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">Switch between light and dark.</p>
+      </div>
+      <ThemeToggle />
+    </div>,
+  );
+
+  const notificationsPane = sectionShell(
+    "notifications",
+    "Notifications",
+    "Choose what pings you inside the app. Changes apply immediately.",
+    <div className="divide-y divide-border rounded-[2rem] border border-border bg-card px-6">
+      {(
+        [
+          ["reply", "Replies", "When someone replies to your post or comment."],
+          ["reshare", "Reshares", "When someone reshares your post."],
+          ["follow", "New followers", "When someone starts following you."],
+        ] as [keyof NotifPrefs, string, string][]
+      ).map(([key, label, description]) => (
+        <div key={key} className="flex items-center justify-between gap-4 py-4">
+          <div>
+            <p className="text-sm font-medium">{label}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+          </div>
+          <Toggle
+            label={label}
+            checked={prefs[key]}
+            onChange={() => void togglePref(key)}
+          />
+        </div>
+      ))}
+    </div>,
+  );
+
+  const privacyPane = sectionShell(
+    "privacy",
+    "Privacy & your data",
+    "Blocked accounts, and a copy of everything we hold on you.",
+    <>
+      <div className="rounded-[2rem] border border-border bg-card p-6">
+        <p className="text-sm font-medium">Blocked accounts</p>
+        {blockedLoading ? (
+          <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader className="h-4 w-4 animate-spin text-orange" /> Loading blocked accounts…
+          </p>
+        ) : blocked.length > 0 ? (
+          <div className="mt-3 space-y-1">
+            {blocked.map((person) => (
+              <div
+                key={person.user_id}
+                className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
+              >
+                <Avatar
+                  url={person.avatar_url}
+                  name={person.name}
+                  className="h-9 w-9"
+                  textClassName="text-[10px]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{person.name}</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {person.post_count} {person.post_count === 1 ? "post" : "posts"} ·{" "}
+                    {person.follower_count} followers
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void unblock(person)}
+                  className="shrink-0 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                >
+                  Unblock
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-muted-foreground">
+            No blocked accounts. Blocking someone hides their posts and comments from you.
+          </p>
+        )}
+      </div>
+      <div className="rounded-[2rem] border border-border bg-card p-6">
+        <p className="text-sm font-medium">Download your data</p>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          A JSON copy of your profile, the last year of logs, your posts and comments, and your
+          subscription state.
+        </p>
+        <button
+          type="button"
+          onClick={downloadData}
+          disabled={downloading}
+          className="mt-4 inline-flex items-center gap-2 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:opacity-50"
+        >
+          {downloading ? (
+            <Loader className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Download className="h-3.5 w-3.5" />
+          )}
+          Download data
+        </button>
+      </div>
+    </>,
+  );
+
+  const sessionPane = sectionShell(
+    "session",
+    "Session & sign-in",
+    "Your sign-in state on this device. Sign-in itself is handled by your provider account.",
+    <div className="divide-y divide-border rounded-[2rem] border border-border bg-card px-6">
+      <div className="flex items-center justify-between gap-4 py-4">
+        <div>
+          <p className="text-sm font-medium">Signed in as</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {authUser?.email ?? "This device"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void logout()}
+          className="flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3.5 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+        >
+          <LogOut className="h-3.5 w-3.5" /> Sign out
+        </button>
+      </div>
+      <div className="py-4">
+        {confirmForget ? (
+          <div>
+            <p className="text-sm font-medium text-destructive">Forget this device?</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              This clears your saved session on this device. You’ll need to sign in again.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void forgetDevice().then(() => {
+                    window.location.href = "/";
+                  });
+                }}
+                className="rounded-full bg-destructive px-4 py-1.5 text-[11px] font-semibold text-white"
+              >
+                Forget this device
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmForget(false)}
+                className="rounded-full border border-border px-4 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium">Forget this device</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Clear the saved session on this device only.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfirmForget(true)}
+              className="shrink-0 rounded-full border border-border px-3.5 py-1.5 text-[11px] font-semibold text-destructive"
+            >
+              Forget device
+            </button>
+          </div>
+        )}
+      </div>
+    </div>,
+  );
+
+  const panes: Record<SectionId, React.ReactNode> = {
+    profile: profilePane,
+    plan: planPane,
+    appearance: appearancePane,
+    notifications: notificationsPane,
+    privacy: privacyPane,
+    session: sessionPane,
+  };
+  const visibleSection: SectionId = section ?? "profile";
+
+  if (profileLoading && !profile) {
+    return (
+      <MobileShell wide>
+        <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-8 lg:px-8">
+          <div className="h-8 w-40 animate-pulse rounded-full bg-secondary" />
+          <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+            <div className="h-64 animate-pulse rounded-[2rem] bg-secondary" />
+            <div className="h-64 animate-pulse rounded-[2rem] bg-secondary" />
+          </div>
+        </div>
+      </MobileShell>
+    );
+  }
+
+  return (
+    <MobileShell wide>
+      <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-8 lg:px-8">
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to="/home"
+            aria-label="Back to home"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <div className="ml-auto flex min-w-56 flex-1 items-center gap-2 rounded-full border border-border bg-background px-4 sm:max-w-xs">
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search settings…"
+              className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            />
+          </div>
+        </div>
+
+        {query.trim() ? (
+          <div className="mt-5 rounded-[2rem] border border-border bg-card p-3">
+            {searchResults.length > 0 ? (
+              <div className="space-y-1">
+                {searchResults.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => goToSection(item.id)}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium hover:bg-secondary"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-orange" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{item.label}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {item.group}
+                        </span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="px-3 py-4 text-sm text-muted-foreground">
+                No settings match “{query.trim()}”.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
+            <aside className={section ? "hidden lg:block" : "block"} aria-label="Settings sections">
+              <div className="space-y-4 lg:sticky lg:top-6">
+                <div className="flex items-center gap-3 rounded-[2rem] border border-border bg-card p-4">
+                  <Avatar
+                    url={profile?.avatarUrl}
+                    name={displayName}
+                    className="h-11 w-11"
+                    textClassName="text-sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{displayName}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {authUser?.email ?? "Community member"}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                    {getPlanName(activeSub?.tier ?? "free")}
+                  </span>
+                </div>
+                {groupLabels.map((group) => (
+                  <nav key={group} aria-label={group} className="space-y-1">
+                    <p className="label-micro px-3 text-muted-foreground">{group}</p>
+                    {SECTIONS.filter((item) => item.group === group).map(navRow)}
+                  </nav>
+                ))}
+              </div>
+            </aside>
+
+            <main className={section ? "block" : "hidden lg:block"} aria-label={SECTIONS.find((s) => s.id === visibleSection)?.label}>
+              {panes[visibleSection]}
+            </main>
+          </div>
+        )}
+      </div>
+
+      {checkoutTier ? (
+        <PolarCheckout tier={checkoutTier} onClose={() => setCheckoutTier(null)} />
+      ) : null}
+    </MobileShell>
+  );
+}

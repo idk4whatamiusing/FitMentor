@@ -46,12 +46,48 @@ export async function syncProfile(
         daysPerWeek: profile.daysPerWeek,
         budgetPerDay: profile.budgetPerDay,
         healthConditions: profile.healthConditions,
+        notificationPrefs: profile.notificationPrefs ?? {
+          reply: true,
+          reshare: true,
+          follow: true,
+        },
       }),
     });
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export async function requestAvatarUpload(opts: {
+  data: { contentType: string; size: number };
+}): Promise<{
+  data?: {
+    uploadUrl: string;
+    key: string;
+    expiresIn: number;
+    headers: Record<string, string>;
+  };
+} | null> {
+  return requestOrNull("/v1/user/avatar/upload-url", {
+    method: "POST",
+    body: JSON.stringify(opts.data),
+  });
+}
+
+export async function saveAvatar(opts: { data: { key: string } }): Promise<{
+  data?: { profile?: Profile };
+} | null> {
+  return requestOrNull("/v1/user/avatar", {
+    method: "POST",
+    body: JSON.stringify(opts.data),
+  });
+}
+
+export async function removeAvatar(): Promise<{
+  data?: { profile?: Profile };
+} | null> {
+  return requestOrNull("/v1/user/avatar", { method: "DELETE" });
 }
 
 export async function syncWorkoutDone(_opts: {

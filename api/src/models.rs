@@ -27,6 +27,10 @@ pub struct ProfileRow {
     pub days_per_week: Option<i64>,
     pub budget_per_day: Option<i64>,
     pub health_conditions: Option<String>,
+    #[serde(default)]
+    pub avatar_key: Option<String>,
+    #[serde(default)]
+    pub notification_prefs: Option<serde_json::Value>,
     pub custom_protein_g: Option<i64>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -82,6 +86,8 @@ impl ProfileRow {
             "daysPerWeek": self.days_per_week,
             "budgetPerDay": self.budget_per_day,
             "healthConditions": self.health_conditions_vec(),
+            "avatarKey": self.avatar_key,
+            "notificationPrefs": self.notification_prefs,
             "customProteinG": self.custom_protein_g,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,

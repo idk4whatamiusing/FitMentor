@@ -67,6 +67,7 @@ export const syncProfile = createServerFn({ method: "POST" })
       daysPerWeek: profile.daysPerWeek,
       budgetPerDay: profile.budgetPerDay,
       healthConditions: profile.healthConditions,
+      notificationPrefs: profile.notificationPrefs ?? { reply: true, reshare: true, follow: true },
     };
 
     const res = await fetch(`${apiUrl}/v1/user/profile`, {
@@ -82,6 +83,64 @@ export const syncProfile = createServerFn({ method: "POST" })
 
     return { ok: true } as const;
   });
+
+function avatarHeaders(session: { sub: string; email: string }, apiKey: string) {
+  return {
+    "Content-Type": "application/json",
+    "X-Api-Key": apiKey,
+    "X-User-Id": session.sub,
+    "X-User-Email": session.email,
+  };
+}
+
+export const requestAvatarUpload = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { contentType: string; size: number })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    const apiKey = getEnv("API_SHARED_SECRET");
+    if (!session || !apiKey) return null;
+    const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar/upload-url`, {
+      method: "POST",
+      headers: avatarHeaders(session, apiKey),
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      data?: {
+        uploadUrl: string;
+        key: string;
+        expiresIn: number;
+        headers: Record<string, string>;
+      };
+    };
+  });
+
+export const saveAvatar = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { key: string })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    const apiKey = getEnv("API_SHARED_SECRET");
+    if (!session || !apiKey) return null;
+    const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar`, {
+      method: "POST",
+      headers: avatarHeaders(session, apiKey),
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { data?: { profile?: Profile } };
+  });
+
+export const removeAvatar = createServerFn({ method: "POST" }).handler(async () => {
+  const session = await resolveSession();
+  const apiKey = getEnv("API_SHARED_SECRET");
+  if (!session || !apiKey) return null;
+  const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar`, {
+    method: "DELETE",
+    headers: avatarHeaders(session, apiKey),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as { data?: { profile?: Profile } };
+});
 
 export const syncWorkoutDone = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { workoutDone: boolean })

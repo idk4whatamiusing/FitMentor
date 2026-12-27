@@ -72,6 +72,8 @@ export interface CommunityPost {
   reshare_count: number;
   author_name: string;
   author_karma?: number;
+  author_avatar_key?: string | null;
+  author_avatar_url?: string | null;
   children?: CommunityPost[];
   depth?: number;
 }
@@ -111,6 +113,8 @@ export interface SuggestedUser {
   post_karma?: number;
   comment_karma?: number;
   karma?: number;
+  avatar_key?: string | null;
+  avatar_url?: string | null;
 }
 
 export interface AuthorProfile {
@@ -126,6 +130,8 @@ export interface AuthorProfile {
   comment_karma?: number;
   karma?: number;
   member_since?: string;
+  avatar_key?: string | null;
+  avatar_url?: string | null;
 }
 
 export interface CommunityReport {
@@ -275,6 +281,13 @@ export const community = {
     return gql<{ followersUsers: SuggestedUser[] }>(
       "query followersUsers($userId: String, $limit: Int)",
       { userId, limit },
+    );
+  },
+
+  blockedUsers(limit = 50) {
+    return gql<{ blockedUsers: SuggestedUser[] }>(
+      "query blockedUsers($limit: Int)",
+      { limit },
     );
   },
 

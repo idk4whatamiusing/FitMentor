@@ -8,7 +8,6 @@ import { useServerFn } from "@tanstack/react-start";
 import { proxyMe, proxyWorkoutPlan } from "@/services/api-proxy";
 import { MobileShell } from "@/components/MobileShell";
 import { DailyTimetable } from "@/components/DailyTimetable";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   CoachPromptCard,
   FuelCard,
@@ -21,12 +20,8 @@ import {
 import { computeReadiness } from "@/utils/readiness";
 import { SharePostDialog } from "@/components/SharePostDialog";
 import type { ShareCard } from "@/utils/community";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { cn } from "@/utils/cn";
 
-const ProfileSettings = lazy(() =>
-  import("@/components/ProfileSettings").then((module) => ({ default: module.ProfileSettings })),
-);
 const ProgressPanel = lazy(() => import("@/components/ProgressPanel"));
 
 export const Route = createFileRoute("/home")({
@@ -43,6 +38,13 @@ function HomePage() {
   const hash = useLocation({ select: (location) => location.hash });
   const progress = hash === "progress";
   const navigate = useNavigate();
+
+  // Settings used to be a dialog on this page; it now lives at /settings.
+  useEffect(() => {
+    if (hash === "settings") {
+      void navigate({ to: "/settings", replace: true });
+    }
+  }, [hash, navigate]);
 
   return (
     <MobileShell wide>
@@ -86,33 +88,6 @@ function HomePage() {
       ) : (
         <TodayPanel />
       )}
-      <Dialog
-        open={hash === "settings"}
-        onOpenChange={(open) => {
-          if (!open) void navigate({ to: "/home", hash: "", replace: true });
-        }}
-      >
-        <DialogContent
-          className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-4xl overflow-y-auto rounded-[2rem] p-5 sm:p-7"
-          onCloseAutoFocus={(event) => {
-            const avatar = document.getElementById("home-settings");
-            if (avatar) {
-              event.preventDefault();
-              avatar.focus();
-            }
-          }}
-        >
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Manage your profile, appearance, and plan.</DialogDescription>
-          <div className="flex items-center justify-between rounded-2xl border border-border px-4 py-2">
-            <span className="text-sm font-medium">Theme</span>
-            <ThemeToggle />
-          </div>
-          <Suspense fallback={<p role="status">Loading settings…</p>}>
-            <ProfileSettings />
-          </Suspense>
-        </DialogContent>
-      </Dialog>
     </MobileShell>
   );
 }
@@ -275,9 +250,8 @@ function TodayPanel() {
               initial={initial}
               streak={streak}
               greeting={greeting}
-              onSettings={() =>
-                void navigate({ to: "/home", hash: "settings", hashScrollIntoView: false })
-              }
+              avatarUrl={profile?.avatarUrl}
+              onSettings={() => void navigate({ to: "/settings" })}
             />
           </div>
 

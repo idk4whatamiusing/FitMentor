@@ -233,6 +233,21 @@ pub fn object_key(user_id: &str, content_type: &str) -> String {
     )
 }
 
+/// Profile avatars live under the same per-user prefix with an `avatar-`
+/// marker so ownership can be checked without a database lookup.
+pub fn avatar_object_key(user_id: &str, content_type: &str) -> String {
+    let extension = extension_for(content_type);
+    format!(
+        "u/{}/avatar-{}.{extension}",
+        user_prefix(user_id),
+        uuid::Uuid::new_v4()
+    )
+}
+
+pub fn avatar_key_belongs_to(key: &str, user_id: &str) -> bool {
+    key.starts_with(&format!("u/{}/avatar-", user_prefix(user_id)))
+}
+
 /// Transient AI uploads (photos, voice notes, PDFs). Kept under a separate
 /// `ai/` prefix so they can be ownership-checked, deleted after processing,
 /// and expired by bucket lifecycle independently of community media.
@@ -341,6 +356,16 @@ pub fn sign_response(value: &mut Value, config: &Config) {
 fn sign_node(node: &mut Value, store: &MediaStore) {
     match node {
         Value::Object(map) => {
+            let avatar_key = map
+                .get("avatar_key")
+                .or_else(|| map.get("avatarKey"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let Some(avatar_key) = avatar_key {
+                let signed = json!(store.presign_get(&avatar_key, GET_TTL_SECONDS));
+                map.insert("avatar_url".to_string(), signed.clone());
+                map.insert("avatarUrl".to_string(), signed);
+            }
             if let Some(Value::Object(body)) = map.get_mut("body") {
                 if let Some(Value::Array(items)) = body.get_mut("media") {
                     for item in items {
@@ -511,6 +536,17 @@ mod tests {
         assert!(!ai_key_belongs_to(&key, "google:999"));
         assert!(!ai_key_belongs_to("ai/abc/../secret.jpg", "google:123"));
         assert!(!ai_key_belongs_to("u/abc/file.jpg", "google:123"));
+    }
+
+    #[test]
+    fn avatar_keys_are_user_scoped() {
+        let key = avatar_object_key("google:123", "image/webp");
+        assert!(key.starts_with("u/"));
+        assert!(key.contains("/avatar-"));
+        assert!(key.ends_with(".webp"));
+        assert!(avatar_key_belongs_to(&key, "google:123"));
+        assert!(!avatar_key_belongs_to(&key, "google:999"));
+        assert!(!avatar_key_belongs_to("u/abc/avatar-x.webp", "google:123"));
     }
 
     #[test]

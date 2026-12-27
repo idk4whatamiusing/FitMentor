@@ -19,6 +19,9 @@ export interface Profile {
   daysPerWeek: number;
   budgetPerDay: number;
   healthConditions: string[];
+  avatarKey?: string | null;
+  avatarUrl?: string | null;
+  notificationPrefs?: { reply: boolean; reshare: boolean; follow: boolean } | null;
   createdAt: string;
 }
 

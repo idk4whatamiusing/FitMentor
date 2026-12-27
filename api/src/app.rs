@@ -66,6 +66,14 @@ pub fn router(state: AppState) -> Router {
             put(user::update_protein_target),
         )
         .route("/v1/user/sync", post(user::sync))
+        .route(
+            "/v1/user/avatar/upload-url",
+            post(user::request_avatar_upload),
+        )
+        .route(
+            "/v1/user/avatar",
+            post(user::set_avatar).delete(user::delete_avatar),
+        )
         // payments
         .route("/v1/subscriptions/checkout", post(payments::checkout))
         .route("/v1/user/subscription", get(payments::get_subscription))

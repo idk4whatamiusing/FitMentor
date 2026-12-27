@@ -298,6 +298,7 @@ async fn decorated(
     row: &DynamoRow,
     viewer: &str,
     author_karma: i64,
+    author_avatar_key: Option<String>,
 ) -> Result<Value, String> {
     let p = &row.payload;
     let id = s(p, "id");
@@ -360,6 +361,7 @@ async fn decorated(
         "reshare_count": reshare_count,
         "author_name": author_name,
         "author_karma": author_karma,
+        "author_avatar_key": author_avatar_key,
     }))
 }
 
@@ -370,7 +372,8 @@ async fn decorated_for(
 ) -> Result<Value, String> {
     let author_id = s(&row.payload, "user_id").to_string();
     let (post_karma, comment_karma) = user_karma(store, &author_id).await.unwrap_or((0, 0));
-    decorated(store, row, viewer, post_karma + comment_karma).await
+    let avatar_key = author_avatar_key(store, &author_id).await;
+    decorated(store, row, viewer, post_karma + comment_karma, avatar_key).await
 }
 
 async fn decorate_many(
@@ -378,21 +381,22 @@ async fn decorate_many(
     selected: Vec<DynamoRow>,
     viewer: &str,
 ) -> Result<Vec<Value>, String> {
-    let mut karma_cache: HashMap<String, i64> = HashMap::new();
+    let mut karma_cache: HashMap<String, (i64, Option<String>)> = HashMap::new();
     let mut result = Vec::with_capacity(selected.len());
     for row in &selected {
         let author_id = s(&row.payload, "user_id").to_string();
-        let karma = match karma_cache.get(&author_id) {
-            Some(value) => *value,
+        let (karma, avatar_key) = match karma_cache.get(&author_id) {
+            Some(value) => value.clone(),
             None => {
                 let (post_karma, comment_karma) =
                     user_karma(store, &author_id).await.unwrap_or((0, 0));
                 let total = post_karma + comment_karma;
-                karma_cache.insert(author_id, total);
-                total
+                let avatar_key = author_avatar_key(store, &author_id).await;
+                karma_cache.insert(author_id, (total, avatar_key.clone()));
+                (total, avatar_key)
             }
         };
-        result.push(decorated(store, row, viewer, karma).await?);
+        result.push(decorated(store, row, viewer, karma, avatar_key).await?);
     }
     Ok(result)
 }
@@ -415,6 +419,22 @@ async fn notify(
     kind: &str,
 ) -> Result<(), String> {
     if recipient == actor {
+        return Ok(());
+    }
+    let prefs = match dynamo_user::find_user(store, recipient).await {
+        Ok(Some((user, _))) => dynamo_user::find_profile(store, &user.id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|(profile, _)| profile.notification_prefs),
+        _ => None,
+    };
+    let enabled = prefs
+        .as_ref()
+        .and_then(|value| value.get(kind))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if !enabled {
         return Ok(());
     }
     let id = Uuid::new_v4().to_string();
@@ -1939,6 +1959,38 @@ fn slug_arg(vars: &Value) -> String {
         .to_string()
 }
 
+async fn author_avatar_key(store: &DynamoStore, subject: &str) -> Option<String> {
+    let (user, _) = dynamo_user::find_user(store, subject).await.ok()??;
+    let (profile, _) = dynamo_user::find_profile(store, &user.id).await.ok()??;
+    profile.avatar_key
+}
+
+async fn person_summary(
+    store: &DynamoStore,
+    viewer_following: &HashSet<String>,
+    target: &str,
+) -> Result<Value, String> {
+    let rows: Vec<DynamoRow> = user_rows(store, target)
+        .await?
+        .into_iter()
+        .filter(|row| n(&row.payload, "hidden") == 0)
+        .collect();
+    let post_count = rows.iter().filter(|r| is_top_level(&r.payload)).count();
+    let comment_count = rows.len() - post_count;
+    let (post_karma, comment_karma) = user_karma_from_rows(store, &rows, target).await?;
+    let name = author(store, target).await;
+    Ok(json!({
+        "user_id": target, "name": name, "author_name": name,
+        "avatar_key": author_avatar_key(store, target).await,
+        "post_count": post_count, "comment_count": comment_count,
+        "follower_count": follower_count(store, target).await?,
+        "following_count": following_count(store, target).await?,
+        "followed_by_me": viewer_following.contains(target),
+        "post_karma": post_karma, "comment_karma": comment_karma,
+        "karma": post_karma + comment_karma,
+    }))
+}
+
 pub async fn execute(
     store: &DynamoStore,
     config: &Config,
@@ -2472,6 +2524,11 @@ pub async fn execute(
             let followed_by_me = !blocked
                 && target != user_id
                 && following_ids(store, user_id).await?.contains(&target);
+            let avatar_key = if blocked {
+                None
+            } else {
+                author_avatar_key(store, &target).await
+            };
             Ok(json!({
                 "postsByUser": decorate_many(store, posts, user_id).await?,
                 "author": {
@@ -2485,6 +2542,7 @@ pub async fn execute(
                     "comment_karma": comment_karma,
                     "karma": post_karma + comment_karma,
                     "member_since": member_since,
+                    "avatar_key": avatar_key,
                 },
             }))
         }
@@ -2552,6 +2610,7 @@ pub async fn execute(
                         .await
                         .map_err(failure)?;
                     let _ = store.put(&followee_pk, &key, &payload, None).await;
+                    let _ = notify(store, &target, user_id, "", "follow").await;
                     true
                 };
             Ok(json!({"toggleFollow": {
@@ -2598,27 +2657,33 @@ pub async fn execute(
                 {
                     continue;
                 }
-                let rows: Vec<DynamoRow> = user_rows(store, &person_id)
-                    .await?
-                    .into_iter()
-                    .filter(|row| n(&row.payload, "hidden") == 0)
-                    .collect();
-                let post_count = rows.iter().filter(|r| is_top_level(&r.payload)).count();
-                let comment_count = rows.len() - post_count;
-                let (post_karma, comment_karma) =
-                    user_karma_from_rows(store, &rows, &person_id).await?;
-                let name = author(store, &person_id).await;
-                out.push(json!({
-                    "user_id": person_id, "name": name, "author_name": name,
-                    "post_count": post_count, "comment_count": comment_count,
-                    "follower_count": follower_count(store, &person_id).await?,
-                    "following_count": following_count(store, &person_id).await?,
-                    "followed_by_me": viewer_following.contains(&person_id),
-                    "post_karma": post_karma, "comment_karma": comment_karma,
-                    "karma": post_karma + comment_karma,
-                }));
+                out.push(person_summary(store, &viewer_following, &person_id).await?);
             }
             Ok(json!({ operation: out }))
+        }
+        "blockedUsers" => {
+            let viewer_following = following_ids(store, user_id).await?;
+            let mut mirrors = store
+                .query(&blocks_partition(user_id))
+                .await
+                .map_err(failure)?;
+            mirrors.retain(|row| s(&row.payload, "blocker_id") == user_id);
+            mirrors.sort_by_cached_key(|row| {
+                std::cmp::Reverse(s(&row.payload, "created_at").to_string())
+            });
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut out: Vec<Value> = Vec::new();
+            for mirror in &mirrors {
+                if out.len() >= limit(vars) {
+                    break;
+                }
+                let person_id = s(&mirror.payload, "blocked_id").to_string();
+                if person_id.is_empty() || !seen.insert(person_id.clone()) {
+                    continue;
+                }
+                out.push(person_summary(store, &viewer_following, &person_id).await?);
+            }
+            Ok(json!({"blockedUsers": out}))
         }
         "followingFeed" => {
             let ids = following_ids(store, user_id).await?;

@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/utils/cn";
 import type { Readiness, ReadinessBand } from "@/utils/readiness";
 import { readinessBandLabel, WATER_TARGET } from "@/utils/readiness";
+import { Avatar } from "@/components/Avatar";
 
 export function DotValue({
   value,
@@ -66,6 +67,7 @@ export function HomeHeader({
   streak,
   greeting,
   onSettings,
+  avatarUrl,
 }: {
   date: string;
   name: string;
@@ -73,6 +75,7 @@ export function HomeHeader({
   streak: number;
   greeting: string;
   onSettings: () => void;
+  avatarUrl?: string | null;
 }) {
   return (
     <header className="flex min-w-0 items-start justify-between gap-4">
@@ -84,8 +87,19 @@ export function HomeHeader({
         <p className="mt-2 truncate text-sm text-muted-foreground">{greeting}, {name}.</p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
-        <button type="button" id="home-settings" onClick={onSettings} aria-label="Open settings" aria-haspopup="dialog" className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink font-wordmark text-[11px] text-cream dark:bg-cream dark:text-ink">
-          {initial}
+        <button
+          type="button"
+          id="home-settings"
+          onClick={onSettings}
+          aria-label="Open settings"
+          className="shrink-0 rounded-2xl transition-opacity hover:opacity-90"
+        >
+          <Avatar
+            url={avatarUrl}
+            name={name || initial}
+            className="h-11 w-11 rounded-2xl"
+            textClassName="text-[11px]"
+          />
         </button>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] shadow-card">
           <Flame className="h-3 w-3 text-orange" />

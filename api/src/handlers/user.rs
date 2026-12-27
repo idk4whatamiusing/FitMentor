@@ -9,21 +9,25 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
+use crate::config::Config;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
+use crate::media;
 use crate::models::{ProfileRow, UserRow};
 
 fn account_error() -> ApiError {
     ApiError::Internal("account storage failed".into())
 }
 
-fn user_profile_payload(user: &UserRow, profile: Option<&ProfileRow>) -> Value {
-    json!({
+fn user_profile_payload(user: &UserRow, profile: Option<&ProfileRow>, config: &Config) -> Value {
+    let mut payload = json!({
         "data": {
             "user": user.to_json(),
             "profile": profile.map(|p| p.to_json()),
         }
-    })
+    });
+    media::sign_response(&mut payload, config);
+    payload
 }
 
 pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -35,7 +39,11 @@ pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
     let profile = dynamo_user::ensure_profile(store, &user.id)
         .await
         .map_err(|_| account_error())?;
-    Ok(Json(user_profile_payload(&user, Some(&profile))))
+    Ok(Json(user_profile_payload(
+        &user,
+        Some(&profile),
+        &state.config,
+    )))
 }
 
 pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -95,10 +103,137 @@ pub async fn update_profile(
             Value::String(health.to_string()),
         ));
     }
+    if let Some(prefs) = body.get("notificationPrefs").filter(|v| v.is_object()) {
+        let sanitized = json!({
+            "reply": prefs.get("reply").and_then(Value::as_bool).unwrap_or(true),
+            "reshare": prefs.get("reshare").and_then(Value::as_bool).unwrap_or(true),
+            "follow": prefs.get("follow").and_then(Value::as_bool).unwrap_or(true),
+        });
+        changes.push(("notification_prefs".into(), sanitized));
+    }
     let profile = dynamo_user::update_profile(store, &user.id, &changes)
         .await
         .map_err(|_| account_error())?;
-    Ok(Json(user_profile_payload(&user, Some(&profile))))
+    Ok(Json(user_profile_payload(
+        &user,
+        Some(&profile),
+        &state.config,
+    )))
+}
+
+const MAX_AVATAR_BYTES: i64 = 5_000_000;
+
+/// POST /v1/user/avatar/upload-url — presign a direct-to-S3 avatar upload.
+pub async fn request_avatar_upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let Some(bucket) = media::MediaStore::from_config(&state.config) else {
+        return Err(ApiError::Internal("media_not_configured".into()));
+    };
+    let body: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let content_type = body
+        .get("contentType")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !["image/jpeg", "image/png", "image/webp"].contains(&content_type.as_str()) {
+        return Err(ApiError::BadRequest("invalid_avatar_type".into()));
+    }
+    let size = body.get("size").and_then(Value::as_i64).unwrap_or(0);
+    if !(1..=MAX_AVATAR_BYTES).contains(&size) {
+        return Err(ApiError::BadRequest("invalid_avatar_size".into()));
+    }
+    let key = media::avatar_object_key(&auth_user.user_id, &content_type);
+    Ok(Json(json!({
+        "data": {
+            "uploadUrl": bucket.presign_put(&key, &content_type, media::PUT_TTL_SECONDS),
+            "key": key,
+            "expiresIn": media::PUT_TTL_SECONDS,
+            "headers": { "Content-Type": content_type },
+        }
+    })))
+}
+
+/// POST /v1/user/avatar — attach a previously uploaded avatar key to the profile.
+pub async fn set_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let body: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
+    if key.is_empty() || !media::avatar_key_belongs_to(key, &auth_user.user_id) {
+        return Err(ApiError::BadRequest("invalid_avatar_key".into()));
+    }
+    let store = &state.dynamo;
+    let (user, _) = dynamo_user::find_user(store, &auth_user.user_id)
+        .await
+        .map_err(|_| account_error())?
+        .ok_or_else(account_error)?;
+    dynamo_user::ensure_profile(store, &user.id)
+        .await
+        .map_err(|_| account_error())?;
+    let old_key = dynamo_user::find_profile(store, &user.id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|(profile, _)| profile.avatar_key);
+    let profile =
+        dynamo_user::update_profile(store, &user.id, &[("avatar_key".into(), json!(key))])
+            .await
+            .map_err(|_| account_error())?;
+    if let (Some(old), Some(bucket)) = (
+        old_key.filter(|old| old != key),
+        media::MediaStore::from_config(&state.config),
+    ) {
+        if let Err(error) = bucket.delete_object(&old).await {
+            tracing::warn!(%error, "failed to delete replaced avatar");
+        }
+    }
+    Ok(Json(user_profile_payload(
+        &user,
+        Some(&profile),
+        &state.config,
+    )))
+}
+
+/// DELETE /v1/user/avatar — remove the profile avatar (falls back to initials).
+pub async fn delete_avatar(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let store = &state.dynamo;
+    let (user, _) = dynamo_user::find_user(store, &auth_user.user_id)
+        .await
+        .map_err(|_| account_error())?
+        .ok_or_else(account_error)?;
+    dynamo_user::ensure_profile(store, &user.id)
+        .await
+        .map_err(|_| account_error())?;
+    let old_key = dynamo_user::find_profile(store, &user.id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|(profile, _)| profile.avatar_key);
+    let profile =
+        dynamo_user::update_profile(store, &user.id, &[("avatar_key".into(), Value::Null)])
+            .await
+            .map_err(|_| account_error())?;
+    if let (Some(old), Some(bucket)) = (old_key, media::MediaStore::from_config(&state.config)) {
+        if let Err(error) = bucket.delete_object(&old).await {
+            tracing::warn!(%error, "failed to delete removed avatar");
+        }
+    }
+    Ok(Json(user_profile_payload(
+        &user,
+        Some(&profile),
+        &state.config,
+    )))
 }
 
 pub async fn update_protein_target(

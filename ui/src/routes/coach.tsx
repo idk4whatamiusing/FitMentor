@@ -632,8 +632,8 @@ function Coach() {
           <p className="label-micro text-muted-foreground">AI usage today</p>
           {quota?.tier ? (
             <Link
-              to="/home"
-              hash="settings"
+              to="/settings"
+              hash="plan"
               hashScrollIntoView={false}
               title="View plans"
               aria-label="View plans"

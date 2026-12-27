@@ -39,6 +39,7 @@ import { toast } from "sonner";
 import { MobileShell } from "@/components/MobileShell";
 import { PageHeader } from "@/components/editorial";
 import { ShareCardView } from "@/components/ShareCard";
+import { Avatar } from "@/components/Avatar";
 import { cn } from "@/utils/cn";
 import type {
   CommentSort,
@@ -96,6 +97,7 @@ type CommunityPostView = {
   flair: string | null;
   rootId: string | null;
   authorKarma: number;
+  avatarUrl: string | null;
 };
 
 type ThreadNode = CommunityPostView & { children: ThreadNode[]; depth: number };
@@ -148,6 +150,7 @@ function toCommunityView(p: CommunityPost): CommunityPostView {
     flair: p.flair ?? null,
     rootId: p.root_id ?? null,
     authorKarma: p.author_karma ?? 0,
+    avatarUrl: p.author_avatar_url ?? null,
   };
 }
 
@@ -211,6 +214,7 @@ function CommunityPage() {
     commentKarma: number;
     karma: number;
     memberSince: string;
+    avatarUrl: string | null;
   } | null>(null);
   const [authorPosts, setAuthorPosts] = useState<CommunityPostView[]>([]);
   const [authorComments, setAuthorComments] = useState<CommunityPostView[]>([]);
@@ -415,6 +419,7 @@ function CommunityPage() {
         commentKarma: data.author.comment_karma ?? 0,
         karma: data.author.karma ?? 0,
         memberSince: data.author.member_since ?? "",
+        avatarUrl: data.author.avatar_url ?? null,
       });
       const mapped = data.postsByUser.map(toCommunityView);
       if (kind === "comments") setAuthorComments(mapped);
@@ -1324,9 +1329,9 @@ function CommunityPage() {
         type="button"
         onClick={() => void openAuthor(person.user_id, person.name)}
         aria-label={`Open ${person.name}'s account page`}
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink"
+        className="shrink-0 rounded-lg transition-opacity hover:opacity-90"
       >
-        {(person.name[0] ?? "U").toUpperCase()}
+        <Avatar url={person.avatar_url} name={person.name} className="h-9 w-9" textClassName="text-[10px]" />
       </button>
       <span className="min-w-0 flex-1">
         <button
@@ -1528,9 +1533,9 @@ function CommunityPage() {
             type="button"
             onClick={() => void openAuthor(node.userId, node.author)}
             aria-label={`Open ${node.author}'s account page`}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[9px] text-ink"
+            className="shrink-0 rounded-lg transition-opacity hover:opacity-90"
           >
-            {(node.author[0] ?? "U").toUpperCase()}
+            <Avatar url={node.avatarUrl} name={node.author} className="h-7 w-7" textClassName="text-[9px]" />
           </button>
           <button
             type="button"
@@ -1815,9 +1820,7 @@ function CommunityPage() {
                 aria-label="Open your account page"
                 className="flex w-full shrink-0 items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left transition-colors hover:border-foreground/30"
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-xs text-ink">
-                  {(displayName[0] ?? "U").toUpperCase()}
-                </span>
+                <Avatar url={profile?.avatarUrl} name={displayName} className="h-10 w-10" textClassName="text-xs" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">{displayName}</span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -1887,6 +1890,8 @@ function CommunityPage() {
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary">
                       {n.type === "like" ? (
                         <ArrowUp className="h-3 w-3 text-orange" />
+                      ) : n.type === "follow" ? (
+                        <UserPlus className="h-3 w-3 text-orange" />
                       ) : n.type === "reply" ? (
                         <MessageCircle className="h-3 w-3 text-orange" />
                       ) : (
@@ -1899,9 +1904,11 @@ function CommunityPage() {
                       </span>{" "}
                       {n.type === "like"
                         ? "upvoted your post"
-                        : n.type === "reply"
-                          ? "replied to your post"
-                          : "reshared your post"}
+                        : n.type === "follow"
+                          ? "started following you"
+                          : n.type === "reply"
+                            ? "replied to your post"
+                            : "reshared your post"}
                     </span>
                   </div>
                 ))}
@@ -2252,9 +2259,7 @@ function CommunityPage() {
                 <ArrowLeft className="h-3.5 w-3.5" /> Back to feed
               </button>
               <div className="mt-3 flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-sm text-ink">
-                  {(authorView.name[0] ?? "U").toUpperCase()}
-                </span>
+                <Avatar url={authorView.avatarUrl} name={authorView.name} className="h-11 w-11" textClassName="text-sm" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">{authorView.name}</span>
                   <span className="block text-xs text-muted-foreground">
@@ -2825,9 +2830,9 @@ function CommunityPage() {
                     type="button"
                     onClick={() => void openAuthor(threadPost.userId, threadPost.author)}
                     aria-label={`Open ${threadPost.author}'s account page`}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink"
+                    className="shrink-0 rounded-xl transition-opacity hover:opacity-90"
                   >
-                    {(threadPost.author[0] ?? "U").toUpperCase()}
+                    <Avatar url={threadPost.avatarUrl} name={threadPost.author} className="h-9 w-9" textClassName="text-[10px]" />
                   </button>
                   <div>
                     <button
@@ -2993,9 +2998,9 @@ function CommunityPage() {
                       type="button"
                       onClick={() => void openAuthor(post.userId, post.author)}
                       aria-label={`Open ${post.author}'s account page`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink"
+                      className="shrink-0 rounded-xl transition-opacity hover:opacity-90"
                     >
-                      {(post.author[0] ?? "U").toUpperCase()}
+                      <Avatar url={post.avatarUrl} name={post.author} className="h-9 w-9" textClassName="text-[10px]" />
                     </button>
                     <div>
                       <button
