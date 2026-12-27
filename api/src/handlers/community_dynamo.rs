@@ -125,10 +125,10 @@ fn slugify(name: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-fn parse_ts(text: &str) -> i64 {
+fn parse_dt(text: &str) -> Option<chrono::NaiveDateTime> {
     let normalized = text.replace(' ', "T");
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&normalized) {
-        return dt.timestamp();
+        return Some(dt.naive_utc());
     }
     // Stored timestamps end in offsets like "+00" that RFC 3339 parsing
     // rejects; normalize "+HH"/"+HHMM" to "+HH:00"/"+HH:MM", then retry.
@@ -148,7 +148,7 @@ fn parse_ts(text: &str) -> i64 {
         _ => trimmed.to_string(),
     };
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&fixed) {
-        return dt.timestamp();
+        return Some(dt.naive_utc());
     }
     let naive_text = fixed
         .rfind('+')
@@ -158,7 +158,18 @@ fn parse_ts(text: &str) -> i64 {
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(naive_text, "%Y-%m-%dT%H:%M:%S"))
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f"))
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S"))
+        .ok()
+}
+
+fn parse_ts(text: &str) -> i64 {
+    parse_dt(text)
         .map(|dt| dt.and_utc().timestamp())
+        .unwrap_or(0)
+}
+
+fn parse_ts_millis(text: &str) -> i64 {
+    parse_dt(text)
+        .map(|dt| dt.and_utc().timestamp_millis())
         .unwrap_or(0)
 }
 
@@ -1628,6 +1639,7 @@ async fn sort_rows(
         score: i64,
         engagement: i64,
         ts: i64,
+        ts_ms: i64,
     }
     let mut scored: Vec<Scored> = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
@@ -1654,24 +1666,30 @@ async fn sort_rows(
             .iter()
             .filter(|r| !s(&r.payload, "id").is_empty())
             .count() as i64;
+        let ts_ms = parse_ts_millis(s(&row.payload, "created_at"));
         scored.push(Scored {
             row,
             score,
             engagement: replies * 3 + reshares * 5,
             ts,
+            ts_ms,
         });
     }
     scored.sort_by(|a, b| {
         let key = |item: &Scored| -> (f64, i64, i64) {
             match mode.as_str() {
-                "hot" => (hot_score(item.score, item.ts), item.score, item.ts),
+                "hot" => (hot_score(item.score, item.ts), item.score, item.ts_ms),
                 "rising" => {
                     let age_hours = ((now - item.ts).max(0) as f64) / 3600.0;
-                    (item.score as f64 / (age_hours + 2.0), item.score, item.ts)
+                    (
+                        item.score as f64 / (age_hours + 2.0),
+                        item.score,
+                        item.ts_ms,
+                    )
                 }
-                "new" => (item.ts as f64, item.score, item.ts),
-                "top" => (item.score as f64, item.engagement, item.ts),
-                _ => (item.score as f64, item.engagement, item.ts),
+                "new" => (item.ts_ms as f64, item.score, item.ts_ms),
+                "top" => (item.score as f64, item.engagement, item.ts_ms),
+                _ => (item.score as f64, item.engagement, item.ts_ms),
             }
         };
         let (ka, kb) = (key(a), key(b));
@@ -1707,7 +1725,7 @@ async fn sort_comment_rows(
             .iter()
             .filter(|r| s(&r.payload, "parent_id") == id)
             .count() as i64;
-        let ts = parse_ts(s(&row.payload, "created_at"));
+        let ts = parse_ts_millis(s(&row.payload, "created_at"));
         scored.push(Scored {
             row,
             up,
@@ -3040,6 +3058,12 @@ mod tests {
         assert_eq!(parse_ts("2026-12-26T16:25:38Z"), 1_798_302_338);
         assert_eq!(parse_ts("2026-12-26 16:25:38"), 1_798_302_338);
         assert_eq!(parse_ts("nonsense"), 0);
+        // Millis keep same-second posts ordered for sort=new.
+        assert!(
+            parse_ts_millis("2026-12-26 16:25:38.500000+00")
+                > parse_ts_millis("2026-12-26 16:25:38.100000+00")
+        );
+        assert_eq!(parse_ts_millis("2026-12-26 16:25:38.367134+00") % 1000, 367);
     }
 
     #[test]
