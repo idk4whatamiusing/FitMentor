@@ -1963,12 +1963,21 @@ pub async fn execute(
                     .collect();
                 let mut posts = visible_feed(store, user_id).await?;
                 if !following.is_empty() || !joined.is_empty() {
-                    posts.retain(|row| {
-                        let author = s(&row.payload, "user_id");
-                        author == user_id
-                            || following.contains(author)
-                            || joined.contains(s(&row.payload, "community_id"))
-                    });
+                    let home: Vec<DynamoRow> = posts
+                        .iter()
+                        .filter(|row| {
+                            let author = s(&row.payload, "user_id");
+                            author == user_id
+                                || following.contains(author)
+                                || joined.contains(s(&row.payload, "community_id"))
+                        })
+                        .map(clone_row)
+                        .collect();
+                    // An empty Home (joined/followed people haven't posted)
+                    // falls back to the global feed instead of a blank page.
+                    if !home.is_empty() {
+                        posts = home;
+                    }
                 }
                 sort_rows(store, &mut posts, vars, "best").await?;
                 posts
