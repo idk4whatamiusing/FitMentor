@@ -2559,6 +2559,67 @@ pub async fn execute(
                 "follower_count": follower_count(store, &target).await?,
             }}))
         }
+        "followingUsers" | "followersUsers" => {
+            let target = arg(vars, "userId").trim().to_string();
+            if target.is_empty() {
+                return Err("invalid_user".into());
+            }
+            let viewer_following = following_ids(store, user_id).await?;
+            let hidden = hidden_authors(store, user_id).await?;
+            let partition = if operation == "followingUsers" {
+                follows_by_user_partition(&target)
+            } else {
+                followers_by_user_partition(&target)
+            };
+            let mut mirrors = store.query(&partition).await.map_err(failure)?;
+            if operation == "followingUsers" {
+                mirrors.retain(|row| s(&row.payload, "follower_id") == target);
+            } else {
+                mirrors.retain(|row| s(&row.payload, "followee_id") == target);
+            }
+            mirrors.sort_by_cached_key(|row| {
+                std::cmp::Reverse(s(&row.payload, "created_at").to_string())
+            });
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut out: Vec<Value> = Vec::new();
+            for mirror in &mirrors {
+                if out.len() >= limit(vars) {
+                    break;
+                }
+                let person_id = if operation == "followingUsers" {
+                    s(&mirror.payload, "followee_id")
+                } else {
+                    s(&mirror.payload, "follower_id")
+                }
+                .to_string();
+                if person_id.is_empty()
+                    || !seen.insert(person_id.clone())
+                    || (person_id != user_id && hidden.contains(&person_id))
+                {
+                    continue;
+                }
+                let rows: Vec<DynamoRow> = user_rows(store, &person_id)
+                    .await?
+                    .into_iter()
+                    .filter(|row| n(&row.payload, "hidden") == 0)
+                    .collect();
+                let post_count = rows.iter().filter(|r| is_top_level(&r.payload)).count();
+                let comment_count = rows.len() - post_count;
+                let (post_karma, comment_karma) =
+                    user_karma_from_rows(store, &rows, &person_id).await?;
+                let name = author(store, &person_id).await;
+                out.push(json!({
+                    "user_id": person_id, "name": name, "author_name": name,
+                    "post_count": post_count, "comment_count": comment_count,
+                    "follower_count": follower_count(store, &person_id).await?,
+                    "following_count": following_count(store, &person_id).await?,
+                    "followed_by_me": viewer_following.contains(&person_id),
+                    "post_karma": post_karma, "comment_karma": comment_karma,
+                    "karma": post_karma + comment_karma,
+                }));
+            }
+            Ok(json!({ operation: out }))
+        }
         "followingFeed" => {
             let ids = following_ids(store, user_id).await?;
             let mut posts = visible_feed(store, user_id).await?;

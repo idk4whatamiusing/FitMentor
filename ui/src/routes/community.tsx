@@ -215,7 +215,13 @@ function CommunityPage() {
   const [authorPosts, setAuthorPosts] = useState<CommunityPostView[]>([]);
   const [authorComments, setAuthorComments] = useState<CommunityPostView[]>([]);
   const [authorUpvoted, setAuthorUpvoted] = useState<CommunityPostView[]>([]);
-  const [profileTab, setProfileTab] = useState<"posts" | "comments" | "upvoted">("posts");
+  const [profileTab, setProfileTab] = useState<
+    "posts" | "comments" | "upvoted" | "following" | "followers"
+  >("posts");
+  const [followingView, setFollowingView] = useState<"posts" | "accounts">("posts");
+  const [followingAccountsList, setFollowingAccountsList] = useState<SuggestedUser[]>([]);
+  const [profileFollowingList, setProfileFollowingList] = useState<SuggestedUser[]>([]);
+  const [profileFollowersList, setProfileFollowersList] = useState<SuggestedUser[]>([]);
   const [sort, setSort] = useState<SortMode>("best");
   const [topWindow, setTopWindow] = useState<TopWindow>("week");
   const [threadPost, setThreadPost] = useState<CommunityPostView | null>(null);
@@ -335,6 +341,26 @@ function CommunityPage() {
     }
   }, [sort, topWindow]);
 
+  const loadFollowingAccounts = useCallback(async (targetId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      const data = await community.followingUsers(targetId, 50);
+      setFollowingAccountsList(data.followingUsers);
+    } catch {
+      // keep previous accounts list on transient errors
+    }
+  }, []);
+
+  const loadSuggested = useCallback(async () => {
+    try {
+      const { community } = await import("@/utils/community");
+      const data = await community.suggestedUsers(10);
+      setSuggestedUsers(data.suggestedUsers);
+    } catch {
+      // keep previous suggestions on transient errors
+    }
+  }, []);
+
   const loadCommunities = useCallback(async () => {
     try {
       const { community } = await import("@/utils/community");
@@ -370,7 +396,7 @@ function CommunityPage() {
   const openAuthor = async (
     targetUserId: string,
     fallbackName?: string,
-    kind: "posts" | "comments" | "upvoted" = "posts",
+    kind: "posts" | "comments" | "upvoted" | "following" | "followers" = "posts",
   ) => {
     if (!targetUserId) return;
     try {
@@ -394,6 +420,13 @@ function CommunityPage() {
       if (kind === "comments") setAuthorComments(mapped);
       else if (kind === "upvoted") setAuthorUpvoted(mapped);
       else setAuthorPosts(mapped);
+      if (kind === "following") {
+        const list = await community.followingUsers(targetUserId, 50);
+        setProfileFollowingList(list.followingUsers);
+      } else if (kind === "followers") {
+        const list = await community.followersUsers(targetUserId, 50);
+        setProfileFollowersList(list.followersUsers);
+      }
       setProfileTab(kind);
       setCommunityView(null);
       setCommunityPosts([]);
@@ -403,6 +436,26 @@ function CommunityPage() {
       setSearchResults([]);
     } catch {
       toast.error("Could not load this member");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadProfileList = async (kind: "following" | "followers") => {
+    if (!authorView) return;
+    try {
+      setLoading(true);
+      const { community } = await import("@/utils/community");
+      if (kind === "following") {
+        const data = await community.followingUsers(authorView.userId, 50);
+        setProfileFollowingList(data.followingUsers);
+      } else {
+        const data = await community.followersUsers(authorView.userId, 50);
+        setProfileFollowersList(data.followersUsers);
+      }
+      setProfileTab(kind);
+    } catch {
+      toast.error("Could not load this list");
     } finally {
       setLoading(false);
     }
@@ -438,6 +491,8 @@ function CommunityPage() {
     setAuthorPosts([]);
     setAuthorComments([]);
     setAuthorUpvoted([]);
+    setProfileFollowingList([]);
+    setProfileFollowersList([]);
     setProfileTab("posts");
     setCommunityView(null);
     setCommunityPosts([]);
@@ -482,7 +537,8 @@ function CommunityPage() {
   useEffect(() => {
     if (threadPost || isSearching) return;
     if (communityView) void openCommunity(communityView.id);
-    else if (authorView) void openAuthor(authorView.userId, authorView.name, profileTab);
+    else if (authorView && profileTab !== "following" && profileTab !== "followers")
+      void openAuthor(authorView.userId, authorView.name, profileTab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort, topWindow]);
 
@@ -509,6 +565,10 @@ function CommunityPage() {
           }
         : prev,
     );
+    if (!following) {
+      setFollowingAccountsList((prev) => prev.filter((u) => u.user_id !== targetUserId));
+      setProfileFollowingList((prev) => prev.filter((u) => u.user_id !== targetUserId));
+    }
   };
 
   const toggleFollowUser = async (targetUserId: string) => {
@@ -517,7 +577,15 @@ function CommunityPage() {
       const result = await community.toggleFollow(targetUserId);
       applyFollowResult(targetUserId, result.toggleFollow.following, result.toggleFollow.follower_count);
       toast.success(result.toggleFollow.following ? "Following" : "Unfollowed");
-      if (tab === "following") void loadFollowing();
+      void loadSuggested();
+      if (tab === "following") {
+        void loadFollowing();
+        void loadFollowingAccounts(userId);
+      }
+      if (authorView) {
+        if (profileTab === "following") void loadProfileList("following");
+        if (profileTab === "followers") void loadProfileList("followers");
+      }
     } catch {
       toast.error("Could not update follow");
     }
@@ -611,7 +679,9 @@ function CommunityPage() {
       // No sort pills on Following: always Best, no hidden sort carry-over.
       setSort("best");
       setTopWindow("week");
+      setFollowingView("posts");
       void loadFollowing("best", "week");
+      void loadFollowingAccounts(userId);
     }
     if (next === "explore") {
       setSort("best");
@@ -1120,6 +1190,16 @@ function CommunityPage() {
     !authorView &&
     !communityView &&
     (exploreSection === "topics" || exploreSection === "people" || exploreSection === "communities");
+  const followingAccountsActive =
+    tab === "following" &&
+    followingView === "accounts" &&
+    !isSearching &&
+    !authorView &&
+    !communityView &&
+    !threadPost;
+  const profileListActive =
+    !!authorView && (profileTab === "following" || profileTab === "followers");
+  const panelActive = explorePanelActive || followingAccountsActive || profileListActive;
   const pinnedCommunityPosts = communityView?.sticky_post_id
     ? [
         ...communityPosts.filter((p) => p.id === communityView.sticky_post_id),
@@ -1137,7 +1217,9 @@ function CommunityPage() {
           ? authorComments
           : profileTab === "upvoted"
             ? authorUpvoted
-            : authorPosts
+            : profileTab === "following" || profileTab === "followers"
+              ? []
+              : authorPosts
         : communityView
           ? pinnedCommunityPosts
           : tab === "mine"
@@ -1232,6 +1314,57 @@ function CommunityPage() {
         ? "bg-secondary text-foreground"
         : "text-muted-foreground hover:bg-secondary hover:text-foreground"
     }`;
+
+  const renderAccountRow = (person: SuggestedUser) => (
+    <div
+      key={person.user_id}
+      className="flex items-center gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-secondary"
+    >
+      <button
+        type="button"
+        onClick={() => void openAuthor(person.user_id, person.name)}
+        aria-label={`Open ${person.name}'s account page`}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink"
+      >
+        {(person.name[0] ?? "U").toUpperCase()}
+      </button>
+      <span className="min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={() => void openAuthor(person.user_id, person.name)}
+          className="block max-w-full truncate text-left text-sm font-semibold hover:underline"
+        >
+          {person.name}
+        </button>
+        <span className="block truncate text-[11px] text-muted-foreground">
+          {person.post_count} {person.post_count === 1 ? "post" : "posts"} · {person.follower_count}{" "}
+          {person.follower_count === 1 ? "follower" : "followers"}
+          {(person.karma ?? 0) !== 0 ? ` · ${formatKarma(person.karma ?? 0)} karma` : ""}
+        </span>
+      </span>
+      {person.user_id === userId ? (
+        <span className="shrink-0 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
+          You
+        </span>
+      ) : person.followed_by_me ? (
+        <button
+          type="button"
+          onClick={() => void toggleFollowUser(person.user_id)}
+          className="flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <UserCheck className="h-3 w-3" /> Following
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void toggleFollowUser(person.user_id)}
+          className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background transition-opacity hover:opacity-85"
+        >
+          <UserPlus className="h-3 w-3" /> Follow
+        </button>
+      )}
+    </div>
+  );
 
   const renderMedia = (post: CommunityPostView) =>
     post.media.length > 0 ? (
@@ -1391,9 +1524,14 @@ function CommunityPage() {
     return (
       <div key={node.id} className={node.depth > 1 ? "ml-3 border-l border-border pl-3 sm:ml-4" : ""}>
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[9px] text-ink">
+          <button
+            type="button"
+            onClick={() => void openAuthor(node.userId, node.author)}
+            aria-label={`Open ${node.author}'s account page`}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[9px] text-ink"
+          >
             {(node.author[0] ?? "U").toUpperCase()}
-          </span>
+          </button>
           <button
             type="button"
             onClick={() => void openAuthor(node.userId, node.author)}
@@ -1506,20 +1644,11 @@ function CommunityPage() {
         />
         <div className="mt-6 grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
           <aside className="hidden lg:block">
-            <div className="sticky top-6 space-y-4">
-              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your profile">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-xs text-ink">
-                    {(displayName[0] ?? "U").toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{displayName}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {user?.email ?? "Community member"}
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border pt-3 text-center">
+            <div className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col gap-4">
+              <div className="min-w-0 flex-1 space-y-4 overflow-y-auto pb-1 pr-1">
+              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your progress">
+                <p className="label-micro text-muted-foreground">Your progress</p>
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                   <div>
                     <p className="text-base font-semibold">{myStats?.posts ?? "—"}</p>
                     <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Posts</p>
@@ -1678,6 +1807,25 @@ function CommunityPage() {
                   <p className="mt-2 text-sm text-muted-foreground">No hashtags in recent posts yet.</p>
                 )}
               </section>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void openAuthor(userId, displayName)}
+                aria-label="Open your account page"
+                className="flex w-full shrink-0 items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left transition-colors hover:border-foreground/30"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-xs text-ink">
+                  {(displayName[0] ?? "U").toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{displayName}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {user?.email ?? "Community member"}
+                  </span>
+                </span>
+                <MoreHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </button>
             </div>
           </aside>
 
@@ -2040,42 +2188,7 @@ function CommunityPage() {
               {searchTab === "people" ? (
                 <section className="mt-4 rounded-2xl border border-border bg-background p-4" aria-label="People results">
                   {searchUsersList.length > 0 ? (
-                    <div className="space-y-1">
-                      {searchUsersList.map((person) => (
-                        <div key={person.user_id} className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                            {(person.name[0] ?? "U").toUpperCase()}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={() => void openAuthor(person.user_id, person.name)}
-                              className="block max-w-full truncate text-sm font-semibold hover:underline"
-                            >
-                              {person.name}
-                            </button>
-                            <span className="block text-[11px] text-muted-foreground">
-                              {person.post_count} {person.post_count === 1 ? "post" : "posts"} ·{" "}
-                              {person.follower_count} followers
-                              {(person.karma ?? 0) !== 0 ? ` · ${formatKarma(person.karma ?? 0)} karma` : ""}
-                            </span>
-                          </span>
-                          {person.followed_by_me ? (
-                            <span className="flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
-                              <UserCheck className="h-3 w-3" /> Following
-                            </span>
-                          ) : person.user_id !== userId ? (
-                            <button
-                              type="button"
-                              onClick={() => void toggleFollowUser(person.user_id)}
-                              className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background transition-opacity hover:opacity-85"
-                            >
-                              <UserPlus className="h-3 w-3" /> Follow
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
+                    <div className="space-y-1">{searchUsersList.map(renderAccountRow)}</div>
                   ) : (
                     <p className="py-6 text-center text-sm text-muted-foreground">No people match "{searchQuery}".</p>
                   )}
@@ -2147,7 +2260,21 @@ function CommunityPage() {
                   <span className="block text-xs text-muted-foreground">
                     {authorView.postCount} {authorView.postCount === 1 ? "post" : "posts"} ·{" "}
                     {authorView.commentCount} {authorView.commentCount === 1 ? "comment" : "comments"} ·{" "}
-                    {authorView.followerCount} followers · {authorView.followingCount} following
+                    <button
+                      type="button"
+                      onClick={() => void loadProfileList("followers")}
+                      className="font-semibold text-foreground hover:underline"
+                    >
+                      {authorView.followerCount} followers
+                    </button>{" "}
+                    ·{" "}
+                    <button
+                      type="button"
+                      onClick={() => void loadProfileList("following")}
+                      className="font-semibold text-foreground hover:underline"
+                    >
+                      {authorView.followingCount} following
+                    </button>
                   </span>
                   <span className="mt-0.5 block text-[11px] font-medium text-orange">
                     {formatKarma(authorView.karma)} karma
@@ -2204,6 +2331,30 @@ function CommunityPage() {
                 ))}
               </div>
             </div>
+          ) : null}
+
+          {authorView && (profileTab === "following" || profileTab === "followers") ? (
+            <section
+              className="mt-4 rounded-2xl border border-border bg-background p-3"
+              aria-label={profileTab === "following" ? "Following accounts" : "Followers"}
+            >
+              <p className="px-2 text-sm font-semibold">
+                {profileTab === "following"
+                  ? `${authorView.name} is following (${authorView.followingCount})`
+                  : `${authorView.name}'s followers (${authorView.followerCount})`}
+              </p>
+              {(profileTab === "following" ? profileFollowingList : profileFollowersList).length > 0 ? (
+                <div className="mt-2 space-y-1">
+                  {(profileTab === "following" ? profileFollowingList : profileFollowersList).map(
+                    renderAccountRow,
+                  )}
+                </div>
+              ) : (
+                <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+                  {profileTab === "following" ? "Not following anyone yet." : "No followers yet."}
+                </p>
+              )}
+            </section>
           ) : null}
 
           {communityView ? (
@@ -2439,45 +2590,7 @@ function CommunityPage() {
                 <Users className="h-4 w-4 text-orange" /> People to check out
               </p>
               {suggestedUsers.length > 0 ? (
-                <div className="mt-2 space-y-1">
-                  {suggestedUsers.map((person) => (
-                    <div
-                      key={person.user_id}
-                      className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                        {(person.name[0] ?? "U").toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => void openAuthor(person.user_id, person.name)}
-                          className="block max-w-full truncate text-sm font-semibold hover:underline"
-                        >
-                          {person.name}
-                        </button>
-                        <span className="block text-[11px] text-muted-foreground">
-                          {person.post_count} {person.post_count === 1 ? "post" : "posts"} ·{" "}
-                          {person.follower_count} followers
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void toggleFollowUser(person.user_id)}
-                        className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background transition-opacity hover:opacity-85"
-                      >
-                        <UserPlus className="h-3 w-3" /> Follow
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openAuthor(person.user_id, person.name)}
-                        className="shrink-0 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        View posts
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <div className="mt-2 space-y-1">{suggestedUsers.map(renderAccountRow)}</div>
               ) : (
                 <p className="mt-2 text-sm text-muted-foreground">
                   Everyone here is already followed or no one's posted yet.
@@ -2567,7 +2680,64 @@ function CommunityPage() {
             </section>
           ) : null}
 
-          {!threadPost && !isSearching && !explorePanelActive && !authorView && (tab === "feed" || !!communityView) ? (
+          {tab === "following" && !isSearching && !authorView && !communityView && !threadPost ? (
+            <div className="mt-4">
+              <div className="flex gap-1 rounded-full border border-border bg-background p-1">
+                {(
+                  [
+                    ["posts", "Posts"],
+                    ["accounts", `Accounts (${followingAccountsList.length})`],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setFollowingView(value)}
+                    aria-pressed={followingView === value}
+                    className={cn(
+                      "flex-1 rounded-full py-1.5 text-xs font-semibold transition-colors",
+                      followingView === value
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {followingView === "accounts" ? (
+                <section
+                  className="mt-3 rounded-2xl border border-border bg-background p-3"
+                  aria-label="Accounts you follow"
+                >
+                  <p className="px-2 text-sm font-semibold">Accounts you follow</p>
+                  {followingAccountsList.length > 0 ? (
+                    <div className="mt-2 space-y-1">
+                      {followingAccountsList.map(renderAccountRow)}
+                    </div>
+                  ) : (
+                    <div className="px-2 py-6 text-center">
+                      <p className="text-sm text-muted-foreground">
+                        You haven't followed anyone yet.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectTab("explore");
+                          setExploreSection("people");
+                        }}
+                        className="mt-2 text-xs font-semibold text-orange hover:underline"
+                      >
+                        Explore people to follow
+                      </button>
+                    </div>
+                  )}
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!threadPost && !isSearching && !panelActive && !authorView && (tab === "feed" || !!communityView) ? (
             <div className="mt-4">
               <div className="flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
                 {(
@@ -2651,9 +2821,14 @@ function CommunityPage() {
                   </span>
                 ) : null}
                 <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink">
+                  <button
+                    type="button"
+                    onClick={() => void openAuthor(threadPost.userId, threadPost.author)}
+                    aria-label={`Open ${threadPost.author}'s account page`}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink"
+                  >
                     {(threadPost.author[0] ?? "U").toUpperCase()}
-                  </div>
+                  </button>
                   <div>
                     <button
                       type="button"
@@ -2761,7 +2936,7 @@ function CommunityPage() {
                 <Loader className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
               </div>
             ) : null}
-            {!loading && displayPosts.length === 0 && !explorePanelActive && !threadPost && !(isSearching && searchTab !== "posts") ? (
+            {!loading && displayPosts.length === 0 && !panelActive && !threadPost && !(isSearching && searchTab !== "posts") ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
                 {isSearching
                   ? "No results."
@@ -2814,9 +2989,14 @@ function CommunityPage() {
                 ) : null}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink">
+                    <button
+                      type="button"
+                      onClick={() => void openAuthor(post.userId, post.author)}
+                      aria-label={`Open ${post.author}'s account page`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink"
+                    >
                       {(post.author[0] ?? "U").toUpperCase()}
-                    </div>
+                    </button>
                     <div>
                       <button
                         type="button"
@@ -3077,34 +3257,7 @@ function CommunityPage() {
                 <UserPlus className="h-4 w-4 text-orange" /> Who to follow
               </p>
               {suggestedUsers.length > 0 ? (
-                <div className="mt-3 space-y-1">
-                  {suggestedUsers.slice(0, 4).map((person) => (
-                    <div key={person.user_id} className="flex items-center gap-2.5 px-2 py-2">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                        {(person.name[0] ?? "U").toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => void openAuthor(person.user_id, person.name)}
-                          className="block max-w-full truncate text-xs font-semibold hover:underline"
-                        >
-                          {person.name}
-                        </button>
-                        <span className="block text-[11px] text-muted-foreground">
-                          {person.follower_count} followers
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void toggleFollowUser(person.user_id)}
-                        className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-2.5 py-1 text-[10px] font-semibold text-background transition-opacity hover:opacity-85"
-                      >
-                        <UserPlus className="h-3 w-3" /> Follow
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <div className="mt-3 space-y-1">{suggestedUsers.slice(0, 4).map(renderAccountRow)}</div>
               ) : (
                 <p className="mt-2 text-sm text-muted-foreground">
                   You're following everyone active, or no one's posted yet.

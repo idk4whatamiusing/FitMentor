@@ -104,6 +104,7 @@ export interface SuggestedUser {
   name: string;
   author_name?: string;
   post_count: number;
+  comment_count?: number;
   follower_count: number;
   following_count: number;
   followed_by_me?: boolean;
@@ -233,7 +234,7 @@ export const community = {
   postsByUser(
     userId: string,
     limit = 20,
-    kind: "posts" | "comments" | "upvoted" = "posts",
+    kind: "posts" | "comments" | "upvoted" | "following" | "followers" = "posts",
     sort: SortMode | CommentSort = "new",
   ) {
     return gql<{ postsByUser: CommunityPost[]; author: AuthorProfile }>(
@@ -260,6 +261,20 @@ export const community = {
     return gql<{ suggestedUsers: SuggestedUser[] }>(
       "query suggestedUsers($limit: Int)",
       { limit },
+    );
+  },
+
+  followingUsers(userId: string, limit = 20) {
+    return gql<{ followingUsers: SuggestedUser[] }>(
+      "query followingUsers($userId: String, $limit: Int)",
+      { userId, limit },
+    );
+  },
+
+  followersUsers(userId: string, limit = 20) {
+    return gql<{ followersUsers: SuggestedUser[] }>(
+      "query followersUsers($userId: String, $limit: Int)",
+      { userId, limit },
     );
   },
 
