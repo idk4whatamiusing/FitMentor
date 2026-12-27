@@ -4,7 +4,7 @@ export type Experience = "beginner" | "intermediate" | "advanced";
 export type Diet = "veg" | "nonveg" | "egg";
 export type Place = "gym" | "home";
 export type Theme = "light" | "dark";
-export type PlanTier = "free" | "premium" | "pro";
+export type PlanTier = "free" | "premium" | "pro" | "unlimited";
 
 export interface Profile {
   name: string;

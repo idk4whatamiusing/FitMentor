@@ -1,9 +1,18 @@
+export type QuotaWindow = {
+  window: string;
+  used: number;
+  limit: number;
+  reset_at: number;
+};
+
 export type CoachStreamEvent = {
   delta?: string;
   done?: boolean;
   error?: string;
   used?: number;
   limit?: number;
+  windows?: QuotaWindow[];
+  resetAt?: number | null;
 };
 
 /** Parse complete SSE `data:` blocks from a streaming buffer. */
@@ -37,20 +46,29 @@ export function parseSseBuffer(buffer: string): { events: CoachStreamEvent[]; re
 export async function consumeCoachStream(
   body: ReadableStream<Uint8Array>,
   onDelta: (delta: string) => void,
-): Promise<{ reply: string; used?: number; limit?: number }> {
+): Promise<{ reply: string; used?: number; limit?: number; windows?: QuotaWindow[]; resetAt?: number | null }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let reply = "";
 
-  const handle = (events: CoachStreamEvent[]): { reply: string; used?: number; limit?: number } | null => {
+  const handle = (
+    events: CoachStreamEvent[],
+  ): { reply: string; used?: number; limit?: number; windows?: QuotaWindow[]; resetAt?: number | null } | null => {
     for (const event of events) {
       if (event.delta) {
         reply += event.delta;
         onDelta(event.delta);
       }
       if (event.error) throw new Error(event.error);
-      if (event.done) return { reply, used: event.used, limit: event.limit };
+      if (event.done)
+        return {
+          reply,
+          used: event.used,
+          limit: event.limit,
+          windows: event.windows,
+          resetAt: event.resetAt,
+        };
     }
     return null;
   };

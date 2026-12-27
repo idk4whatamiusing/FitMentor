@@ -407,10 +407,7 @@ pub async fn chat(
         if let Some(context) = &context {
             vision::delete_ai_keys(&state, &context.keys).await;
         }
-        return Err(ApiError::BadRequest(format!(
-            "Daily AI limit reached ({} / {}).",
-            quota.used, quota.limit
-        )));
+        return Err(ApiError::BadRequest(quota::quota_error_message(&quota)));
     }
 
     let profile = dynamo_user::find_profile(store, &user_id)
@@ -527,7 +524,7 @@ pub async fn chat(
                 ))),
                 Ok(ByteBytes::from(format!(
                     "data: {}\n\n",
-                    json!({ "done": true, "used": quota.used, "limit": quota.limit })
+                    json!({ "done": true, "used": quota.used, "limit": quota.limit, "windows": quota.windows, "resetAt": quota.reset_at })
                 ))),
             ];
             let mut response = Response::new(axum::body::Body::from_stream(
@@ -593,6 +590,7 @@ pub async fn chat(
             title,
             used: quota.used,
             limit: quota.limit,
+            windows: quota.windows.clone(),
         };
         let stream = futures_util::stream::unfold(stream_state, coach_stream_step);
         let mut response = Response::new(axum::body::Body::from_stream(stream));
@@ -646,6 +644,8 @@ pub async fn chat(
         "reply": reply,
         "used": quota.used,
         "limit": quota.limit,
+        "windows": quota.windows,
+        "resetAt": quota.reset_at,
     }))
     .into_response())
 }
@@ -690,6 +690,7 @@ struct CoachStreamState {
     title: String,
     used: i64,
     limit: i64,
+    windows: Vec<quota::WindowUsage>,
 }
 
 impl CoachStreamState {
@@ -749,7 +750,8 @@ async fn coach_stream_step(
             &st.full,
         )
         .await;
-        let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+        let event =
+            json!({ "done": true, "used": st.used, "limit": st.limit, "windows": st.windows });
         return Some((Ok(CoachStreamState::event_bytes(&event)), st));
     }
     loop {
@@ -773,7 +775,7 @@ async fn coach_stream_step(
                             &st.full,
                         )
                         .await;
-                        let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+                        let event = json!({ "done": true, "used": st.used, "limit": st.limit, "windows": st.windows });
                         return Some((Ok(CoachStreamState::event_bytes(&event)), st));
                     }
                     st.pending_done = true;
@@ -796,7 +798,7 @@ async fn coach_stream_step(
                         &st.full,
                     )
                     .await;
-                    let event = json!({ "done": true, "used": st.used, "limit": st.limit });
+                    let event = json!({ "done": true, "used": st.used, "limit": st.limit, "windows": st.windows });
                     return Some((Ok(CoachStreamState::event_bytes(&event)), st));
                 }
                 // Partial chunk with no complete line yet: pull the next one.

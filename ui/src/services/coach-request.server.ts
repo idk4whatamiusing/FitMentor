@@ -1,3 +1,5 @@
+import type { QuotaWindow } from "@/utils/sse";
+
 type Session = { sub: string };
 
 type CoachInput = {
@@ -17,7 +19,14 @@ type CoachDependencies = {
 export async function requestCoachReply(
   input: CoachInput,
   dependencies: CoachDependencies,
-): Promise<{ reply: string; sessionId?: string; used?: number; limit?: number }> {
+): Promise<{
+  reply: string;
+  sessionId?: string;
+  used?: number;
+  limit?: number;
+  windows?: QuotaWindow[];
+  resetAt?: number | null;
+}> {
   const session = await dependencies.resolveSession();
   if (!session?.sub) throw new Error("Sign in to use the coach.");
 
@@ -69,11 +78,17 @@ export async function requestCoachReply(
   );
   if (response.status === 404) throw new Error("Chat not found.");
   if (response.status === 401) throw new Error("Sign in again to use the coach.");
-  const data: { reply?: string; used?: number; limit?: number; error?: { message?: string } } =
-    await response.json().catch(() => ({}));
+  const data: {
+    reply?: string;
+    used?: number;
+    limit?: number;
+    windows?: QuotaWindow[];
+    resetAt?: number | null;
+    error?: { message?: string };
+  } = await response.json().catch(() => ({}));
   if (
     response.status === 400 &&
-    /^Daily AI limit reached \(\d+ \/ \d+\)\.$/.test(data.error?.message ?? "")
+    /AI limit reached \(\d+\s*\/\s*\d+\)/.test(data.error?.message ?? "")
   ) {
     throw new Error(data.error?.message);
   }
@@ -85,5 +100,7 @@ export async function requestCoachReply(
     sessionId,
     ...(typeof data.used === "number" ? { used: data.used } : {}),
     ...(typeof data.limit === "number" ? { limit: data.limit } : {}),
+    ...(data.windows ? { windows: data.windows } : {}),
+    ...(data.resetAt !== undefined ? { resetAt: data.resetAt } : {}),
   };
 }

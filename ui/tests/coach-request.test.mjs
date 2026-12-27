@@ -90,8 +90,11 @@ test("quota feedback stays visible while generic upstream errors are redacted", 
   const { dependencies } = fixture("alice");
   const input = { session_id: "alice-chat", messages: [message] };
   dependencies.fetch = async () =>
-    Response.json({ error: { message: "Daily AI limit reached (3 / 3)." } }, { status: 400 });
-  await assert.rejects(requestCoachReply(input, dependencies), /Daily AI limit reached/);
+    Response.json(
+      { error: { message: "5-hour AI limit reached (3/3) — resets 27 Dec 15:00 UTC." } },
+      { status: 400 },
+    );
+  await assert.rejects(requestCoachReply(input, dependencies), /AI limit reached/);
 
   dependencies.fetch = async () =>
     Response.json({ error: { message: "Sensitive upstream detail" } }, { status: 500 });

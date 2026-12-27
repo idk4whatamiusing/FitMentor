@@ -55,8 +55,16 @@ export async function proxyCoachQuota(): Promise<{
   used: number;
   limit: number;
   tier: string;
+  windows?: import("@/utils/sse").QuotaWindow[];
+  resetAt?: number | null;
 } | null> {
-  return requestOrNull<{ used: number; limit: number; tier: string }>("/v1/coach/quota");
+  return requestOrNull<{
+    used: number;
+    limit: number;
+    tier: string;
+    windows?: import("@/utils/sse").QuotaWindow[];
+    resetAt?: number | null;
+  }>("/v1/coach/quota");
 }
 
 export async function proxyCoachSession(opts: { data: { id: string } }) {

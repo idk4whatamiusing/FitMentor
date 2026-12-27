@@ -79,6 +79,16 @@ variable "polar_pro_price_id" {
   default = "1a9aec0d-86f2-4dfe-bd4d-af600d344ddf"
 }
 
+variable "polar_unlimited_product_id" {
+  type    = string
+  default = ""
+}
+
+variable "polar_unlimited_price_id" {
+  type    = string
+  default = ""
+}
+
 variable "polar_api_base" {
   type    = string
   default = "https://api.polar.sh"
@@ -165,6 +175,8 @@ locals {
     POLAR_PREMIUM_PRICE_ID   = var.polar_premium_price_id
     POLAR_PRO_PRODUCT_ID     = var.polar_pro_product_id
     POLAR_PRO_PRICE_ID       = var.polar_pro_price_id
+    POLAR_UNLIMITED_PRODUCT_ID = var.polar_unlimited_product_id
+    POLAR_UNLIMITED_PRICE_ID   = var.polar_unlimited_price_id
     POLAR_API_BASE           = var.polar_api_base
     APP_URL                  = var.app_url
     JWT_SECRET               = var.jwt_secret

@@ -132,7 +132,13 @@ export const proxyCoachQuota = createServerFn({ method: "GET" }).handler(async (
     headers: authHeaders(session.sub, session.email),
   });
   if (!res.ok) return null;
-  return (await res.json()) as { used: number; limit: number; tier: string };
+  return (await res.json()) as {
+    used: number;
+    limit: number;
+    tier: string;
+    windows?: import("@/utils/sse").QuotaWindow[];
+    resetAt?: number | null;
+  };
 });
 
 export const proxyCoachSession = createServerFn({ method: "POST" })

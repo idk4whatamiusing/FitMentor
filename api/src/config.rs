@@ -20,6 +20,8 @@ pub struct Config {
     pub polar_premium_price_id: String,
     pub polar_pro_product_id: String,
     pub polar_pro_price_id: String,
+    pub polar_unlimited_product_id: String,
+    pub polar_unlimited_price_id: String,
     pub polar_api_base: String,
     pub app_url: String,
     pub jwt_secret: String,
@@ -80,6 +82,8 @@ impl Config {
             polar_premium_price_id: env::var("POLAR_PREMIUM_PRICE_ID").unwrap_or_default(),
             polar_pro_product_id: env::var("POLAR_PRO_PRODUCT_ID").unwrap_or_default(),
             polar_pro_price_id: env::var("POLAR_PRO_PRICE_ID").unwrap_or_default(),
+            polar_unlimited_product_id: env::var("POLAR_UNLIMITED_PRODUCT_ID").unwrap_or_default(),
+            polar_unlimited_price_id: env::var("POLAR_UNLIMITED_PRICE_ID").unwrap_or_default(),
             polar_api_base: env::var("POLAR_API_BASE")
                 .unwrap_or_else(|_| "https://api.polar.sh".to_string()),
             app_url: env::var("APP_URL")

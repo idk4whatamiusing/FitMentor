@@ -78,12 +78,12 @@ variable "log_retention_days" {
 
 variable "global_monthly_limit" {
   type    = number
-  default = 1500
+  default = 10000
 }
 
 variable "key_monthly_limit" {
   type    = number
-  default = 1500
+  default = 10000
 }
 
 variable "model_alias" {

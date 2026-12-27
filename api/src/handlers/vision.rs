@@ -586,10 +586,7 @@ async fn process_review(
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {
-        return Err(ApiError::BadRequest(format!(
-            "Daily AI limit reached ({} / {}).",
-            quota.used, quota.limit
-        )));
+        return Err(ApiError::BadRequest(quota::quota_error_message(&quota)));
     }
 
     let describe_prompt: String = match purpose {

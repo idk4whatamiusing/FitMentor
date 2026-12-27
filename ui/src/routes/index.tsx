@@ -56,7 +56,7 @@ const PLANS = [
     price: "₹0",
     period: "forever",
     description: "Start today. No card, no trial timer.",
-    features: ["Daily home", "Workout plan", "Meal targets", "Community feed"],
+    features: ["Daily home", "Workout plan", "Meal targets", "150 AI actions/month"],
     cta: "Start free",
     tier: "free" as const,
   },
@@ -65,7 +65,7 @@ const PLANS = [
     price: "₹99",
     period: "month",
     description: "For the regulars who want the full coach.",
-    features: ["Unlimited AI coach", "Custom meal plans", "Advanced analytics", "Priority support"],
+    features: ["200 AI actions/month", "Custom meal plans", "Advanced analytics", "Priority support"],
     cta: "Choose Basic",
     tier: "pro" as const,
     accent: true,
@@ -75,9 +75,22 @@ const PLANS = [
     price: "₹299",
     period: "month",
     description: "Everything, plus the deep feedback loop.",
-    features: ["Everything in Basic", "Higher AI coach limit", "Progress reports"],
+    features: ["Everything in Basic", "500 AI actions/month", "Progress reports"],
     cta: "Choose Elite",
     tier: "premium" as const,
+  },
+  {
+    name: "Unlimited",
+    price: "₹999",
+    period: "month",
+    description: "For power users who live in the coach.",
+    features: [
+      "Everything in Elite",
+      "2,000 AI actions/month (fair use)",
+      "Priority processing",
+    ],
+    cta: "Choose Unlimited",
+    tier: "unlimited" as const,
   },
 ];
 
@@ -516,7 +529,7 @@ function Landing() {
             </p>
           </div>
 
-          <div className="mt-12 grid gap-4 lg:grid-cols-3">
+          <div className="mt-12 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {PLANS.map((plan) => (
               <div
                 key={plan.name}

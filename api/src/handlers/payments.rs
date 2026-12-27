@@ -20,6 +20,13 @@ use crate::error::{ApiError, ApiResult};
 type HmacSha256 = Hmac<Sha256>;
 
 fn tier_for(config: &Config, product_id: &str, price_id: &str) -> &'static str {
+    let unlimited = (!config.polar_unlimited_product_id.is_empty()
+        && product_id == config.polar_unlimited_product_id)
+        || (!config.polar_unlimited_price_id.is_empty()
+            && price_id == config.polar_unlimited_price_id);
+    if unlimited {
+        return "unlimited";
+    }
     let premium = (!config.polar_premium_product_id.is_empty()
         && product_id == config.polar_premium_product_id)
         || (!config.polar_premium_price_id.is_empty() && price_id == config.polar_premium_price_id);
@@ -43,11 +50,12 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
 
     let tier = body.get("tier").and_then(Value::as_str).unwrap_or("");
     let product_id = match tier {
+        "unlimited" => state.config.polar_unlimited_product_id.as_str(),
         "premium" => state.config.polar_premium_product_id.as_str(),
         "pro" => state.config.polar_pro_product_id.as_str(),
         _ => {
             return Err(ApiError::BadRequest(
-                "Invalid tier. Must be 'premium' or 'pro'.".into(),
+                "Invalid tier. Must be 'unlimited', 'premium' or 'pro'.".into(),
             ))
         }
     };

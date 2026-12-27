@@ -73,8 +73,8 @@ llama.cpp timing numbers.
 |---|---|---|
 | `INFERENCE_API_KEYS` | required | JSON object `{ "project": "key" }` |
 | `INFERENCE_USAGE_TABLE` | `inference-usage` | DynamoDB usage counter table |
-| `INFERENCE_GLOBAL_MONTHLY_LIMIT` | `1500` | Total requests/month across keys |
-| `INFERENCE_KEY_MONTHLY_LIMIT` | `1500` | Requests/month per project key |
+| `INFERENCE_GLOBAL_MONTHLY_LIMIT` | `10000` | Total requests/month across keys |
+| `INFERENCE_KEY_MONTHLY_LIMIT` | `10000` | Requests/month per project key |
 | `INFERENCE_MODEL_PATH` | `/opt/models/Qwen2.5-Omni-3B-Q4_K_M.gguf` | GGUF path |
 | `INFERENCE_MMPROJ_PATH` | `/opt/models/mmproj-Qwen2.5-Omni-3B-Q8_0.gguf` | Multimodal projector (empty disables media) |
 | `INFERENCE_MODEL_ALIAS` | `qwen2.5-omni-3b` | Model name in OpenAI responses |

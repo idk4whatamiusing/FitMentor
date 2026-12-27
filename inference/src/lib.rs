@@ -86,8 +86,8 @@ impl Config {
         }
 
         let table_name = env_or("INFERENCE_USAGE_TABLE", "inference-usage");
-        let global_monthly_limit = env_parse("INFERENCE_GLOBAL_MONTHLY_LIMIT", 1500_i64);
-        let key_monthly_limit = env_parse("INFERENCE_KEY_MONTHLY_LIMIT", 1500_i64);
+        let global_monthly_limit = env_parse("INFERENCE_GLOBAL_MONTHLY_LIMIT", 10_000_i64);
+        let key_monthly_limit = env_parse("INFERENCE_KEY_MONTHLY_LIMIT", 10_000_i64);
         if global_monthly_limit < 1 || key_monthly_limit < 1 {
             return Err("inference monthly limits must be positive".into());
         }
@@ -1448,8 +1448,8 @@ mod tests {
         Config {
             api_keys: HashMap::new(),
             table_name: "inference-usage".to_string(),
-            global_monthly_limit: 1500,
-            key_monthly_limit: 1500,
+            global_monthly_limit: 10_000,
+            key_monthly_limit: 10_000,
             model_path: "/opt/models/model.gguf".to_string(),
             mmproj_path: mmproj_path.to_string(),
             model_alias: "qwen2.5-omni-3b".to_string(),

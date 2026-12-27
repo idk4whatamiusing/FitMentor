@@ -163,7 +163,33 @@ function VoicePlayer({ src, label }: { src: string; label: string }) {
   );
 }
 
-type QuotaInfo = { used: number; limit: number; tier?: string };
+type QuotaWindow = { window: string; used: number; limit: number; reset_at: number };
+
+type QuotaInfo = {
+  used: number;
+  limit: number;
+  tier?: string;
+  windows?: QuotaWindow[];
+  resetAt?: number | null;
+};
+
+const WINDOW_LABELS: Record<string, string> = {
+  "5h": "5 hours",
+  week: "This week",
+  month: "This month",
+};
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function windowResetLabel(w: QuotaWindow): string {
+  const d = new Date(w.reset_at * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  if (w.window === "5h") return `resets ${hh}:${mm} UTC`;
+  if (w.window === "week") return `resets ${WEEKDAY_SHORT[d.getUTCDay()]} ${hh}:${mm} UTC`;
+  return `resets ${d.getUTCDate()} ${MONTH_SHORT[d.getUTCMonth()]}`;
+}
 
 type SessionListItem = {
   id: string;
@@ -472,9 +498,18 @@ function Coach() {
     setInput("");
     setLoading(true);
 
-    const finishReply = (replyText: string, meta?: { used?: number; limit?: number }) => {
+    const finishReply = (
+      replyText: string,
+      meta?: { used?: number; limit?: number; windows?: QuotaWindow[]; resetAt?: number | null },
+    ) => {
       if (typeof meta?.used === "number" && typeof meta?.limit === "number") {
-        setQuota((prev) => ({ used: meta.used as number, limit: meta.limit as number, tier: prev?.tier }));
+        setQuota((prev) => ({
+          used: meta.used as number,
+          limit: meta.limit as number,
+          tier: prev?.tier,
+          windows: meta.windows ?? prev?.windows,
+          resetAt: meta.resetAt ?? prev?.resetAt,
+        }));
       }
       setAttachments([]);
       setMessages((prev) => {
@@ -505,7 +540,12 @@ function Coach() {
           });
         },
       );
-      finishReply(res.reply, { used: res.used, limit: res.limit });
+      finishReply(res.reply, {
+        used: res.used,
+        limit: res.limit,
+        windows: res.windows,
+        resetAt: res.resetAt,
+      });
     } catch (e) {
       if (streamedText) {
         toast.error("Reply stream interrupted — showing the partial answer.");
@@ -520,7 +560,12 @@ function Coach() {
               attachments: wireAttachments,
             },
           });
-          finishReply(res.reply, { used: res.used, limit: res.limit });
+          finishReply(res.reply, {
+        used: res.used,
+        limit: res.limit,
+        windows: res.windows,
+        resetAt: res.resetAt,
+      });
         } catch (fallbackError) {
           setMessages(newMsgs);
           const msg =
@@ -560,6 +605,11 @@ function Coach() {
   const quotaPct = Math.min(100, Math.round(quotaPctRaw));
   const formatPct = (value: number) =>
     String(parseFloat(Math.max(0, Math.min(100, value)).toFixed(2)));
+  const tightestWindow = quota?.windows?.length
+    ? quota.windows.reduce((a, b) =>
+        b.used / Math.max(1, b.limit) > a.used / Math.max(1, a.limit) ? b : a,
+      )
+    : null;
   const totalMessages = sessions.reduce((n, s) => n + s.messageCount, 0);
   const tipOfDay = COACH_TIPS[Math.floor(Date.now() / 86_400_000) % COACH_TIPS.length];
   const pendingStatus = uploading
@@ -657,9 +707,34 @@ function Coach() {
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
               {quotaPctRaw >= 100
-                ? "Limit reached — resets at midnight UTC"
-                : `${formatPct(100 - quotaPctRaw)}% left · resets midnight UTC`}
+                ? `Limit reached — ${tightestWindow ? windowResetLabel(tightestWindow) : "resets soon"}`
+                : tightestWindow
+                  ? `${formatPct(100 - (tightestWindow.used / Math.max(1, tightestWindow.limit)) * 100)}% left · ${windowResetLabel(tightestWindow)}`
+                  : `${formatPct(100 - quotaPctRaw)}% left · resets midnight UTC`}
             </p>
+            {quota.windows?.length ? (
+              <div className="mt-3 space-y-2 border-t border-border pt-3">
+                {quota.windows.map((w) => {
+                  const pct = w.limit > 0 ? (w.used / w.limit) * 100 : 0;
+                  return (
+                    <div key={w.window}>
+                      <div className="flex items-baseline justify-between text-[11px]">
+                        <span className="font-medium">{WINDOW_LABELS[w.window] ?? w.window}</span>
+                        <span className="text-muted-foreground">
+                          {formatPct(pct)}% · {windowResetLabel(w)}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className={`h-full rounded-full transition-all ${pct >= 90 ? "bg-red-500" : "bg-orange"}`}
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </>
         ) : (
           <p className="mt-2 text-sm text-muted-foreground">Usage unavailable right now.</p>

@@ -141,6 +141,20 @@ async fn generate_plans(
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     match parsed.get("user_id").and_then(Value::as_str) {
         Some(user_id) if !user_id.is_empty() => {
+            // On-demand generation counts as one AI action for this user.
+            // (Hourly batch generation below is background work and is not
+            // charged to individual users.)
+            let tier = quota::tier_for_user(&state.dynamo, user_id)
+                .await
+                .unwrap_or_else(|_| "free".to_string());
+            let quota_result = quota::check_and_consume_dynamo(&state.dynamo, user_id, &tier)
+                .await
+                .map_err(|_| crate::error::ApiError::Internal("AI quota update failed".into()))?;
+            if !quota_result.allowed {
+                return Err(crate::error::ApiError::BadRequest(
+                    quota::quota_error_message(&quota_result),
+                ));
+            }
             planner::run_for_user(&state, user_id).await;
             Ok(Json(json!({ "ok": true, "user_id": user_id })))
         }

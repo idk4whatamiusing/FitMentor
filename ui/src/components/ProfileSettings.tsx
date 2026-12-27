@@ -35,7 +35,11 @@ export const PLANS: {
     name: "Basic",
     price: 99,
     period: "month",
-    features: ["Unlimited AI coach", "Custom meal plans", "Advanced analytics"],
+    features: [
+      "200 AI actions/month",
+      "Custom meal plans",
+      "Advanced analytics",
+    ],
     accent: false,
   },
   {
@@ -43,8 +47,24 @@ export const PLANS: {
     name: "Elite",
     price: 299,
     period: "month",
-    features: ["Everything in Basic", "Higher AI coach limit", "Progress reports"],
+    features: [
+      "Everything in Basic",
+      "500 AI actions/month",
+      "Progress reports",
+    ],
     accent: true,
+  },
+  {
+    tier: "unlimited",
+    name: "Unlimited",
+    price: 999,
+    period: "month",
+    features: [
+      "Everything in Elite",
+      "Highest AI limits (fair use)",
+      "Priority processing",
+    ],
+    accent: false,
   },
 ];
 
