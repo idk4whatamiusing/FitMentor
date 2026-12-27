@@ -1205,8 +1205,12 @@ function CommunityPage() {
     }, 60);
   };
   const focusSearch = () => {
-    searchInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    searchInputRef.current?.focus();
+    const inputs = Array.from(
+      document.querySelectorAll<HTMLInputElement>("[data-community-search]"),
+    );
+    const visible = inputs.find((input) => input.offsetParent !== null) ?? searchInputRef.current;
+    visible?.scrollIntoView({ behavior: "smooth", block: "center" });
+    visible?.focus();
   };
   const navClass = (active: boolean) =>
     `flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
@@ -1546,9 +1550,27 @@ function CommunityPage() {
                 <button type="button" onClick={focusComposer} className={navClass(false)}>
                   <PenLine className="h-4 w-4 shrink-0" /> New post
                 </button>
-                <button type="button" onClick={focusSearch} className={navClass(false)}>
-                  <Search className="h-4 w-4 shrink-0" /> Search
-                </button>
+                <div className="flex items-center gap-2 rounded-xl px-3 py-2">
+                  <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <input
+                    data-community-search
+                    type="text"
+                    placeholder="Search…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleSearch();
+                      if (e.key === "Escape") {
+                        setSearchQuery("");
+                        setSearchResults([]);
+                        setSearchUsersList([]);
+                        setSearchCommunitiesList([]);
+                        setIsSearching(false);
+                      }
+                    }}
+                    className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                  />
+                </div>
               </div>
 
               <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your week">
@@ -1726,10 +1748,11 @@ function CommunityPage() {
             </div>
           ) : null}
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 lg:hidden">
             <div className="flex flex-1 items-center gap-2 rounded-full border border-border bg-background px-4">
               <Search className="h-3.5 w-3.5 text-muted-foreground" />
               <input
+                data-community-search
                 ref={searchInputRef}
                 type="text"
                 placeholder="Search the community…"
@@ -1757,7 +1780,7 @@ function CommunityPage() {
 
           {!isSearching ? (
             <div
-              className="mt-4 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1"
+              className="mt-4 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1 lg:hidden"
               role="tablist"
               aria-label="Feed views"
             >
