@@ -526,8 +526,10 @@ function Coach() {
     }
   }
 
-  const quotaPct =
-    quota && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
+  const quotaPctRaw = quota && quota.limit > 0 ? (quota.used / quota.limit) * 100 : 0;
+  const quotaPct = Math.min(100, Math.round(quotaPctRaw));
+  const formatPct = (value: number) =>
+    String(parseFloat(Math.max(0, Math.min(100, value)).toFixed(2)));
   const totalMessages = sessions.reduce((n, s) => n + s.messageCount, 0);
   const tipOfDay = COACH_TIPS[Math.floor(Date.now() / 86_400_000) % COACH_TIPS.length];
   const pendingStatus = uploading
@@ -553,9 +555,9 @@ function Coach() {
         </div>
         {quota ? (
           <>
-            <p className="mt-2 text-2xl font-semibold">
-              {quota.used}
-              <span className="text-sm font-normal text-muted-foreground"> / {quota.limit} used</span>
+            <p className="mt-2 text-2xl font-semibold" title={`${quota.used} / ${quota.limit}`}>
+              {formatPct(quotaPctRaw)}%
+              <span className="text-sm font-normal text-muted-foreground"> used</span>
             </p>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-secondary">
               <div
@@ -564,9 +566,9 @@ function Coach() {
               />
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              {quotaPct >= 100
+              {quotaPctRaw >= 100
                 ? "Limit reached — resets at midnight UTC"
-                : `${Math.max(0, quota.limit - quota.used)} left · resets midnight UTC`}
+                : `${formatPct(100 - quotaPctRaw)}% left · resets midnight UTC`}
             </p>
           </>
         ) : (
