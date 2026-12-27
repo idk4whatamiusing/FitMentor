@@ -5,6 +5,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import {
   ArrowUp,
   FileText,
+  Flame,
   History,
   Image as ImageIcon,
   Loader2,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Video,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,7 +43,8 @@ import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
 import { getPlanName, type PlanTier } from "@/utils/subscription";
 import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
-import { last7, computeStreak } from "@/utils/habits";
+import { last7, computeStreak, loadLogs, mergeServerLogs, todayKey } from "@/utils/habits";
+import { fetchLogRange } from "@/services/sync";
 
 export const Route = createFileRoute("/coach")({
   head: () => ({ meta: [{ title: "Coach — FitMentor" }] }),
@@ -194,6 +197,30 @@ function Coach() {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const { profile } = useProfile();
+  const [logsVersion, setLogsVersion] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const to = new Date();
+        const from = new Date(to);
+        from.setDate(to.getDate() - 6);
+        const fmt = (d: Date) => d.toISOString().slice(0, 10);
+        const remote = await fetchLogRange({ data: { from: fmt(from), to: fmt(to) } });
+        if (remote.length) mergeServerLogs(remote);
+      } catch {
+        // fall back to locally cached logs below
+      }
+      if (active) setLogsVersion((v) => v + 1);
+    })();
+    const onLogs = () => setLogsVersion((v) => v + 1);
+    window.addEventListener("fitmentor:logs", onLogs);
+    return () => {
+      active = false;
+      window.removeEventListener("fitmentor:logs", onLogs);
+    };
+  }, []);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
@@ -582,6 +609,22 @@ function Coach() {
     ];
   })();
 
+  void logsVersion;
+  const todayTargets = profile ? calcTargets(profile) : null;
+  const todayLog = loadLogs()[todayKey()] ?? {
+    date: todayKey(),
+    water: 0,
+    sleep: 0,
+    steps: 0,
+    proteinG: 0,
+    workoutDone: false,
+  };
+  const weekLogs = last7();
+  const weekWorkouts = weekLogs.filter((log) => log.workoutDone).length;
+  const proteinPct = todayTargets
+    ? Math.min(100, Math.round((todayLog.proteinG / Math.max(1, todayTargets.protein)) * 100))
+    : 0;
+
   const sidebarInfo = (
     <div className="space-y-4">
       <section aria-label="AI usage today" className="rounded-2xl border border-border bg-background p-4">
@@ -642,25 +685,138 @@ function Coach() {
         </ul>
       </section>
 
-      <section aria-label="Try asking" className="rounded-2xl border border-border bg-background p-4">
-        <p className="text-sm font-semibold">Try asking</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          {profile
-            ? "Based on your goal, diet, budget and this week."
-            : "Tell the coach your goal and budget for a sharper answer."}
-        </p>
-        <div className="mt-2 grid gap-2">
-          {starters.map((starter) => (
-            <button
-              key={starter}
-              type="button"
-              disabled={loading}
-              onClick={() => void send(starter)}
-              className="rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-orange hover:bg-orange/5 disabled:opacity-50"
+      <section aria-label="Today so far" className="rounded-2xl border border-border bg-background p-4">
+        <p className="text-sm font-semibold">Today so far</p>
+        {profile && todayTargets ? (
+          <>
+            <div className="mt-3 flex items-baseline justify-between text-xs">
+              <span className="text-muted-foreground">Protein</span>
+              <span className="font-semibold">
+                {todayLog.proteinG}g{" "}
+                <span className="font-normal text-muted-foreground">/ {todayTargets.protein}g</span>
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full bg-orange transition-all"
+                style={{ width: `${proteinPct}%` }}
+              />
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div>
+                <p className="text-sm font-semibold">{todayLog.workoutDone ? "Done" : "Pending"}</p>
+                <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Workout</p>
+              </div>
+              <div>
+                <p className="text-sm font-semibold">{todayLog.water}</p>
+                <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Water</p>
+              </div>
+              <div>
+                <p className="text-sm font-semibold">{todayLog.steps.toLocaleString("en-IN")}</p>
+                <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Steps</p>
+              </div>
+            </div>
+            <div className="mt-3 flex gap-2 border-t border-border pt-3">
+              <Link
+                to="/food"
+                className="flex-1 rounded-full border border-border py-1.5 text-center text-xs font-semibold transition-colors hover:border-foreground/30"
+              >
+                Log food
+              </Link>
+              <Link
+                to="/train"
+                className="flex-1 rounded-full bg-foreground py-1.5 text-center text-xs font-semibold text-background transition-opacity hover:opacity-85"
+              >
+                Today’s workout
+              </Link>
+            </div>
+          </>
+        ) : (
+          <div className="mt-2">
+            <p className="text-sm text-muted-foreground">Finish setup to see today’s targets.</p>
+            <Link
+              to="/onboarding"
+              className="mt-2 inline-block text-xs font-semibold text-orange hover:underline"
             >
-              {starter}
-            </button>
-          ))}
+              Set up profile
+            </Link>
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Your week" className="rounded-2xl border border-border bg-background p-4">
+        <div className="flex items-center justify-between">
+          <p className="text-sm font-semibold">Your week</p>
+          <span className="flex items-center gap-1 text-xs font-semibold text-orange">
+            <Flame className="h-3.5 w-3.5" /> {computeStreak()} day streak
+          </span>
+        </div>
+        <div className="mt-3 flex items-center justify-between">
+          {weekLogs.map((log) => {
+            const dayLetter = "SMTWTFS"[new Date(`${log.date}T00:00:00`).getDay()];
+            const isToday = log.date === todayKey();
+            return (
+              <span
+                key={log.date}
+                title={log.date}
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold",
+                  log.workoutDone
+                    ? "bg-orange text-ink"
+                    : log.water >= 6 || log.proteinG > 0
+                      ? "bg-secondary text-foreground"
+                      : "border border-border text-muted-foreground",
+                  isToday && "ring-2 ring-orange ring-offset-2 ring-offset-background",
+                )}
+              >
+                {dayLetter}
+              </span>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          {profile
+            ? weekWorkouts >= profile.daysPerWeek
+              ? `Plan complete: ${weekWorkouts} of ${profile.daysPerWeek} workouts done this week.`
+              : todayLog.workoutDone
+                ? `Today’s workout is done — ${weekWorkouts} of ${profile.daysPerWeek} this week.`
+                : `${weekWorkouts} of ${profile.daysPerWeek} workouts this week. Today still counts.`
+            : `${weekWorkouts} workout${weekWorkouts === 1 ? "" : "s"} in the last 7 days.`}
+        </p>
+      </section>
+
+      <section aria-label="Coach tools" className="rounded-2xl border border-border bg-background p-4">
+        <p className="text-sm font-semibold">Coach tools</p>
+        <div className="mt-2 grid gap-2">
+          <button
+            type="button"
+            disabled={loading || uploading}
+            onClick={() => document.getElementById("coach-attach-input")?.click()}
+            className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-orange hover:bg-orange/5 disabled:opacity-50"
+          >
+            <ImageIcon className="h-4 w-4 shrink-0 text-orange" />
+            Check a meal photo
+          </button>
+          <Link
+            to="/train"
+            className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-orange hover:bg-orange/5"
+          >
+            <Video className="h-4 w-4 shrink-0 text-orange" />
+            Check exercise form
+          </Link>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void toggleRecording()}
+            className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-orange hover:bg-orange/5 disabled:opacity-50"
+          >
+            {recording ? (
+              <Square className="h-4 w-4 shrink-0 text-orange" />
+            ) : (
+              <Mic className="h-4 w-4 shrink-0 text-orange" />
+            )}
+            {recording ? "Stop recording" : "Ask by voice note"}
+          </button>
         </div>
       </section>
 
@@ -910,6 +1066,7 @@ function Coach() {
                 >
                   <Paperclip className="h-4 w-4" />
                   <input
+                    id="coach-attach-input"
                     type="file"
                     accept="image/*,audio/*,application/pdf"
                     multiple
