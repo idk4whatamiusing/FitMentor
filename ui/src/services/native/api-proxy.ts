@@ -46,6 +46,29 @@ export async function proxyUpdateProfile(opts: {
   return body?.data ?? {};
 }
 
+export async function proxyAdminOverview(): Promise<import("@/utils/admin").AdminOverview | null> {
+  return requestOrNull("/v1/admin/overview");
+}
+
+export async function proxyAdminUsers(opts: {
+  data: { q?: string; limit?: number };
+}): Promise<{ users: import("@/utils/admin").AdminUserRow[] } | null> {
+  const params = new URLSearchParams();
+  if (opts.data.q) params.set("q", opts.data.q);
+  if (opts.data.limit) params.set("limit", String(opts.data.limit));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return requestOrNull(`/v1/admin/users${suffix}`);
+}
+
+export async function proxyAdminCleanup(opts: {
+  data: { dryRun?: boolean; confirm?: string };
+}): Promise<import("@/utils/admin").CleanupReport | null> {
+  return requestOrNull("/v1/admin/cleanup-test-data", {
+    method: "POST",
+    body: JSON.stringify(opts.data),
+  });
+}
+
 export async function proxyCoachSessions(): Promise<CoachSessionRow[]> {
   const body = await requestOrNull<CoachSessionRow[]>("/v1/coach/sessions");
   return Array.isArray(body) ? body : [];

@@ -74,6 +74,7 @@ export interface CommunityPost {
   author_karma?: number;
   author_avatar_key?: string | null;
   author_avatar_url?: string | null;
+  author_account_kind?: string | null;
   children?: CommunityPost[];
   depth?: number;
 }
@@ -115,6 +116,7 @@ export interface SuggestedUser {
   karma?: number;
   avatar_key?: string | null;
   avatar_url?: string | null;
+  account_kind?: string | null;
 }
 
 export interface AuthorProfile {
@@ -132,6 +134,7 @@ export interface AuthorProfile {
   member_since?: string;
   avatar_key?: string | null;
   avatar_url?: string | null;
+  account_kind?: string | null;
 }
 
 export interface CommunityReport {

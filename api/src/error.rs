@@ -8,6 +8,7 @@ use serde_json::json;
 #[derive(Debug)]
 pub enum ApiError {
     Unauthorized,
+    Forbidden,
     BadRequest(String),
     ServiceUnavailable(String),
     NotFound,
@@ -22,6 +23,7 @@ impl IntoResponse for ApiError {
                 "unauthorized",
                 "unauthorized".to_string(),
             ),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "forbidden".to_string()),
             ApiError::BadRequest(message) => (StatusCode::BAD_REQUEST, "bad_request", message),
             ApiError::ServiceUnavailable(message) => (
                 StatusCode::SERVICE_UNAVAILABLE,

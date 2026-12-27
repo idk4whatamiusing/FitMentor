@@ -11,8 +11,8 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
 use crate::handlers::{
-    auth_api, coach, community, logs, meals, media, milestones, payments, planner, plans, quota,
-    user, vision, workout,
+    admin, auth_api, coach, community, logs, meals, media, milestones, payments, planner, plans,
+    quota, user, vision, workout,
 };
 
 #[derive(Clone)]
@@ -97,6 +97,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/coach/context", post(coach::context))
         .route("/v1/coach/chat", post(coach::chat))
         .route("/v1/coach/quota", get(quota::peek))
+        // admin (overview: any signed-in user, aggregates only;
+        // users/cleanup: owner allowlist only)
+        .route("/v1/admin/overview", get(admin::overview))
+        .route("/v1/admin/users", get(admin::users))
+        .route(
+            "/v1/admin/cleanup-test-data",
+            post(admin::cleanup_test_data),
+        )
         // community
         .route("/v1/community/graphql", post(community::graphql))
         .route("/v1/internal/media/cleanup", post(media::cleanup))

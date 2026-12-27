@@ -299,6 +299,7 @@ async fn decorated(
     viewer: &str,
     author_karma: i64,
     author_avatar_key: Option<String>,
+    author_account_kind: String,
 ) -> Result<Value, String> {
     let p = &row.payload;
     let id = s(p, "id");
@@ -362,6 +363,7 @@ async fn decorated(
         "author_name": author_name,
         "author_karma": author_karma,
         "author_avatar_key": author_avatar_key,
+        "author_account_kind": author_account_kind,
     }))
 }
 
@@ -373,7 +375,16 @@ async fn decorated_for(
     let author_id = s(&row.payload, "user_id").to_string();
     let (post_karma, comment_karma) = user_karma(store, &author_id).await.unwrap_or((0, 0));
     let avatar_key = author_avatar_key(store, &author_id).await;
-    decorated(store, row, viewer, post_karma + comment_karma, avatar_key).await
+    let account_kind = account_kind_of(store, &author_id).await;
+    decorated(
+        store,
+        row,
+        viewer,
+        post_karma + comment_karma,
+        avatar_key,
+        account_kind,
+    )
+    .await
 }
 
 async fn decorate_many(
@@ -381,22 +392,23 @@ async fn decorate_many(
     selected: Vec<DynamoRow>,
     viewer: &str,
 ) -> Result<Vec<Value>, String> {
-    let mut karma_cache: HashMap<String, (i64, Option<String>)> = HashMap::new();
+    let mut karma_cache: HashMap<String, (i64, Option<String>, String)> = HashMap::new();
     let mut result = Vec::with_capacity(selected.len());
     for row in &selected {
         let author_id = s(&row.payload, "user_id").to_string();
-        let (karma, avatar_key) = match karma_cache.get(&author_id) {
+        let (karma, avatar_key, account_kind) = match karma_cache.get(&author_id) {
             Some(value) => value.clone(),
             None => {
                 let (post_karma, comment_karma) =
                     user_karma(store, &author_id).await.unwrap_or((0, 0));
                 let total = post_karma + comment_karma;
                 let avatar_key = author_avatar_key(store, &author_id).await;
-                karma_cache.insert(author_id, (total, avatar_key.clone()));
-                (total, avatar_key)
+                let account_kind = account_kind_of(store, &author_id).await;
+                karma_cache.insert(author_id, (total, avatar_key.clone(), account_kind.clone()));
+                (total, avatar_key, account_kind)
             }
         };
-        result.push(decorated(store, row, viewer, karma, avatar_key).await?);
+        result.push(decorated(store, row, viewer, karma, avatar_key, account_kind).await?);
     }
     Ok(result)
 }
@@ -904,7 +916,7 @@ async fn collect_post_tree(store: &DynamoStore, root: DynamoRow) -> Result<Vec<D
     Ok(rows)
 }
 
-async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), String> {
+pub(crate) async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), String> {
     let rows = collect_post_tree(store, clone_row(root)).await?;
     let removed: HashSet<String> = rows
         .iter()
@@ -1959,6 +1971,16 @@ fn slug_arg(vars: &Value) -> String {
         .to_string()
 }
 
+async fn account_kind_of(store: &DynamoStore, subject: &str) -> String {
+    match dynamo_user::find_user(store, subject).await {
+        Ok(Some((user, _))) => user
+            .account_kind
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or_else(|| "real".to_string()),
+        _ => "real".to_string(),
+    }
+}
+
 async fn author_avatar_key(store: &DynamoStore, subject: &str) -> Option<String> {
     let (user, _) = dynamo_user::find_user(store, subject).await.ok()??;
     let (profile, _) = dynamo_user::find_profile(store, &user.id).await.ok()??;
@@ -1982,6 +2004,7 @@ async fn person_summary(
     Ok(json!({
         "user_id": target, "name": name, "author_name": name,
         "avatar_key": author_avatar_key(store, target).await,
+        "account_kind": account_kind_of(store, target).await,
         "post_count": post_count, "comment_count": comment_count,
         "follower_count": follower_count(store, target).await?,
         "following_count": following_count(store, target).await?,
@@ -2529,6 +2552,11 @@ pub async fn execute(
             } else {
                 author_avatar_key(store, &target).await
             };
+            let account_kind = if blocked {
+                "real".to_string()
+            } else {
+                account_kind_of(store, &target).await
+            };
             Ok(json!({
                 "postsByUser": decorate_many(store, posts, user_id).await?,
                 "author": {
@@ -2543,6 +2571,7 @@ pub async fn execute(
                     "karma": post_karma + comment_karma,
                     "member_since": member_since,
                     "avatar_key": avatar_key,
+                    "account_kind": account_kind,
                 },
             }))
         }

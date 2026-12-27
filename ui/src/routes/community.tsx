@@ -98,6 +98,7 @@ type CommunityPostView = {
   rootId: string | null;
   authorKarma: number;
   avatarUrl: string | null;
+  accountKind: string;
 };
 
 type ThreadNode = CommunityPostView & { children: ThreadNode[]; depth: number };
@@ -151,6 +152,7 @@ function toCommunityView(p: CommunityPost): CommunityPostView {
     rootId: p.root_id ?? null,
     authorKarma: p.author_karma ?? 0,
     avatarUrl: p.author_avatar_url ?? null,
+    accountKind: p.author_account_kind ?? "real",
   };
 }
 
@@ -215,6 +217,7 @@ function CommunityPage() {
     karma: number;
     memberSince: string;
     avatarUrl: string | null;
+    accountKind: string;
   } | null>(null);
   const [authorPosts, setAuthorPosts] = useState<CommunityPostView[]>([]);
   const [authorComments, setAuthorComments] = useState<CommunityPostView[]>([]);
@@ -420,6 +423,7 @@ function CommunityPage() {
         karma: data.author.karma ?? 0,
         memberSince: data.author.member_since ?? "",
         avatarUrl: data.author.avatar_url ?? null,
+        accountKind: data.author.account_kind ?? "real",
       });
       const mapped = data.postsByUser.map(toCommunityView);
       if (kind === "comments") setAuthorComments(mapped);
@@ -1340,6 +1344,11 @@ function CommunityPage() {
           className="block max-w-full truncate text-left text-sm font-semibold hover:underline"
         >
           {person.name}
+          {person.account_kind && person.account_kind !== "real" ? (
+            <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+              {person.account_kind}
+            </span>
+          ) : null}
         </button>
         <span className="block truncate text-[11px] text-muted-foreground">
           {person.post_count} {person.post_count === 1 ? "post" : "posts"} · {person.follower_count}{" "}
@@ -2261,7 +2270,14 @@ function CommunityPage() {
               <div className="mt-3 flex items-center gap-3">
                 <Avatar url={authorView.avatarUrl} name={authorView.name} className="h-11 w-11" textClassName="text-sm" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{authorView.name}</span>
+                  <span className="block truncate text-sm font-semibold">
+                    {authorView.name}
+                    {authorView.accountKind !== "real" ? (
+                      <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+                        {authorView.accountKind}
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="block text-xs text-muted-foreground">
                     {authorView.postCount} {authorView.postCount === 1 ? "post" : "posts"} ·{" "}
                     {authorView.commentCount} {authorView.commentCount === 1 ? "comment" : "comments"} ·{" "}
@@ -2841,6 +2857,11 @@ function CommunityPage() {
                       className="block max-w-full truncate text-sm font-semibold hover:underline"
                     >
                       {threadPost.author}
+                      {threadPost.accountKind !== "real" ? (
+                        <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+                          {threadPost.accountKind}
+                        </span>
+                      ) : null}
                     </button>
                     <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
                       {new Date(threadPost.timestamp).toLocaleDateString("en-IN", {
@@ -3009,6 +3030,11 @@ function CommunityPage() {
                         className="block max-w-full truncate text-sm font-semibold hover:underline"
                       >
                         {post.author}
+                        {post.accountKind !== "real" ? (
+                          <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+                            {post.accountKind}
+                          </span>
+                        ) : null}
                       </button>
                       <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
                         {new Date(post.timestamp).toLocaleDateString("en-IN", {

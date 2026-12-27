@@ -34,6 +34,10 @@ pub struct Config {
     pub google_tokeninfo_url: String,
     pub media_bucket: String,
     pub media_region: String,
+    /// Owner allowlist for /v1/admin endpoints (emails, lowercase).
+    pub admin_emails: Vec<String>,
+    /// Owner allowlist by auth subject id.
+    pub admin_user_ids: Vec<String>,
 }
 
 fn parse_flag(value: &str) -> bool {
@@ -107,6 +111,18 @@ impl Config {
             media_region: env::var("MEDIA_REGION")
                 .or_else(|_| env::var("AWS_REGION"))
                 .unwrap_or_else(|_| "ap-south-1".to_string()),
+            admin_emails: env::var("ADMIN_EMAILS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|v| v.trim().to_ascii_lowercase())
+                .filter(|v| !v.is_empty())
+                .collect(),
+            admin_user_ids: env::var("ADMIN_USER_IDS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .collect(),
         })
     }
 }

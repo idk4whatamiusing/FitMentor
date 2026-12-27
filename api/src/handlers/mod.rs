@@ -1,5 +1,6 @@
 //! HTTP handlers. Routing lives in `crate::app`.
 
+pub mod admin;
 pub mod auth_api;
 pub mod coach;
 pub mod community;

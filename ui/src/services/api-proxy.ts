@@ -141,6 +141,48 @@ export const proxyCoachQuota = createServerFn({ method: "GET" }).handler(async (
   };
 });
 
+export const proxyAdminOverview = createServerFn({ method: "GET" }).handler(async () => {
+  const session = await resolveSession();
+  if (!session) return null;
+  const res = await fetch(`${apiUrl()}/v1/admin/overview`, {
+    method: "GET",
+    headers: authHeaders(session.sub, session.email),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as import("@/utils/admin").AdminOverview;
+});
+
+export const proxyAdminUsers = createServerFn({ method: "GET" })
+  .validator((d: unknown) => d as { q?: string; limit?: number })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    if (!session) return null;
+    const params = new URLSearchParams();
+    if (data.q) params.set("q", data.q);
+    if (data.limit) params.set("limit", String(data.limit));
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    const res = await fetch(`${apiUrl()}/v1/admin/users${suffix}`, {
+      method: "GET",
+      headers: authHeaders(session.sub, session.email),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { users: import("@/utils/admin").AdminUserRow[] };
+  });
+
+export const proxyAdminCleanup = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { dryRun?: boolean; confirm?: string })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    if (!session) return null;
+    const res = await fetch(`${apiUrl()}/v1/admin/cleanup-test-data`, {
+      method: "POST",
+      headers: authHeaders(session.sub, session.email),
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as import("@/utils/admin").CleanupReport;
+  });
+
 export const proxyCoachSession = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { id: string })
   .handler(async ({ data }) => {

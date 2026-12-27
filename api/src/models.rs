@@ -9,6 +9,10 @@ pub struct UserRow {
     pub email: String,
     pub name: Option<String>,
     pub created_at: String,
+    /// "real" for customers; "team"/"demo" for official/demo accounts.
+    /// Excluded from user metrics. Absent on rows created before this field.
+    #[serde(default)]
+    pub account_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
@@ -103,6 +107,7 @@ impl UserRow {
             "email": self.email,
             "name": self.name,
             "created_at": self.created_at,
+            "account_kind": self.account_kind.as_deref().unwrap_or("real"),
         })
     }
 }

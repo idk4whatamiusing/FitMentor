@@ -89,6 +89,16 @@ variable "polar_unlimited_price_id" {
   default = ""
 }
 
+variable "admin_emails" {
+  type    = string
+  default = ""
+}
+
+variable "admin_user_ids" {
+  type    = string
+  default = ""
+}
+
 variable "polar_api_base" {
   type    = string
   default = "https://api.polar.sh"
@@ -177,6 +187,8 @@ locals {
     POLAR_PRO_PRICE_ID       = var.polar_pro_price_id
     POLAR_UNLIMITED_PRODUCT_ID = var.polar_unlimited_product_id
     POLAR_UNLIMITED_PRICE_ID   = var.polar_unlimited_price_id
+    ADMIN_EMAILS               = var.admin_emails
+    ADMIN_USER_IDS             = var.admin_user_ids
     POLAR_API_BASE           = var.polar_api_base
     APP_URL                  = var.app_url
     JWT_SECRET               = var.jwt_secret
