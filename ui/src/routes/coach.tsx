@@ -40,6 +40,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
 import { getPlanName, type PlanTier } from "@/utils/subscription";
+import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
+import { last7, computeStreak } from "@/utils/habits";
 
 export const Route = createFileRoute("/coach")({
   head: () => ({ meta: [{ title: "Coach — FitMentor" }] }),
@@ -166,12 +168,12 @@ type SessionListItem = {
   messageCount: number;
 };
 
-const STARTERS = [
-  "How much protein do I need?",
-  "I missed gym for 3 days, what now?",
-  "My weight is not increasing",
-  "Can I build muscle without whey?",
-  "Is my workout plan good?",
+const FALLBACK_STARTERS = [
+  "Plan a full day of meals around my protein target",
+  "Review my workout plan and fix what's missing",
+  "My weight isn't changing — what should I check first?",
+  "Give me a short workout for a busy day",
+  "High-protein meals on my budget — what can I eat today?",
 ];
 
 const COACH_TIPS = [
@@ -191,6 +193,7 @@ function Coach() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const { profile } = useProfile();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
@@ -542,6 +545,43 @@ function Coach() {
           ? "Looking at your photo…"
           : "Thinking…";
 
+  const starters = (() => {
+    if (!profile) return FALLBACK_STARTERS;
+    const targets = calcTargets(profile);
+    const week = last7();
+    const workoutsThisWeek = week.filter((log) => log.workoutDone).length;
+    const loggedDays = week.filter(
+      (log) => log.workoutDone || log.water >= 6 || log.proteinG > 0,
+    ).length;
+    const streak = computeStreak();
+    const dietLabel =
+      profile.diet === "veg" ? "vegetarian" : profile.diet === "egg" ? "egg-based" : "non-veg";
+    const placeLabel = profile.place === "home" ? "at home" : "at the gym";
+    const weekPrompt =
+      workoutsThisWeek === 0
+        ? `I haven't trained this week — give me a simple plan ${placeLabel} to restart`
+        : streak >= 3
+          ? `I'm on a ${streak}-day streak — how do I keep progressing without burning out?`
+          : `Review my last 7 days (${workoutsThisWeek} workouts, ${loggedDays} days logged) and fix what's missing`;
+    const plateauPrompt =
+      profile.goal === "muscle_gain"
+        ? "My weight isn't moving — check my calories and protein and adjust"
+        : profile.goal === "fat_loss"
+          ? "I'm not losing fat — check my calories and tell me what to cut"
+          : "Check my sleep, recovery and plan — what should I improve first?";
+    return [
+      `Plan today around ${targets.protein}g protein and ~${targets.calories} kcal for my ${GOAL_LABEL[profile.goal].toLowerCase()} goal`,
+      weekPrompt,
+      profile.place === "home"
+        ? "Give me today's home workout with the equipment I have"
+        : "Review my workout plan this week and fix the weak points",
+      profile.budgetPerDay > 0
+        ? `High-protein ${dietLabel} meals within ₹${profile.budgetPerDay}/day — what today?`
+        : `High-protein ${dietLabel} meals on my budget — what today?`,
+      plateauPrompt,
+    ];
+  })();
+
   const sidebarInfo = (
     <div className="space-y-4">
       <section aria-label="AI usage today" className="rounded-2xl border border-border bg-background p-4">
@@ -597,8 +637,13 @@ function Coach() {
 
       <section aria-label="Try asking" className="rounded-2xl border border-border bg-background p-4">
         <p className="text-sm font-semibold">Try asking</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          {profile
+            ? "Based on your goal, diet, budget and this week."
+            : "Tell the coach your goal and budget for a sharper answer."}
+        </p>
         <div className="mt-2 grid gap-2">
-          {STARTERS.map((starter) => (
+          {starters.map((starter) => (
             <button
               key={starter}
               type="button"
@@ -744,7 +789,7 @@ function Coach() {
                     these or type your own.
                   </p>
                   <div className="mt-6 grid gap-2 sm:grid-cols-2">
-                    {STARTERS.map((s) => (
+                    {starters.map((s) => (
                       <button
                         key={s}
                         onClick={() => send(s)}

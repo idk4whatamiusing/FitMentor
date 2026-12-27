@@ -564,7 +564,7 @@ export function CoachPromptCard() {
       </div>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {["How much protein?", "I missed 3 days", "Review my plan"].map((prompt) => (
+        {["Plan my meals", "Restart my week", "Review my plan"].map((prompt) => (
           <Link
             key={prompt}
             to="/coach"

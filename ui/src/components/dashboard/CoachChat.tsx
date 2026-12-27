@@ -9,9 +9,9 @@ import { Pill, SectionLabel } from "@/components/editorial";
 type Msg = { role: "user" | "assistant"; content: string };
 
 const STARTERS = [
-  "How much protein do I need?",
-  "I missed gym for 3 days, what now?",
-  "Is my workout plan good?",
+  "Plan today around my protein target",
+  "I haven't trained this week — how do I restart?",
+  "Review my workout plan and fix weak points",
 ];
 
 export function CoachChat() {
