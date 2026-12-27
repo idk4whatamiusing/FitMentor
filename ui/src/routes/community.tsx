@@ -2,8 +2,11 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ArrowUp,
   Ban,
   Bell,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Dumbbell,
   Flag,
@@ -16,9 +19,12 @@ import {
   MoreHorizontal,
   Paperclip,
   PenLine,
+  Pin,
+  Plus,
   Repeat2,
   Search,
   Send,
+  Shield,
   Trash2,
   TrendingUp,
   User,
@@ -26,6 +32,7 @@ import {
   UserPlus,
   Users,
   UtensilsCrossed,
+  Vote,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -34,12 +41,17 @@ import { PageHeader } from "@/components/editorial";
 import { ShareCardView } from "@/components/ShareCard";
 import { cn } from "@/utils/cn";
 import type {
+  CommentSort,
   CommunityMedia,
   CommunityMeta,
   CommunityNotification,
   CommunityPost,
+  CommunityReport,
+  PollData,
   ShareCard,
+  SortMode,
   SuggestedUser,
+  TopWindow,
   UploadedMedia,
 } from "@/utils/community";
 import { useAuth } from "@/utils/oauth";
@@ -53,6 +65,14 @@ export const Route = createFileRoute("/community")({
   component: CommunityPage,
 });
 
+type PollView = {
+  question: string;
+  options: string[];
+  counts: number[];
+  totalVotes: number;
+  myChoice: number;
+};
+
 type CommunityPostView = {
   id: string;
   author: string;
@@ -60,15 +80,43 @@ type CommunityPostView = {
   text: string;
   media: CommunityMedia[];
   card?: ShareCard;
+  poll: PollView | null;
   timestamp: number;
   likedByMe: boolean;
   likes: number;
+  score: number;
+  upCount: number;
+  downCount: number;
+  myVote: number;
   replyCount: number;
   reshareCount: number;
   reshareId: string | null;
   parentId: string | null;
   communityId: string | null;
+  flair: string | null;
+  rootId: string | null;
+  authorKarma: number;
 };
+
+type ThreadNode = CommunityPostView & { children: ThreadNode[]; depth: number };
+
+function formatKarma(value: number): string {
+  const abs = Math.abs(value);
+  if (abs < 1000) return String(value);
+  const scaled = value / 1000;
+  return `${Number.isInteger(scaled) ? scaled : scaled.toFixed(1)}k`;
+}
+
+function toPollView(poll?: PollData): PollView | null {
+  if (!poll || !Array.isArray(poll.options)) return null;
+  return {
+    question: poll.question ?? "",
+    options: poll.options,
+    counts: poll.options.map((_, i) => poll.counts?.[i] ?? 0),
+    totalVotes: poll.total_votes ?? (poll.counts?.reduce((a, b) => a + b, 0) ?? 0),
+    myChoice: poll.my_choice ?? -1,
+  };
+}
 
 type Tab = "feed" | "following" | "explore" | "mine" | "liked";
 type ExploreSection = "popular" | "media" | "topics" | "people" | "communities";
@@ -85,14 +133,59 @@ function toCommunityView(p: CommunityPost): CommunityPostView {
     media: Array.isArray(p.body?.media) ? p.body.media : [],
     card: p.body?.card ?? undefined,
     timestamp: Number.isNaN(parsed) ? Date.now() : parsed,
-    likedByMe: !!p.liked_by_me,
-    likes: p.like_count ?? 0,
+    poll: toPollView(p.body?.poll),
+    likedByMe: (p.my_vote ?? (p.liked_by_me ? 1 : 0)) === 1,
+    likes: p.score ?? p.like_count ?? 0,
+    score: p.score ?? p.like_count ?? 0,
+    upCount: p.up_count ?? p.like_count ?? 0,
+    downCount: p.down_count ?? 0,
+    myVote: p.my_vote ?? (p.liked_by_me ? 1 : 0),
     replyCount: p.reply_count ?? 0,
     reshareCount: p.reshare_count ?? 0,
     reshareId: p.reshare_id ?? null,
     parentId: p.parent_id ?? null,
     communityId: p.community_id ?? null,
+    flair: p.flair ?? null,
+    rootId: p.root_id ?? null,
+    authorKarma: p.author_karma ?? 0,
   };
+}
+
+function toThreadNode(p: CommunityPost): ThreadNode {
+  return {
+    ...toCommunityView(p),
+    children: (p.children ?? []).map(toThreadNode),
+    depth: p.depth ?? 1,
+  };
+}
+
+function applyVoteLocal(
+  p: CommunityPostView,
+  direction: number,
+): CommunityPostView {
+  const score = p.score + (direction - p.myVote);
+  const upCount = p.upCount - (p.myVote === 1 ? 1 : 0) + (direction === 1 ? 1 : 0);
+  const downCount = p.downCount - (p.myVote === -1 ? 1 : 0) + (direction === -1 ? 1 : 0);
+  return {
+    ...p,
+    score,
+    likes: score,
+    upCount: Math.max(0, upCount),
+    downCount: Math.max(0, downCount),
+    myVote: direction,
+    likedByMe: direction === 1,
+  };
+}
+
+function mapThreadNodes(
+  nodes: ThreadNode[],
+  fn: (p: CommunityPostView) => CommunityPostView,
+): ThreadNode[] {
+  return nodes.map((node) => ({
+    ...fn(node),
+    children: mapThreadNodes(node.children, fn),
+    depth: node.depth,
+  }));
 }
 
 function CommunityPage() {
@@ -113,8 +206,34 @@ function CommunityPage() {
     followerCount: number;
     followingCount: number;
     postCount: number;
+    commentCount: number;
+    postKarma: number;
+    commentKarma: number;
+    karma: number;
+    memberSince: string;
   } | null>(null);
   const [authorPosts, setAuthorPosts] = useState<CommunityPostView[]>([]);
+  const [authorComments, setAuthorComments] = useState<CommunityPostView[]>([]);
+  const [authorUpvoted, setAuthorUpvoted] = useState<CommunityPostView[]>([]);
+  const [profileTab, setProfileTab] = useState<"posts" | "comments" | "upvoted">("posts");
+  const [sort, setSort] = useState<SortMode>("best");
+  const [topWindow, setTopWindow] = useState<TopWindow>("week");
+  const [threadPost, setThreadPost] = useState<CommunityPostView | null>(null);
+  const [threadComments, setThreadComments] = useState<ThreadNode[]>([]);
+  const [commentSort, setCommentSort] = useState<CommentSort>("best");
+  const [collapsedComments, setCollapsedComments] = useState<Set<string>>(new Set());
+  const [rootReplyText, setRootReplyText] = useState("");
+  const [searchTab, setSearchTab] = useState<"posts" | "people" | "communities">("posts");
+  const [searchUsersList, setSearchUsersList] = useState<SuggestedUser[]>([]);
+  const [searchCommunitiesList, setSearchCommunitiesList] = useState<CommunityMeta[]>([]);
+  const [composerFlair, setComposerFlair] = useState("");
+  const [pollMode, setPollMode] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
+  const [modSettingsOpen, setModSettingsOpen] = useState(false);
+  const [rulesDraft, setRulesDraft] = useState("");
+  const [flairsDraft, setFlairsDraft] = useState("");
+  const [modQueueOpen, setModQueueOpen] = useState(false);
+  const [modReports, setModReports] = useState<CommunityReport[]>([]);
   const [communityView, setCommunityView] = useState<CommunityMeta | null>(null);
   const [communityPosts, setCommunityPosts] = useState<CommunityPostView[]>([]);
   const [newCommunityName, setNewCommunityName] = useState("");
@@ -153,14 +272,14 @@ function CommunityPage() {
     try {
       setLoading(true);
       const { community } = await import("@/utils/community");
-      const data = await community.feed(undefined, 30);
+      const data = await community.feed(30, sort, topWindow);
       setPosts(data.feed.map(toCommunityView));
     } catch {
       // Silently keep the previous feed on transient errors.
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sort, topWindow]);
 
   useEffect(() => {
     loadFeed();
@@ -189,8 +308,8 @@ function CommunityPage() {
     try {
       setLoading(true);
       const { community } = await import("@/utils/community");
-      const data = await community.myLikedPosts(30);
-      setLikedPostsList(data.myLikedPosts.map(toCommunityView));
+      const data = await community.myUpvotedPosts(30);
+      setLikedPostsList(data.myUpvotedPosts.map(toCommunityView));
     } catch {
       // keep previous list on transient errors
     } finally {
@@ -202,14 +321,14 @@ function CommunityPage() {
     try {
       setLoading(true);
       const { community } = await import("@/utils/community");
-      const data = await community.followingFeed(30);
+      const data = await community.followingFeed(30, sort, topWindow);
       setFollowingPostsList(data.followingFeed.map(toCommunityView));
     } catch {
       // keep previous list on transient errors
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sort, topWindow]);
 
   const loadCommunities = useCallback(async () => {
     try {
@@ -243,12 +362,16 @@ function CommunityPage() {
     void loadCommunities();
   }, [loadCommunities]);
 
-  const openAuthor = async (targetUserId: string, fallbackName?: string) => {
+  const openAuthor = async (
+    targetUserId: string,
+    fallbackName?: string,
+    kind: "posts" | "comments" | "upvoted" = "posts",
+  ) => {
     if (!targetUserId) return;
     try {
       setLoading(true);
       const { community } = await import("@/utils/community");
-      const data = await community.postsByUser(targetUserId, 30);
+      const data = await community.postsByUser(targetUserId, 30, kind, "new");
       setAuthorView({
         userId: targetUserId,
         name: data.author.name || fallbackName || "User",
@@ -256,10 +379,21 @@ function CommunityPage() {
         followerCount: data.author.follower_count,
         followingCount: data.author.following_count,
         postCount: data.author.post_count,
+        commentCount: data.author.comment_count ?? 0,
+        postKarma: data.author.post_karma ?? 0,
+        commentKarma: data.author.comment_karma ?? 0,
+        karma: data.author.karma ?? 0,
+        memberSince: data.author.member_since ?? "",
       });
-      setAuthorPosts(data.postsByUser.map(toCommunityView));
+      const mapped = data.postsByUser.map(toCommunityView);
+      if (kind === "comments") setAuthorComments(mapped);
+      else if (kind === "upvoted") setAuthorUpvoted(mapped);
+      else setAuthorPosts(mapped);
+      setProfileTab(kind);
       setCommunityView(null);
       setCommunityPosts([]);
+      setThreadPost(null);
+      setThreadComments([]);
       setIsSearching(false);
       setSearchResults([]);
     } catch {
@@ -274,12 +408,17 @@ function CommunityPage() {
     try {
       setLoading(true);
       const { community } = await import("@/utils/community");
-      const data = await community.getCommunity(slug, 30);
+      const data = await community.getCommunity(slug, 30, sort, topWindow);
       setCommunityView(data.community);
       setCommunityPosts(data.posts.map(toCommunityView));
       setComposerCommunity(data.community.id);
+      setComposerFlair("");
+      setModSettingsOpen(false);
+      setModQueueOpen(false);
       setAuthorView(null);
       setAuthorPosts([]);
+      setThreadPost(null);
+      setThreadComments([]);
       setIsSearching(false);
       setSearchResults([]);
     } catch {
@@ -292,10 +431,55 @@ function CommunityPage() {
   const closeOverlays = () => {
     setAuthorView(null);
     setAuthorPosts([]);
+    setAuthorComments([]);
+    setAuthorUpvoted([]);
+    setProfileTab("posts");
     setCommunityView(null);
     setCommunityPosts([]);
     setComposerCommunity("");
+    setComposerFlair("");
+    setThreadPost(null);
+    setThreadComments([]);
+    setModSettingsOpen(false);
+    setModQueueOpen(false);
   };
+
+  const openThread = async (postId: string) => {
+    if (!postId) return;
+    try {
+      setLoading(true);
+      const { community } = await import("@/utils/community");
+      const data = await community.thread(postId, commentSort);
+      setThreadPost(toCommunityView(data.post));
+      setThreadComments(data.comments.map(toThreadNode));
+      setCollapsedComments(new Set());
+      setReplyTo(null);
+      setReplyText("");
+      setRootReplyText("");
+    } catch {
+      toast.error("Could not open this thread");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const closeThread = () => {
+    setThreadPost(null);
+    setThreadComments([]);
+    setCollapsedComments(new Set());
+  };
+
+  useEffect(() => {
+    if (threadPost) void openThread(threadPost.rootId || threadPost.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentSort]);
+
+  useEffect(() => {
+    if (threadPost || isSearching) return;
+    if (communityView) void openCommunity(communityView.id);
+    else if (authorView) void openAuthor(authorView.userId, authorView.name, profileTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sort, topWindow]);
 
   const applyFollowResult = (targetUserId: string, following: boolean, followerCount?: number) => {
     setSuggestedUsers((prev) =>
@@ -430,7 +614,41 @@ function CommunityPage() {
     setFollowingPostsList((prev) => prev.map(fn));
     setTrendingPostsList((prev) => prev.map(fn));
     setAuthorPosts((prev) => prev.map(fn));
+    setAuthorComments((prev) => prev.map(fn));
+    setAuthorUpvoted((prev) => prev.map(fn));
     setCommunityPosts((prev) => prev.map(fn));
+    setSearchResults((prev) => prev.map(fn));
+    setThreadPost((prev) => (prev ? fn(prev) : prev));
+    setThreadComments((prev) => mapThreadNodes(prev, fn));
+  };
+
+  const findPostAnywhere = (postId: string): CommunityPostView | undefined => {
+    const pools: CommunityPostView[][] = [
+      posts,
+      myPostsList,
+      likedPostsList,
+      followingPostsList,
+      trendingPostsList,
+      authorPosts,
+      authorComments,
+      authorUpvoted,
+      communityPosts,
+      searchResults,
+    ];
+    for (const pool of pools) {
+      const hit = pool.find((p) => p.id === postId);
+      if (hit) return hit;
+    }
+    if (threadPost?.id === postId) return threadPost;
+    const walk = (nodes: ThreadNode[]): ThreadNode | undefined => {
+      for (const node of nodes) {
+        if (node.id === postId) return node;
+        const hit = walk(node.children);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    return walk(threadComments);
   };
 
   const mediaRefreshAt = useRef(0);
@@ -546,16 +764,55 @@ function CommunityPage() {
   };
 
   const addPost = async () => {
+    const targetCommunity = composerCommunity || communityView?.id || "";
+    if (pollMode) {
+      const question = newPost.trim();
+      const options = pollOptions.map((option) => option.trim()).filter(Boolean);
+      if (!question || options.length < 2) {
+        toast.error("Add a question and at least two options");
+        return;
+      }
+      setPosting(true);
+      try {
+        const { community } = await import("@/utils/community");
+        const result = await community.createPost(
+          question,
+          [],
+          undefined,
+          targetCommunity || undefined,
+          composerFlair || undefined,
+          { question, options },
+        );
+        const created = toCommunityView(result.createPost);
+        setPosts((prev) => [created, ...prev]);
+        setMyPostsList((prev) => [created, ...prev]);
+        if (targetCommunity) {
+          setCommunityPosts((prev) => [created, ...prev]);
+          void loadCommunities();
+        }
+        setMyStats((prev) => (prev ? { ...prev, posts: prev.posts + 1 } : prev));
+        setNewPost("");
+        setAttachments([]);
+        setPollMode(false);
+        setPollOptions(["", ""]);
+        setComposerFlair("");
+        toast.success("Poll posted");
+      } catch {
+        toast.error("Failed to post poll");
+      }
+      setPosting(false);
+      return;
+    }
     if (!newPost.trim() && attachments.length === 0) return;
     setPosting(true);
     try {
       const { community } = await import("@/utils/community");
-      const targetCommunity = composerCommunity || communityView?.id || "";
       const result = await community.createPost(
         newPost.trim(),
         attachments,
         undefined,
         targetCommunity || undefined,
+        composerFlair || undefined,
       );
       const created = toCommunityView(result.createPost);
       setPosts((prev) => [created, ...prev]);
@@ -567,6 +824,7 @@ function CommunityPage() {
       setMyStats((prev) => (prev ? { ...prev, posts: prev.posts + 1 } : prev));
       setNewPost("");
       setAttachments([]);
+      setComposerFlair("");
       toast.success("Posted");
     } catch {
       toast.error("Failed to post");
@@ -574,32 +832,69 @@ function CommunityPage() {
     setPosting(false);
   };
 
-  const toggleLike = async (postId: string) => {
+  const vote = async (postId: string, direction: number) => {
+    const current = findPostAnywhere(postId);
+    if (current) {
+      mapEverywhere((p) => (p.id === postId ? applyVoteLocal(p, direction) : p));
+    }
     try {
       const { community } = await import("@/utils/community");
-      const result = await community.toggleLike(postId);
+      const result = await community.setVote(postId, direction);
+      const { my_vote: myVote, score, up_count: upCount, down_count: downCount } =
+        result.setVote;
       mapEverywhere((p) =>
         p.id === postId
-          ? { ...p, likedByMe: result.toggleLike.liked, likes: result.toggleLike.count }
+          ? { ...p, myVote, score, likes: score, upCount, downCount, likedByMe: myVote === 1 }
           : p,
       );
-      if (!result.toggleLike.liked) {
+      if (tab === "liked" && myVote !== 1) {
         setLikedPostsList((prev) => prev.filter((p) => p.id !== postId));
       }
+      if (authorView && profileTab === "upvoted" && myVote !== 1) {
+        setAuthorUpvoted((prev) => prev.filter((p) => p.id !== postId));
+      }
     } catch {
-      // ignore
+      if (current) {
+        mapEverywhere((p) => (p.id === postId ? current : p));
+      }
+      toast.error("Could not save your vote");
     }
   };
 
-  const addReply = async (postId: string) => {
-    if (!replyText.trim()) return;
+  const votePollNow = async (postId: string, optionIndex: number) => {
     try {
       const { community } = await import("@/utils/community");
-      await community.replyToPost(postId, replyText.trim(), []);
+      const result = await community.votePoll(postId, optionIndex);
+      mapEverywhere((p) =>
+        p.id === postId && p.poll
+          ? {
+              ...p,
+              poll: {
+                ...p.poll,
+                counts: result.votePoll.counts,
+                totalVotes: result.votePoll.total_votes,
+                myChoice: result.votePoll.my_choice,
+              },
+            }
+          : p,
+      );
+    } catch {
+      toast.error("Could not save your poll vote");
+    }
+  };
+
+  const addReply = async (postId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    try {
+      const { community } = await import("@/utils/community");
+      await community.replyToPost(postId, clean, []);
       mapEverywhere((p) => (p.id === postId ? { ...p, replyCount: p.replyCount + 1 } : p));
       setReplyText("");
       setReplyTo(null);
+      setRootReplyText("");
       toast.success("Replied");
+      if (threadPost) void openThread(threadPost.rootId || threadPost.id);
     } catch {
       toast.error("Failed to reply");
     }
@@ -628,17 +923,123 @@ function CommunityPage() {
     const q = (override ?? searchQuery).trim();
     if (!q) {
       setSearchResults([]);
+      setSearchUsersList([]);
+      setSearchCommunitiesList([]);
       setIsSearching(false);
       return;
     }
     setSearchQuery(q);
+    setSearchTab("posts");
     setIsSearching(true);
+    setThreadPost(null);
+    setThreadComments([]);
     try {
       const { community } = await import("@/utils/community");
-      const data = await community.search(q);
-      setSearchResults(data.search.map(toCommunityView));
+      const [postsData, usersData, communitiesData] = await Promise.all([
+        community.search(q, 30),
+        community.searchUsers(q, 20).catch(() => ({ searchUsers: [] })),
+        community.searchCommunities(q, 20).catch(() => ({ searchCommunities: [] })),
+      ]);
+      setSearchResults(postsData.search.map(toCommunityView));
+      setSearchUsersList(usersData.searchUsers);
+      setSearchCommunitiesList(communitiesData.searchCommunities);
     } catch {
       setSearchResults([]);
+      setSearchUsersList([]);
+      setSearchCommunitiesList([]);
+    }
+  };
+
+  const removePostFromLists = (postId: string) => {
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setMyPostsList((prev) => prev.filter((p) => p.id !== postId));
+    setLikedPostsList((prev) => prev.filter((p) => p.id !== postId));
+    setFollowingPostsList((prev) => prev.filter((p) => p.id !== postId));
+    setTrendingPostsList((prev) => prev.filter((p) => p.id !== postId));
+    setAuthorPosts((prev) => prev.filter((p) => p.id !== postId));
+    setAuthorComments((prev) => prev.filter((p) => p.id !== postId));
+    setAuthorUpvoted((prev) => prev.filter((p) => p.id !== postId));
+    setCommunityPosts((prev) => prev.filter((p) => p.id !== postId));
+    setSearchResults((prev) => prev.filter((p) => p.id !== postId));
+    if (threadPost?.id === postId) closeThread();
+  };
+
+  const isModFor = (slug: string | null) => {
+    if (!slug) return false;
+    if (communityView?.id === slug && communityView?.is_mod_by_me) return true;
+    return !!communities.find((c) => c.id === slug)?.is_mod_by_me;
+  };
+
+  const applyCommunityMeta = (meta: CommunityMeta) => {
+    setCommunities((prev) => prev.map((c) => (c.id === meta.id ? { ...c, ...meta } : c)));
+    setCommunityView((prev) => (prev && prev.id === meta.id ? { ...prev, ...meta } : prev));
+    setSearchCommunitiesList((prev) =>
+      prev.map((c) => (c.id === meta.id ? { ...c, ...meta } : c)),
+    );
+  };
+
+  const saveCommunitySettings = async () => {
+    if (!communityView) return;
+    try {
+      const { community } = await import("@/utils/community");
+      const result = await community.updateCommunitySettings(communityView.id, {
+        rules: rulesDraft.split("\n").map((line) => line.trim()).filter(Boolean),
+        flairs: flairsDraft.split(",").map((f) => f.trim()).filter(Boolean),
+      });
+      applyCommunityMeta(result.updateCommunitySettings);
+      setModSettingsOpen(false);
+      toast.success("Community updated");
+    } catch {
+      toast.error("Could not update community");
+    }
+  };
+
+  const toggleSticky = async (post: CommunityPostView) => {
+    const slug = post.communityId;
+    if (!slug) return;
+    const current = communities.find((c) => c.id === slug)?.sticky_post_id ?? communityView?.sticky_post_id;
+    try {
+      const { community } = await import("@/utils/community");
+      const result = await community.setStickyPost(slug, current === post.id ? "" : post.id);
+      applyCommunityMeta(result.setStickyPost);
+      toast.success(current === post.id ? "Unpinned" : "Pinned to community");
+    } catch {
+      toast.error("Could not update pinned post");
+    }
+    setMenuOpen(null);
+  };
+
+  const modRemove = async (postId: string) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.modRemovePost(postId);
+      removePostFromLists(postId);
+      toast.success("Post removed");
+      if (modQueueOpen) void loadModQueue();
+    } catch {
+      toast.error("Could not remove post");
+    }
+    setMenuOpen(null);
+  };
+
+  const loadModQueue = async () => {
+    if (!communityView) return;
+    try {
+      const { community } = await import("@/utils/community");
+      const data = await community.modReportQueue(communityView.id, 20);
+      setModReports(data.modReportQueue);
+    } catch {
+      setModReports([]);
+    }
+  };
+
+  const dismissReport = async (report: CommunityReport) => {
+    try {
+      const { community } = await import("@/utils/community");
+      await community.dismissReport(report.post_id, report.id);
+      setModReports((prev) => prev.filter((r) => r.id !== report.id));
+    } catch {
+      toast.error("Could not dismiss report");
     }
   };
 
@@ -646,13 +1047,7 @@ function CommunityPage() {
     try {
       const { community } = await import("@/utils/community");
       await community.deletePost(postId);
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-      setMyPostsList((prev) => prev.filter((p) => p.id !== postId));
-      setLikedPostsList((prev) => prev.filter((p) => p.id !== postId));
-      setFollowingPostsList((prev) => prev.filter((p) => p.id !== postId));
-      setTrendingPostsList((prev) => prev.filter((p) => p.id !== postId));
-      setAuthorPosts((prev) => prev.filter((p) => p.id !== postId));
-      setCommunityPosts((prev) => prev.filter((p) => p.id !== postId));
+      removePostFromLists(postId);
       toast.success("Deleted");
     } catch {
       toast.error("Failed to delete");
@@ -681,7 +1076,10 @@ function CommunityPage() {
       setFollowingPostsList((prev) => prev.filter((p) => p.userId !== blockedId));
       setTrendingPostsList((prev) => prev.filter((p) => p.userId !== blockedId));
       setAuthorPosts((prev) => prev.filter((p) => p.userId !== blockedId));
+      setAuthorComments((prev) => prev.filter((p) => p.userId !== blockedId));
+      setAuthorUpvoted((prev) => prev.filter((p) => p.userId !== blockedId));
       setCommunityPosts((prev) => prev.filter((p) => p.userId !== blockedId));
+      setSearchResults((prev) => prev.filter((p) => p.userId !== blockedId));
       toast.success("User blocked");
     } catch {
       toast.error("Failed to block");
@@ -708,13 +1106,27 @@ function CommunityPage() {
     !authorView &&
     !communityView &&
     (exploreSection === "topics" || exploreSection === "people" || exploreSection === "communities");
+  const pinnedCommunityPosts = communityView?.sticky_post_id
+    ? [
+        ...communityPosts.filter((p) => p.id === communityView.sticky_post_id),
+        ...communityPosts.filter((p) => p.id !== communityView.sticky_post_id),
+      ]
+    : communityPosts;
   const displayPosts = isSearching
-    ? searchResults
-    : authorView
-      ? authorPosts
-      : communityView
-        ? communityPosts
-        : tab === "mine"
+    ? searchTab === "posts"
+      ? searchResults
+      : []
+    : threadPost
+      ? []
+      : authorView
+        ? profileTab === "comments"
+          ? authorComments
+          : profileTab === "upvoted"
+            ? authorUpvoted
+            : authorPosts
+        : communityView
+          ? pinnedCommunityPosts
+          : tab === "mine"
           ? myPostsList
           : tab === "liked"
             ? likedPostsList
@@ -781,6 +1193,10 @@ function CommunityPage() {
   })();
   const communityNameFor = (slug: string | null) =>
     slug ? (communities.find((c) => c.id === slug)?.name ?? slug.replace(/-/g, " ")) : null;
+  const composerCommunityMeta =
+    communities.find((c) => c.id === (composerCommunity || communityView?.id || "")) ??
+    communityView ??
+    null;
   const focusComposer = () => {
     if (authorView || (tab !== "feed" && !communityView)) selectTab("feed");
     setTimeout(() => {
@@ -798,6 +1214,251 @@ function CommunityPage() {
         ? "bg-secondary text-foreground"
         : "text-muted-foreground hover:bg-secondary hover:text-foreground"
     }`;
+
+  const renderMedia = (post: CommunityPostView) =>
+    post.media.length > 0 ? (
+      <div className="mt-4 space-y-2">
+        {post.media.map((item) => {
+          if (!item.url) return null;
+          if (item.kind === "image") {
+            return (
+              <img
+                key={item.key}
+                src={item.url}
+                alt=""
+                loading="lazy"
+                onError={refreshMedia}
+                className="max-h-96 w-full rounded-xl border border-border object-cover"
+              />
+            );
+          }
+          if (item.kind === "video") {
+            return (
+              <video
+                key={item.key}
+                src={item.url}
+                controls
+                playsInline
+                preload="metadata"
+                onError={refreshMedia}
+                className="max-h-96 w-full rounded-xl bg-black"
+              />
+            );
+          }
+          if (item.kind === "audio") {
+            return (
+              <audio
+                key={item.key}
+                src={item.url}
+                controls
+                preload="metadata"
+                onError={refreshMedia}
+                className="w-full"
+              />
+            );
+          }
+          return null;
+        })}
+      </div>
+    ) : null;
+
+  const renderPoll = (post: CommunityPostView) => {
+    if (!post.poll) return null;
+    const poll = post.poll;
+    const voted = poll.myChoice >= 0;
+    return (
+      <div className="mt-4 rounded-2xl border border-border bg-card p-3">
+        {poll.question && poll.question !== post.text ? (
+          <p className="text-sm font-semibold">{poll.question}</p>
+        ) : null}
+        <div className={poll.question && poll.question !== post.text ? "mt-2 space-y-1.5" : "space-y-1.5"}>
+          {poll.options.map((option, index) => {
+            const count = poll.counts[index] ?? 0;
+            const pct = poll.totalVotes > 0 ? Math.round((count / poll.totalVotes) * 100) : 0;
+            const mine = poll.myChoice === index;
+            return (
+              <button
+                key={index}
+                type="button"
+                onClick={() => void votePollNow(post.id, index)}
+                className={cn(
+                  "relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-sm transition-colors",
+                  mine
+                    ? "border-orange font-semibold"
+                    : "border-border hover:border-foreground/30",
+                )}
+              >
+                {voted ? (
+                  <span
+                    className={cn(
+                      "absolute inset-y-0 left-0",
+                      mine ? "bg-orange/20" : "bg-secondary",
+                    )}
+                    style={{ width: `${pct}%` }}
+                  />
+                ) : null}
+                <span className="relative flex items-center justify-between gap-2">
+                  <span>{option}</span>
+                  {voted ? (
+                    <span className="text-xs text-muted-foreground">
+                      {pct}% · {count}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {poll.totalVotes} {poll.totalVotes === 1 ? "vote" : "votes"}
+          {voted ? " · your vote counted" : ""}
+        </p>
+      </div>
+    );
+  };
+
+  const renderVoteBar = (post: CommunityPostView) => (
+    <div className="flex items-center gap-0.5 rounded-full border border-border px-1 py-0.5">
+      <button
+        type="button"
+        aria-label="Upvote"
+        aria-pressed={post.myVote === 1}
+        onClick={() => void vote(post.id, post.myVote === 1 ? 0 : 1)}
+        className={cn(
+          "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+          post.myVote === 1
+            ? "text-orange"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <ChevronUp className="h-4 w-4" />
+      </button>
+      <span
+        className={cn(
+          "min-w-7 text-center text-xs font-bold",
+          post.myVote === 1 && "text-orange",
+          post.myVote === -1 && "text-sky-400",
+        )}
+      >
+        {formatKarma(post.score)}
+      </span>
+      <button
+        type="button"
+        aria-label="Downvote"
+        aria-pressed={post.myVote === -1}
+        onClick={() => void vote(post.id, post.myVote === -1 ? 0 : -1)}
+        className={cn(
+          "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+          post.myVote === -1
+            ? "text-sky-400"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <ChevronDown className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
+  const toggleCollapse = (id: string) => {
+    setCollapsedComments((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const renderCommentNode = (node: ThreadNode): React.ReactNode => {
+    const collapsed = collapsedComments.has(node.id);
+    return (
+      <div key={node.id} className={node.depth > 1 ? "ml-3 border-l border-border pl-3 sm:ml-4" : ""}>
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[9px] text-ink">
+            {(node.author[0] ?? "U").toUpperCase()}
+          </span>
+          <button
+            type="button"
+            onClick={() => void openAuthor(node.userId, node.author)}
+            className="truncate text-xs font-semibold hover:underline"
+          >
+            {node.author}
+          </button>
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {new Date(node.timestamp).toLocaleDateString("en-IN", {
+              day: "numeric",
+              month: "short",
+            })}
+            {node.authorKarma !== 0 ? ` · ${formatKarma(node.authorKarma)} karma` : ""}
+          </span>
+          {node.children.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => toggleCollapse(node.id)}
+              aria-label={collapsed ? "Expand replies" : "Collapse replies"}
+              className="ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-transform hover:bg-secondary"
+            >
+              <ChevronDown
+                className={cn("h-3.5 w-3.5 transition-transform", collapsed && "-rotate-90")}
+              />
+            </button>
+          ) : null}
+        </div>
+        {node.text ? (
+          <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">{node.text}</p>
+        ) : null}
+        {renderMedia(node)}
+        <div className="mt-2 flex items-center gap-3">
+          {renderVoteBar(node)}
+          {node.depth < 5 ? (
+            <button
+              type="button"
+              onClick={() => setReplyTo(replyTo === node.id ? null : node.id)}
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <MessageCircle className="h-3.5 w-3.5" /> Reply
+            </button>
+          ) : null}
+          {node.userId === userId ? (
+            <button
+              type="button"
+              onClick={() => void deletePost(node.id)}
+              className="text-xs text-muted-foreground hover:text-destructive"
+            >
+              Delete
+            </button>
+          ) : null}
+        </div>
+        {replyTo === node.id ? (
+          <div className="mt-2 flex gap-2">
+            <input
+              autoFocus
+              placeholder="Write a reply…"
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-xs outline-none focus:border-orange"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void addReply(node.id, replyText);
+              }}
+            />
+            <button
+              onClick={() => void addReply(node.id, replyText)}
+              disabled={!replyText.trim()}
+              className="rounded-full bg-foreground px-4 text-xs font-semibold text-background disabled:opacity-40"
+            >
+              Reply
+            </button>
+          </div>
+        ) : null}
+        {!collapsed ? (
+          <div className="mt-3 space-y-4">{node.children.map(renderCommentNode)}</div>
+        ) : (
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {node.children.length} {node.children.length === 1 ? "reply" : "replies"} hidden
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <MobileShell wide>
@@ -847,7 +1508,7 @@ function CommunityPage() {
                   </div>
                   <div>
                     <p className="text-base font-semibold">{myStats?.likes ?? "—"}</p>
-                    <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Likes received</p>
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Score received</p>
                   </div>
                   <div>
                     <p className="text-base font-semibold">{myStats?.replies ?? "—"}</p>
@@ -877,7 +1538,7 @@ function CommunityPage() {
                   <User className="h-4 w-4 shrink-0" /> Your posts
                 </button>
                 <button type="button" onClick={() => selectTab("liked")} className={navClass(tab === "liked" && !isSearching)}>
-                  <Heart className="h-4 w-4 shrink-0" /> Liked
+                  <ArrowUp className="h-4 w-4 shrink-0" /> Upvoted
                 </button>
               </nav>
 
@@ -1026,7 +1687,7 @@ function CommunityPage() {
                   </div>
                   <p className="mt-3 text-sm font-medium">No notifications yet</p>
                   <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                    When someone likes, replies to, or reshares your post, it will show up here.
+                    When someone replies to you or reshares your post, it will show up here.
                   </p>
                 </div>
               ) : (
@@ -1041,7 +1702,7 @@ function CommunityPage() {
                   >
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary">
                       {n.type === "like" ? (
-                        <Heart className="h-3 w-3 text-orange" />
+                        <ArrowUp className="h-3 w-3 text-orange" />
                       ) : n.type === "reply" ? (
                         <MessageCircle className="h-3 w-3 text-orange" />
                       ) : (
@@ -1053,7 +1714,7 @@ function CommunityPage() {
                         {n.actor_name || String(n.actor_id ?? "").split(":").pop()}
                       </span>{" "}
                       {n.type === "like"
-                        ? "liked your post"
+                        ? "upvoted your post"
                         : n.type === "reply"
                           ? "replied to your post"
                           : "reshared your post"}
@@ -1106,7 +1767,7 @@ function CommunityPage() {
                   ["following", "Following"],
                   ["explore", "Explore"],
                   ["mine", "Your posts"],
-                  ["liked", "Liked"],
+                  ["liked", "Upvoted"],
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -1132,30 +1793,104 @@ function CommunityPage() {
               <div className="mt-4 rounded-2xl border border-border bg-background p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="label-micro text-muted-foreground">New post</p>
-              <select
-                value={composerCommunity}
-                onChange={(e) => setComposerCommunity(e.target.value)}
-                aria-label="Post to community"
-                className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground outline-none"
-              >
-                <option value="">General</option>
-                {communities
-                  .filter((c) => c.joined_by_me || c.id === composerCommunity)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={composerCommunity}
+                  onChange={(e) => {
+                    setComposerCommunity(e.target.value);
+                    setComposerFlair("");
+                  }}
+                  aria-label="Post to community"
+                  className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground outline-none"
+                >
+                  <option value="">General</option>
+                  {communities
+                    .filter((c) => c.joined_by_me || c.id === composerCommunity)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+                {composerCommunityMeta?.flairs && composerCommunityMeta.flairs.length > 0 ? (
+                  <select
+                    value={composerFlair}
+                    onChange={(e) => setComposerFlair(e.target.value)}
+                    aria-label="Post flair"
+                    className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground outline-none"
+                  >
+                    <option value="">No flair</option>
+                    {composerCommunityMeta.flairs.map((flair) => (
+                      <option key={flair} value={flair}>
+                        {flair}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setPollMode((prev) => !prev)}
+                  aria-pressed={pollMode}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                    pollMode
+                      ? "border-orange text-orange"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Vote className="h-3 w-3" /> Poll
+                </button>
+              </div>
             </div>
             <textarea
               ref={composerRef}
-              placeholder="What happened today?"
+              placeholder={pollMode ? "Ask a question…" : "What happened today?"}
               value={newPost}
               onChange={(e) => setNewPost(e.target.value)}
               className="mt-2 w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
               rows={3}
             />
+            {pollMode ? (
+              <div className="mt-2 space-y-1.5">
+                {pollOptions.map((option, index) => (
+                  <div key={index} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={option}
+                      maxLength={80}
+                      onChange={(e) =>
+                        setPollOptions((prev) =>
+                          prev.map((value, i) => (i === index ? e.target.value : value)),
+                        )
+                      }
+                      placeholder={`Option ${index + 1}`}
+                      className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-3.5 text-xs outline-none focus:border-orange"
+                    />
+                    {pollOptions.length > 2 ? (
+                      <button
+                        type="button"
+                        aria-label={`Remove option ${index + 1}`}
+                        onClick={() =>
+                          setPollOptions((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+                {pollOptions.length < 4 ? (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ""])}
+                    className="flex items-center gap-1 text-xs font-semibold text-orange hover:underline"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add option
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {attachments.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {attachments.map((item) => (
@@ -1183,7 +1918,7 @@ function CommunityPage() {
                 <button
                   type="button"
                   onClick={openMediaPicker}
-                  disabled={uploading || attachments.length >= 4}
+                  disabled={uploading || pollMode || attachments.length >= 4}
                   aria-label="Attach media"
                   className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-40"
                 >
@@ -1225,19 +1960,136 @@ function CommunityPage() {
           ) : null}
 
           {isSearching ? (
-            <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-              <span>Results for "{searchQuery}"</span>
-              <button
-                onClick={() => {
-                  setSearchQuery("");
-                  setSearchResults([]);
-                  setIsSearching(false);
-                }}
-                className="text-orange hover:underline"
-              >
-                Clear
-              </button>
-            </div>
+            <>
+              <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+                <span>Results for "{searchQuery}"</span>
+                <button
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchResults([]);
+                    setSearchUsersList([]);
+                    setSearchCommunitiesList([]);
+                    setIsSearching(false);
+                  }}
+                  className="text-orange hover:underline"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="mt-3 flex gap-1 rounded-full border border-border bg-background p-1">
+                {(
+                  [
+                    ["posts", "Posts"],
+                    ["people", "People"],
+                    ["communities", "Communities"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setSearchTab(value)}
+                    aria-pressed={searchTab === value}
+                    className={cn(
+                      "flex-1 rounded-full py-1.5 text-xs font-semibold transition-colors",
+                      searchTab === value
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {searchTab === "people" ? (
+                <section className="mt-4 rounded-2xl border border-border bg-background p-4" aria-label="People results">
+                  {searchUsersList.length > 0 ? (
+                    <div className="space-y-1">
+                      {searchUsersList.map((person) => (
+                        <div key={person.user_id} className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                            {(person.name[0] ?? "U").toUpperCase()}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => void openAuthor(person.user_id, person.name)}
+                              className="block max-w-full truncate text-sm font-semibold hover:underline"
+                            >
+                              {person.name}
+                            </button>
+                            <span className="block text-[11px] text-muted-foreground">
+                              {person.post_count} {person.post_count === 1 ? "post" : "posts"} ·{" "}
+                              {person.follower_count} followers
+                              {(person.karma ?? 0) !== 0 ? ` · ${formatKarma(person.karma ?? 0)} karma` : ""}
+                            </span>
+                          </span>
+                          {person.followed_by_me ? (
+                            <span className="flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                              <UserCheck className="h-3 w-3" /> Following
+                            </span>
+                          ) : person.user_id !== userId ? (
+                            <button
+                              type="button"
+                              onClick={() => void toggleFollowUser(person.user_id)}
+                              className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background transition-opacity hover:opacity-85"
+                            >
+                              <UserPlus className="h-3 w-3" /> Follow
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-muted-foreground">No people match "{searchQuery}".</p>
+                  )}
+                </section>
+              ) : null}
+              {searchTab === "communities" ? (
+                <section className="mt-4 rounded-2xl border border-border bg-background p-4" aria-label="Community results">
+                  {searchCommunitiesList.length > 0 ? (
+                    <div className="space-y-1">
+                      {searchCommunitiesList.map((c) => (
+                        <div key={c.id} className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                            {(c.name[0] ?? "C").toUpperCase()}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold">{c.name}</span>
+                            {c.description ? (
+                              <span className="line-clamp-1 block text-xs text-muted-foreground">{c.description}</span>
+                            ) : null}
+                            <span className="block text-[11px] text-muted-foreground">
+                              {c.member_count} {c.member_count === 1 ? "member" : "members"}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void toggleJoinCommunity(c.id)}
+                            className={cn(
+                              "shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors",
+                              c.joined_by_me
+                                ? "border border-border text-muted-foreground hover:text-foreground"
+                                : "bg-foreground text-background hover:opacity-85",
+                            )}
+                          >
+                            {c.joined_by_me ? "Joined" : "Join"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openCommunity(c.id)}
+                            className="shrink-0 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            View
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-muted-foreground">No communities match "{searchQuery}".</p>
+                  )}
+                </section>
+              ) : null}
+            </>
           ) : null}
 
           {authorView ? (
@@ -1257,7 +2109,17 @@ function CommunityPage() {
                   <span className="block truncate text-sm font-semibold">{authorView.name}</span>
                   <span className="block text-xs text-muted-foreground">
                     {authorView.postCount} {authorView.postCount === 1 ? "post" : "posts"} ·{" "}
+                    {authorView.commentCount} {authorView.commentCount === 1 ? "comment" : "comments"} ·{" "}
                     {authorView.followerCount} followers · {authorView.followingCount} following
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-orange">
+                    {formatKarma(authorView.karma)} karma
+                    <span className="font-normal text-muted-foreground">
+                      {" "}({formatKarma(authorView.postKarma)} post · {formatKarma(authorView.commentKarma)} comment)
+                      {authorView.memberSince
+                        ? ` · member since ${new Date(authorView.memberSince.replace(" ", "T").replace(/\+00$/, "+00:00")).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
+                        : ""}
+                    </span>
                   </span>
                 </span>
                 {authorView.userId !== userId ? (
@@ -1279,6 +2141,30 @@ function CommunityPage() {
                     {authorView.followedByMe ? "Following" : "Follow"}
                   </button>
                 ) : null}
+              </div>
+              <div className="mt-3 flex gap-1 rounded-full border border-border bg-card p-1">
+                {(
+                  [
+                    ["posts", "Posts"],
+                    ["comments", "Comments"],
+                    ["upvoted", "Upvoted"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => void openAuthor(authorView.userId, authorView.name, value)}
+                    aria-pressed={profileTab === value}
+                    className={cn(
+                      "flex-1 rounded-full py-1.5 text-xs font-semibold transition-colors",
+                      profileTab === value
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
           ) : null}
@@ -1324,6 +2210,131 @@ function CommunityPage() {
                   {communityView.joined_by_me ? "Joined" : "Join"}
                 </button>
               </div>
+              {communityView.rules && communityView.rules.length > 0 ? (
+                <div className="mt-3 border-t border-border pt-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    <Shield className="h-3.5 w-3.5 text-orange" /> Community rules
+                  </p>
+                  <ol className="mt-2 space-y-1">
+                    {communityView.rules.map((rule, index) => (
+                      <li key={index} className="flex gap-2 text-xs leading-relaxed text-muted-foreground">
+                        <span className="font-semibold text-foreground">{index + 1}.</span>
+                        <span>{rule}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
+              {communityView.is_mod_by_me ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-orange">
+                    <Shield className="h-3.5 w-3.5" /> You're a mod
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRulesDraft((communityView.rules ?? []).join("\n"));
+                      setFlairsDraft((communityView.flairs ?? []).join(", "));
+                      setModSettingsOpen((prev) => !prev);
+                    }}
+                    className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    Community settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !modQueueOpen;
+                      setModQueueOpen(next);
+                      if (next) void loadModQueue();
+                    }}
+                    className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    Mod queue{modReports.length > 0 ? ` (${modReports.length})` : ""}
+                  </button>
+                </div>
+              ) : null}
+              {communityView.is_mod_by_me && modSettingsOpen ? (
+                <div className="mt-3 space-y-2 rounded-xl border border-border bg-card p-3">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Rules (one per line)
+                  </label>
+                  <textarea
+                    value={rulesDraft}
+                    onChange={(e) => setRulesDraft(e.target.value)}
+                    rows={3}
+                    maxLength={2000}
+                    className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-orange"
+                    placeholder={"Be kind\nNo spam"}
+                  />
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Flairs (comma separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={flairsDraft}
+                    onChange={(e) => setFlairsDraft(e.target.value)}
+                    maxLength={300}
+                    className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-xs outline-none focus:border-orange"
+                    placeholder="Form check, PR, Question"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void saveCommunitySettings()}
+                      className="rounded-full bg-foreground px-4 py-1.5 text-xs font-semibold text-background hover:opacity-85"
+                    >
+                      Save settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModSettingsOpen(false)}
+                      className="rounded-full border border-border px-4 py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {communityView.is_mod_by_me && modQueueOpen ? (
+                <div className="mt-3 rounded-xl border border-border bg-card p-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Report queue
+                  </p>
+                  {modReports.length > 0 ? (
+                    <div className="mt-2 space-y-2">
+                      {modReports.map((report) => (
+                        <div key={report.id} className="rounded-xl border border-border bg-background p-3">
+                          <p className="text-xs text-muted-foreground">
+                            <span className="font-semibold text-foreground">{report.author_name || "User"}</span>
+                            {" · "}
+                            {report.reason}
+                          </p>
+                          <p className="mt-1 line-clamp-2 text-sm">{report.post_text || "Media post"}</p>
+                          <div className="mt-2 flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void modRemove(report.post_id)}
+                              className="rounded-full bg-destructive px-3 py-1 text-[11px] font-semibold text-white"
+                            >
+                              Remove post
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void dismissReport(report)}
+                              className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-muted-foreground">Queue is clear. 🎉</p>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -1519,13 +2530,201 @@ function CommunityPage() {
             </section>
           ) : null}
 
+          {!threadPost && !isSearching && !explorePanelActive && !authorView && (tab === "feed" || tab === "following" || tab === "explore" || !!communityView) ? (
+            <div className="mt-4">
+              <div className="flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
+                {(
+                  [
+                    ["best", "Best"],
+                    ["hot", "Hot"],
+                    ["new", "New"],
+                    ["top", "Top"],
+                    ["rising", "Rising"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setSort(value)}
+                    aria-pressed={sort === value}
+                    className={cn(
+                      "shrink-0 flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+                      sort === value
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {sort === "top" ? (
+                <div className="mt-2 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
+                  {(
+                    [
+                      ["day", "Today"],
+                      ["week", "This week"],
+                      ["month", "This month"],
+                      ["all", "All time"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setTopWindow(value)}
+                      aria-pressed={topWindow === value}
+                      className={cn(
+                        "shrink-0 flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+                        topWindow === value
+                          ? "bg-foreground text-background"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {threadPost ? (
+            <div className="mt-4 space-y-4">
+              <button
+                type="button"
+                onClick={closeThread}
+                className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to feed
+              </button>
+              <article className="rounded-2xl border border-border bg-background p-5">
+                {threadPost.communityId ? (
+                  <button
+                    type="button"
+                    onClick={() => void openCommunity(threadPost.communityId!)}
+                    className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[10px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <Users className="h-3 w-3 text-orange" />
+                    {communityNameFor(threadPost.communityId)}
+                  </button>
+                ) : null}
+                {threadPost.flair ? (
+                  <span className="mb-3 ml-1 inline-flex rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
+                    {threadPost.flair}
+                  </span>
+                ) : null}
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink">
+                    {(threadPost.author[0] ?? "U").toUpperCase()}
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void openAuthor(threadPost.userId, threadPost.author)}
+                      className="block max-w-full truncate text-sm font-semibold hover:underline"
+                    >
+                      {threadPost.author}
+                    </button>
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      {new Date(threadPost.timestamp).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                      {threadPost.authorKarma !== 0 ? ` · ${formatKarma(threadPost.authorKarma)} karma` : ""}
+                    </p>
+                  </div>
+                </div>
+                {threadPost.card ? <ShareCardView card={threadPost.card} className="mt-4" /> : null}
+                {threadPost.text ? (
+                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">{threadPost.text}</p>
+                ) : null}
+                {renderMedia(threadPost)}
+                {renderPoll(threadPost)}
+                <div className="mt-5 flex items-center gap-4 border-t border-border pt-4">
+                  {renderVoteBar(threadPost)}
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <MessageCircle className="h-4 w-4" /> {threadPost.replyCount}
+                  </span>
+                  {!threadPost.parentId ? (
+                    <button
+                      onClick={() => void reshare(threadPost.id)}
+                      disabled={resharing === threadPost.id}
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {resharing === threadPost.id ? (
+                        <Loader className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Repeat2 className="h-4 w-4" />
+                      )}
+                      {threadPost.reshareCount}
+                    </button>
+                  ) : null}
+                </div>
+              </article>
+
+              <div className="flex gap-2">
+                <input
+                  placeholder="Join the conversation…"
+                  value={rootReplyText}
+                  onChange={(e) => setRootReplyText(e.target.value)}
+                  className="h-10 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-sm outline-none focus:border-orange"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void addReply(threadPost.id, rootReplyText);
+                  }}
+                />
+                <button
+                  onClick={() => void addReply(threadPost.id, rootReplyText)}
+                  disabled={!rootReplyText.trim()}
+                  className="rounded-full bg-foreground px-4 text-xs font-semibold text-background disabled:opacity-40"
+                >
+                  Comment
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 text-xs font-semibold text-muted-foreground">Sort comments:</span>
+                {(
+                  [
+                    ["best", "Best"],
+                    ["new", "New"],
+                    ["top", "Top"],
+                    ["controversial", "Controversial"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setCommentSort(value)}
+                    aria-pressed={commentSort === value}
+                    className={cn(
+                      "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                      commentSort === value
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {threadComments.length > 0 ? (
+                <div className="space-y-4">{threadComments.map(renderCommentNode)}</div>
+              ) : (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  No comments yet — be the first.
+                </p>
+              )}
+            </div>
+          ) : null}
+
           <div className="mt-5 space-y-3">
             {loading ? (
               <div className="py-10 text-center">
                 <Loader className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
               </div>
             ) : null}
-            {!loading && displayPosts.length === 0 && !explorePanelActive ? (
+            {!loading && displayPosts.length === 0 && !explorePanelActive && !threadPost && !(isSearching && searchTab !== "posts") ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
                 {isSearching
                   ? "No results."
@@ -1536,7 +2735,7 @@ function CommunityPage() {
                       : tab === "mine"
                         ? "You haven't posted yet — switch to For you to share one."
                         : tab === "liked"
-                          ? "Posts you like will show up here."
+                          ? "Posts and comments you upvote will show up here."
                           : tab === "following"
                             ? "Posts from people you follow will show up here. Head to Explore to find people."
                             : tab === "explore"
@@ -1566,6 +2765,16 @@ function CommunityPage() {
                     {communityNameFor(post.communityId)}
                   </button>
                 ) : null}
+                {communityView?.sticky_post_id === post.id ? (
+                  <span className="mb-3 inline-flex items-center gap-1 rounded-full bg-orange px-2.5 py-1 text-[10px] font-bold text-ink">
+                    <Pin className="h-3 w-3" /> Pinned
+                  </span>
+                ) : null}
+                {post.flair ? (
+                  <span className="mb-3 ml-1 inline-flex rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
+                    {post.flair}
+                  </span>
+                ) : null}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange font-wordmark text-[10px] text-ink">
@@ -1584,6 +2793,7 @@ function CommunityPage() {
                           day: "numeric",
                           month: "short",
                         })}
+                        {post.authorKarma !== 0 ? ` · ${formatKarma(post.authorKarma)} karma` : ""}
                       </p>
                     </div>
                   </div>
@@ -1596,7 +2806,29 @@ function CommunityPage() {
                       <MoreHorizontal className="h-4 w-4" />
                     </button>
                     {menuOpen === post.id ? (
-                      <div className="absolute right-0 top-9 z-20 w-40 rounded-2xl border border-border bg-card p-1 shadow-card">
+                      <div className="absolute right-0 top-9 z-20 w-44 rounded-2xl border border-border bg-card p-1 shadow-card">
+                        {isModFor(post.communityId) && post.communityId && !post.parentId ? (
+                          <>
+                            <button
+                              onClick={() => void toggleSticky(post)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Pin className="h-3.5 w-3.5" />
+                              {(communities.find((c) => c.id === post.communityId)?.sticky_post_id ??
+                                communityView?.sticky_post_id) === post.id
+                                ? "Unpin post"
+                                : "Pin post"}
+                            </button>
+                            {post.userId !== userId ? (
+                              <button
+                                onClick={() => void modRemove(post.id)}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Remove post
+                              </button>
+                            ) : null}
+                          </>
+                        ) : null}
                         {post.userId === userId ? (
                           <button
                             onClick={() => deletePost(post.id)}
@@ -1633,106 +2865,34 @@ function CommunityPage() {
                   </p>
                 ) : null}
 
-                {post.media.length > 0 ? (
-                  <div className="mt-4 space-y-2">
-                    {post.media.map((item) => {
-                      if (!item.url) return null;
-                      if (item.kind === "image") {
-                        return (
-                          <img
-                            key={item.key}
-                            src={item.url}
-                            alt=""
-                            loading="lazy"
-                            onError={refreshMedia}
-                            className="max-h-96 w-full rounded-xl border border-border object-cover"
-                          />
-                        );
-                      }
-                      if (item.kind === "video") {
-                        return (
-                          <video
-                            key={item.key}
-                            src={item.url}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            onError={refreshMedia}
-                            className="max-h-96 w-full rounded-xl bg-black"
-                          />
-                        );
-                      }
-                      if (item.kind === "audio") {
-                        return (
-                          <audio
-                            key={item.key}
-                            src={item.url}
-                            controls
-                            preload="metadata"
-                            onError={refreshMedia}
-                            className="w-full"
-                          />
-                        );
-                      }
-                      return null;
-                    })}
-                  </div>
-                ) : null}
+                {renderMedia(post)}
+                {renderPoll(post)}
 
-                <div className="mt-5 flex items-center gap-5 border-t border-border pt-4">
+                <div className="mt-5 flex items-center gap-4 border-t border-border pt-4">
+                  {renderVoteBar(post)}
                   <button
-                    onClick={() => toggleLike(post.id)}
-                    className={cn(
-                      "flex items-center gap-1.5 text-xs transition-colors",
-                      post.likedByMe
-                        ? "text-orange"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Heart className={cn("h-4 w-4", post.likedByMe && "fill-orange")} />
-                    {post.likes}
-                  </button>
-                  <button
-                    onClick={() => setReplyTo(replyTo === post.id ? null : post.id)}
+                    onClick={() => void openThread(post.rootId || post.id)}
                     className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                   >
                     <MessageCircle className="h-4 w-4" />
                     {post.replyCount}
                   </button>
-                  <button
-                    onClick={() => reshare(post.id)}
-                    disabled={resharing === post.id}
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    {resharing === post.id ? (
-                      <Loader className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Repeat2 className="h-4 w-4" />
-                    )}
-                    {post.reshareCount}
-                  </button>
+                  {!post.parentId ? (
+                    <button
+                      onClick={() => reshare(post.id)}
+                      disabled={resharing === post.id}
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {resharing === post.id ? (
+                        <Loader className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Repeat2 className="h-4 w-4" />
+                      )}
+                      {post.reshareCount}
+                    </button>
+                  ) : null}
                 </div>
 
-                {replyTo === post.id ? (
-                  <div className="mt-3 flex gap-2">
-                    <input
-                      placeholder="Write a reply…"
-                      value={replyText}
-                      onChange={(e) => setReplyText(e.target.value)}
-                      className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-xs outline-none focus:border-orange"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") addReply(post.id);
-                      }}
-                    />
-                    <button
-                      onClick={() => addReply(post.id)}
-                      disabled={!replyText.trim()}
-                      className="rounded-full bg-foreground px-4 text-xs font-semibold text-background disabled:opacity-40"
-                    >
-                      Reply
-                    </button>
-                  </div>
-                ) : null}
               </article>
             ))}
           </div>
@@ -1764,7 +2924,7 @@ function CommunityPage() {
                 </p>
                 <p className="mt-2 flex items-center gap-4 text-[11px] text-muted-foreground">
                   <span className="flex items-center gap-1">
-                    <Heart className="h-3 w-3" /> {topPost.likes}
+                    <ArrowUp className="h-3 w-3" /> {formatKarma(topPost.score)}
                   </span>
                   <span className="flex items-center gap-1">
                     <MessageCircle className="h-3 w-3" /> {topPost.replyCount}
@@ -1806,7 +2966,7 @@ function CommunityPage() {
                         </span>
                         <span className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
                           <span className="flex items-center gap-1">
-                            <Heart className="h-3 w-3" /> {post.likes}
+                            <ArrowUp className="h-3 w-3" /> {formatKarma(post.score)}
                           </span>
                           <span className="flex items-center gap-1">
                             <MessageCircle className="h-3 w-3" /> {post.replyCount}
@@ -1924,7 +3084,7 @@ function CommunityPage() {
                 </div>
                 <div>
                   <p className="text-base font-semibold">{communityStats.likes}</p>
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Likes</p>
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Score</p>
                 </div>
                 <div>
                   <p className="text-base font-semibold">{communityStats.replies}</p>

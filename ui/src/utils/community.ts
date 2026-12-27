@@ -43,21 +43,42 @@ export interface ShareCard {
   date?: string;
 }
 
+export interface PollData {
+  question: string;
+  options: string[];
+  counts?: number[];
+  total_votes?: number;
+  my_choice?: number;
+}
+
 export interface CommunityPost {
   id: string;
   user_id: string;
-  body: { text: string; media: CommunityMedia[]; card?: ShareCard };
+  body: { text: string; media: CommunityMedia[]; card?: ShareCard; poll?: PollData };
   parent_id: string | null;
   reshare_id: string | null;
   community_id?: string | null;
+  flair?: string | null;
+  root_id?: string | null;
   hidden: boolean;
   created_at: string;
+  score?: number;
+  up_count?: number;
+  down_count?: number;
+  my_vote?: number;
   like_count: number;
   liked_by_me: boolean;
   reply_count: number;
   reshare_count: number;
   author_name: string;
+  author_karma?: number;
+  children?: CommunityPost[];
+  depth?: number;
 }
+
+export type SortMode = "best" | "hot" | "new" | "top" | "rising";
+export type TopWindow = "day" | "week" | "month" | "all";
+export type CommentSort = "best" | "new" | "top" | "controversial";
 
 export interface CommunityMeta {
   id: string;
@@ -71,6 +92,11 @@ export interface CommunityMeta {
   post_count: number;
   week_post_count: number;
   created_at: string;
+  rules?: string[];
+  flairs?: string[];
+  mods?: string[];
+  is_mod_by_me?: boolean;
+  sticky_post_id?: string | null;
 }
 
 export interface SuggestedUser {
@@ -81,6 +107,9 @@ export interface SuggestedUser {
   follower_count: number;
   following_count: number;
   followed_by_me?: boolean;
+  post_karma?: number;
+  comment_karma?: number;
+  karma?: number;
 }
 
 export interface AuthorProfile {
@@ -91,6 +120,22 @@ export interface AuthorProfile {
   follower_count: number;
   following_count: number;
   post_count: number;
+  comment_count?: number;
+  post_karma?: number;
+  comment_karma?: number;
+  karma?: number;
+  member_since?: string;
+}
+
+export interface CommunityReport {
+  id: string;
+  post_id: string;
+  reporter_id: string;
+  reason: string;
+  created_at: string;
+  post_text?: string;
+  author_name?: string;
+  author_id?: string;
 }
 
 export interface CommunityNotification {
@@ -116,17 +161,24 @@ async function gql<T = any>(
 
 export const community = {
   // Queries
-  feed(cursor?: string, limit = 20) {
+  feed(limit = 20, sort: SortMode = "best", window: TopWindow = "week") {
     return gql<{ feed: CommunityPost[] }>(
-      "query feed($cursor: String, $limit: Int)",
-      { cursor: cursor ?? "", limit },
+      "query feed($limit: Int, $sort: String, $window: String)",
+      { limit, sort, window },
     );
   },
 
-  post(id: string) {
+  post(id: string, sort: CommentSort = "best") {
     return gql<{ post: CommunityPost; replies: CommunityPost[] }>(
-      "query post($id: String)",
-      { id },
+      "query post($id: String, $sort: String)",
+      { id, sort },
+    );
+  },
+
+  thread(id: string, sort: CommentSort = "best") {
+    return gql<{ post: CommunityPost; comments: CommunityPost[]; root_id: string }>(
+      "query thread($id: String, $sort: String)",
+      { id, sort },
     );
   },
 
@@ -140,6 +192,13 @@ export const community = {
   myLikedPosts(limit = 20) {
     return gql<{ myLikedPosts: CommunityPost[] }>(
       "query myLikedPosts($limit: Int)",
+      { limit },
+    );
+  },
+
+  myUpvotedPosts(limit = 20) {
+    return gql<{ myUpvotedPosts: CommunityPost[] }>(
+      "query myUpvotedPosts($limit: Int)",
       { limit },
     );
   },
@@ -171,10 +230,29 @@ export const community = {
     );
   },
 
-  postsByUser(userId: string, limit = 20) {
+  postsByUser(
+    userId: string,
+    limit = 20,
+    kind: "posts" | "comments" | "upvoted" = "posts",
+    sort: SortMode | CommentSort = "new",
+  ) {
     return gql<{ postsByUser: CommunityPost[]; author: AuthorProfile }>(
-      "query postsByUser($userId: String, $limit: Int)",
-      { userId, limit },
+      "query postsByUser($userId: String, $limit: Int, $kind: String, $sort: String)",
+      { userId, limit, kind, sort },
+    );
+  },
+
+  searchUsers(query: string, limit = 20) {
+    return gql<{ searchUsers: SuggestedUser[] }>(
+      "query searchUsers($query: String, $limit: Int)",
+      { query, limit },
+    );
+  },
+
+  searchCommunities(query: string, limit = 20) {
+    return gql<{ searchCommunities: CommunityMeta[] }>(
+      "query searchCommunities($query: String, $limit: Int)",
+      { query, limit },
     );
   },
 
@@ -185,10 +263,10 @@ export const community = {
     );
   },
 
-  followingFeed(limit = 20) {
+  followingFeed(limit = 20, sort: SortMode = "best", window: TopWindow = "week") {
     return gql<{ followingFeed: CommunityPost[] }>(
-      "query followingFeed($limit: Int)",
-      { limit },
+      "query followingFeed($limit: Int, $sort: String, $window: String)",
+      { limit, sort, window },
     );
   },
 
@@ -196,18 +274,37 @@ export const community = {
     return gql<{ communities: CommunityMeta[] }>("query listCommunities");
   },
 
-  getCommunity(slug: string, limit = 20) {
+  getCommunity(
+    slug: string,
+    limit = 20,
+    sort: SortMode = "best",
+    window: TopWindow = "week",
+  ) {
     return gql<{ community: CommunityMeta; posts: CommunityPost[] }>(
-      "query getCommunity($slug: String, $limit: Int)",
-      { slug, limit },
+      "query getCommunity($slug: String, $limit: Int, $sort: String, $window: String)",
+      { slug, limit, sort, window },
     );
   },
 
   // Mutations
-  createPost(text: string, media?: UploadedMedia[], card?: ShareCard, communityId?: string) {
+  createPost(
+    text: string,
+    media?: UploadedMedia[],
+    card?: ShareCard,
+    communityId?: string,
+    flair?: string,
+    poll?: { question: string; options: string[] },
+  ) {
     return gql<{ createPost: CommunityPost }>(
-      "mutation createPost($text: String, $media: JSON, $card: JSON, $communityId: String)",
-      { text, media: media ?? [], card: card ?? null, communityId: communityId ?? "" },
+      "mutation createPost($text: String, $media: JSON, $card: JSON, $communityId: String, $flair: String, $poll: JSON)",
+      {
+        text,
+        media: media ?? [],
+        card: card ?? null,
+        communityId: communityId ?? "",
+        flair: flair ?? "",
+        poll: poll ?? null,
+      },
     );
   },
 
@@ -241,6 +338,61 @@ export const community = {
     return gql<{ toggleLike: { liked: boolean; count: number } }>(
       "mutation toggleLike($postId: String)",
       { postId },
+    );
+  },
+
+  setVote(postId: string, direction: number) {
+    return gql<{
+      setVote: {
+        post_id: string;
+        my_vote: number;
+        score: number;
+        up_count: number;
+        down_count: number;
+      };
+    }>("mutation setVote($postId: String, $direction: Int)", { postId, direction });
+  },
+
+  votePoll(postId: string, optionIndex: number) {
+    return gql<{
+      votePoll: { post_id: string; my_choice: number; counts: number[]; total_votes: number };
+    }>("mutation votePoll($postId: String, $optionIndex: Int)", { postId, optionIndex });
+  },
+
+  updateCommunitySettings(
+    communityId: string,
+    settings: { rules?: string[]; flairs?: string[]; description?: string },
+  ) {
+    return gql<{ updateCommunitySettings: CommunityMeta }>(
+      "mutation updateCommunitySettings($communityId: String, $rules: JSON, $flairs: JSON, $description: String)",
+      { communityId, ...settings },
+    );
+  },
+
+  setStickyPost(communityId: string, postId: string) {
+    return gql<{ setStickyPost: CommunityMeta }>(
+      "mutation setStickyPost($communityId: String, $postId: String)",
+      { communityId, postId },
+    );
+  },
+
+  modRemovePost(postId: string) {
+    return gql<{ modRemovePost: boolean }>("mutation modRemovePost($postId: String)", {
+      postId,
+    });
+  },
+
+  modReportQueue(communityId: string, limit = 20) {
+    return gql<{ modReportQueue: CommunityReport[] }>(
+      "query modReportQueue($communityId: String, $limit: Int)",
+      { communityId, limit },
+    );
+  },
+
+  dismissReport(postId: string, reportId: string) {
+    return gql<{ dismissReport: boolean }>(
+      "mutation dismissReport($postId: String, $reportId: String)",
+      { postId, reportId },
     );
   },
 

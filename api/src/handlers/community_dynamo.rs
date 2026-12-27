@@ -71,6 +71,18 @@ fn likes_by_user_partition(user_id: &str) -> String {
     user_partition("community_likes_by_user", user_id)
 }
 
+fn votes_partition(post_id: &str) -> String {
+    entity_partition("community_votes", "POST", post_id)
+}
+
+fn votes_by_user_partition(user_id: &str) -> String {
+    user_partition("community_votes_by_user", user_id)
+}
+
+fn poll_votes_partition(post_id: &str) -> String {
+    entity_partition("community_poll_votes", "POST", post_id)
+}
+
 fn posts_community_partition(slug: &str) -> String {
     entity_partition("community_posts", "COMMUNITY", slug)
 }
@@ -270,10 +282,15 @@ async fn visible_feed(store: &DynamoStore, user_id: &str) -> Result<Vec<DynamoRo
     Ok(posts)
 }
 
-async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result<Value, String> {
+async fn decorated(
+    store: &DynamoStore,
+    row: &DynamoRow,
+    viewer: &str,
+    author_karma: i64,
+) -> Result<Value, String> {
     let p = &row.payload;
     let id = s(p, "id");
-    let body = serde_json::from_str::<Value>(s(p, "body"))
+    let mut body = serde_json::from_str::<Value>(s(p, "body"))
         .unwrap_or_else(|_| json!({ "text": "", "media": [] }));
     let author_name = if s(p, "author_name").is_empty() {
         match dynamo_user::find_user(store, s(p, "user_id")).await {
@@ -283,14 +300,19 @@ async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result
     } else {
         s(p, "author_name").to_string()
     };
-    let likes = store.query(&likes_partition(id)).await.map_err(failure)?;
-    let like_count = likes
-        .iter()
-        .filter(|row| s(&row.payload, "post_id") == id)
-        .count();
-    let liked_by_me = likes
-        .iter()
-        .any(|row| s(&row.payload, "post_id") == id && s(&row.payload, "user_id") == viewer);
+    let (up_count, down_count, my_vote) = vote_counts(store, id, viewer).await?;
+    let score = up_count - down_count;
+    if let Some(poll) = body.get_mut("poll").filter(|v| v.is_object()) {
+        let option_count = poll
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|options| options.len())
+            .unwrap_or(0);
+        let (counts, total, my_choice) = poll_counts(store, id, viewer, option_count).await?;
+        poll["counts"] = json!(counts);
+        poll["total_votes"] = json!(total);
+        poll["my_choice"] = json!(my_choice);
+    }
     let reply_count = store
         .query(&posts_parent_partition(id))
         .await
@@ -305,6 +327,7 @@ async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result
         .iter()
         .filter(|row| !s(&row.payload, "id").is_empty())
         .count();
+    let root_id = root_id_of(store, row).await;
     Ok(json!({
         "id": id,
         "user_id": s(p, "user_id"),
@@ -312,14 +335,31 @@ async fn decorated(store: &DynamoStore, row: &DynamoRow, viewer: &str) -> Result
         "parent_id": p.get("parent_id"),
         "reshare_id": p.get("reshare_id"),
         "community_id": p.get("community_id"),
+        "flair": p.get("flair"),
+        "root_id": root_id,
         "hidden": n(p, "hidden") != 0,
         "created_at": s(p, "created_at"),
-        "like_count": like_count,
-        "liked_by_me": liked_by_me,
+        "score": score,
+        "up_count": up_count,
+        "down_count": down_count,
+        "my_vote": my_vote,
+        "like_count": up_count,
+        "liked_by_me": my_vote == 1,
         "reply_count": reply_count,
         "reshare_count": reshare_count,
         "author_name": author_name,
+        "author_karma": author_karma,
     }))
+}
+
+async fn decorated_for(
+    store: &DynamoStore,
+    row: &DynamoRow,
+    viewer: &str,
+) -> Result<Value, String> {
+    let author_id = s(&row.payload, "user_id").to_string();
+    let (post_karma, comment_karma) = user_karma(store, &author_id).await.unwrap_or((0, 0));
+    decorated(store, row, viewer, post_karma + comment_karma).await
 }
 
 async fn decorate_many(
@@ -327,9 +367,21 @@ async fn decorate_many(
     selected: Vec<DynamoRow>,
     viewer: &str,
 ) -> Result<Vec<Value>, String> {
+    let mut karma_cache: HashMap<String, i64> = HashMap::new();
     let mut result = Vec::with_capacity(selected.len());
     for row in &selected {
-        result.push(decorated(store, row, viewer).await?);
+        let author_id = s(&row.payload, "user_id").to_string();
+        let karma = match karma_cache.get(&author_id) {
+            Some(value) => *value,
+            None => {
+                let (post_karma, comment_karma) =
+                    user_karma(store, &author_id).await.unwrap_or((0, 0));
+                let total = post_karma + comment_karma;
+                karma_cache.insert(author_id, total);
+                total
+            }
+        };
+        result.push(decorated(store, row, viewer, karma).await?);
     }
     Ok(result)
 }
@@ -436,6 +488,73 @@ pub(crate) fn sanitize_card(value: Option<&Value>) -> Result<Option<Value>, Stri
     Ok(Some(result))
 }
 
+fn sanitize_poll(value: Option<&Value>, fallback_question: &str) -> Result<Option<Value>, String> {
+    let Some(poll) = value.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let question = clean_string(poll.get("question"), 200)
+        .unwrap_or_else(|| fallback_question.trim().chars().take(200).collect());
+    if question.is_empty() {
+        return Err("invalid_poll".into());
+    }
+    let Some(options) = poll.get("options").and_then(Value::as_array) else {
+        return Err("invalid_poll".into());
+    };
+    let options: Vec<String> = options
+        .iter()
+        .take(4)
+        .filter_map(|option| clean_string(Some(option), 80))
+        .collect();
+    if options.len() < 2 {
+        return Err("invalid_poll".into());
+    }
+    Ok(Some(json!({ "question": question, "options": options })))
+}
+
+fn sanitize_string_array(value: Option<&Value>, max_items: usize, max_len: usize) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .take(max_items)
+                .filter_map(|item| clean_string(Some(item), max_len))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn string_array(payload: &Value, field: &str) -> Vec<String> {
+    payload
+        .get(field)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn community_mods(payload: &Value) -> Vec<String> {
+    let stored = string_array(payload, "mods");
+    if !stored.is_empty() {
+        return stored;
+    }
+    let creator = s(payload, "creator_id");
+    if !creator.is_empty() && creator != "system" {
+        vec![creator.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+fn is_mod(payload: &Value, user_id: &str) -> bool {
+    community_mods(payload).iter().any(|id| id == user_id)
+}
+
 async fn build_body(store: &DynamoStore, user_id: &str, vars: &Value) -> Result<String, String> {
     let text = arg(vars, "text").trim();
     if text.chars().count() > 2000 {
@@ -471,17 +590,24 @@ async fn build_body(store: &DynamoStore, user_id: &str, vars: &Value) -> Result<
         }
         media_items.push(entry);
     }
-    if text.is_empty() && media_items.is_empty() && card.is_none() {
+    let poll = sanitize_poll(vars.get("poll"), text)?;
+    if text.is_empty() && media_items.is_empty() && card.is_none() && poll.is_none() {
         return Err("empty_post".into());
     }
     let caption = if text.is_empty() {
-        card.as_ref().map(|v| s(v, "title")).unwrap_or("")
+        card.as_ref()
+            .map(|v| s(v, "title"))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| poll.as_ref().map(|v| s(v, "question")).unwrap_or(""))
     } else {
         text
     };
     let mut body = json!({ "text": caption, "media": media_items });
     if let Some(card) = card {
         body["card"] = card;
+    }
+    if let Some(poll) = poll {
+        body["poll"] = poll;
     }
     Ok(body.to_string())
 }
@@ -523,10 +649,19 @@ async fn create_post(
 ) -> Result<Value, String> {
     let is_reshare = body_override.is_some();
     let body = match body_override {
-        Some(value) => value,
+        // Reshares never carry poll state; votes belong to the original post.
+        Some(value) => serde_json::from_str::<Value>(&value)
+            .map(|mut parsed| {
+                if let Some(object) = parsed.as_object_mut() {
+                    object.remove("poll");
+                }
+                parsed.to_string()
+            })
+            .unwrap_or(value),
         None => build_body(store, user_id, vars).await?,
     };
     let mut community_slug = String::new();
+    let mut community_flairs: Vec<String> = Vec::new();
     if parent.is_none() {
         if let Some(original_id) = reshare.as_deref() {
             if let Ok(Some(original)) = get_post(store, original_id).await {
@@ -536,23 +671,43 @@ async fn create_post(
             community_slug = arg(vars, "communityId").trim().to_string();
         }
         if !community_slug.is_empty() {
-            let exists = store
+            let Some(row) = store
                 .get(
                     &communities_partition(),
                     &DynamoStore::key_for_id(&community_slug),
                 )
                 .await
                 .map_err(failure)?
-                .is_some();
-            if !exists {
+            else {
                 return Err("community_not_found".into());
-            }
+            };
+            community_flairs = string_array(&row.payload, "flairs");
         }
     }
+    let flair: String = if parent.is_none() && reshare.is_none() {
+        arg(vars, "flair").trim().chars().take(30).collect()
+    } else {
+        String::new()
+    };
+    if !flair.is_empty()
+        && !community_flairs.is_empty()
+        && !community_flairs.iter().any(|allowed| allowed == &flair)
+    {
+        return Err("invalid_flair".into());
+    }
     let id = Uuid::new_v4().to_string();
+    let root_id = match parent.as_deref() {
+        None => id.clone(),
+        Some(parent_id) => match get_post(store, parent_id).await {
+            Ok(Some(parent_row)) => root_id_of(store, &parent_row).await,
+            _ => parent_id.to_string(),
+        },
+    };
     let payload = json!({ "id": id, "user_id": user_id, "author_name": author(store,user_id).await,
         "body": body, "parent_id": parent, "reshare_id": reshare, "hidden": 0, "created_at": now_text(),
-        "community_id": if community_slug.is_empty() { Value::Null } else { json!(community_slug) } });
+        "community_id": if community_slug.is_empty() { Value::Null } else { json!(community_slug) },
+        "flair": if flair.is_empty() { Value::Null } else { json!(flair) },
+        "root_id": root_id });
     let key = DynamoStore::key_for_id(&id);
     let mut actions = Vec::new();
     if let Some(parent_id) = parent.as_deref() {
@@ -576,6 +731,12 @@ async fn create_post(
                     None,
                     None,
                 )
+                .map_err(failure)?,
+        );
+        // Per-author index also covers replies so profiles/karma can list them.
+        actions.push(
+            store
+                .put_item(&posts_user_partition(user_id), &key, &payload, None, None)
                 .map_err(failure)?,
         );
     } else {
@@ -722,8 +883,46 @@ async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), S
     for id in &removed {
         let likes_pk = likes_partition(id);
         for row in store.query(&likes_pk).await.map_err(failure)? {
+            let liker = s(&row.payload, "user_id").to_string();
             store
                 .delete_if_unchanged(&likes_pk, &row.key, &row.raw_payload)
+                .await
+                .map_err(failure)?;
+            if !liker.is_empty() {
+                let mirror_pk = likes_by_user_partition(&liker);
+                if let Ok(Some(mirror)) = store
+                    .get(&mirror_pk, &DynamoStore::key_for_pair(&liker, id))
+                    .await
+                {
+                    let _ = store
+                        .delete_if_unchanged(&mirror_pk, &mirror.key, &mirror.raw_payload)
+                        .await;
+                }
+            }
+        }
+        let votes_pk = votes_partition(id);
+        for row in store.query(&votes_pk).await.map_err(failure)? {
+            let voter = s(&row.payload, "user_id").to_string();
+            store
+                .delete_if_unchanged(&votes_pk, &row.key, &row.raw_payload)
+                .await
+                .map_err(failure)?;
+            if !voter.is_empty() {
+                let mirror_pk = votes_by_user_partition(&voter);
+                if let Ok(Some(mirror)) = store
+                    .get(&mirror_pk, &DynamoStore::key_for_pair(&voter, id))
+                    .await
+                {
+                    let _ = store
+                        .delete_if_unchanged(&mirror_pk, &mirror.key, &mirror.raw_payload)
+                        .await;
+                }
+            }
+        }
+        let poll_pk = poll_votes_partition(id);
+        for row in store.query(&poll_pk).await.map_err(failure)? {
+            store
+                .delete_if_unchanged(&poll_pk, &row.key, &row.raw_payload)
                 .await
                 .map_err(failure)?;
         }
@@ -936,6 +1135,18 @@ async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> Result<(), S
                     .await
                     .map_err(failure)?;
             }
+            let author_id = s(&row.payload, "user_id");
+            let user_index_pk = posts_user_partition(author_id);
+            if let Some(user_row) = store
+                .get(&user_index_pk, &DynamoStore::key_for_id(id))
+                .await
+                .map_err(failure)?
+            {
+                store
+                    .delete_if_unchanged(&user_index_pk, &user_row.key, &user_row.raw_payload)
+                    .await
+                    .map_err(failure)?;
+            }
         }
         store
             .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
@@ -971,23 +1182,69 @@ const SEED_COMMUNITIES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+fn seed_rules(slug: &str) -> Vec<&'static str> {
+    match slug {
+        "workout-form-checks" => vec![
+            "One form check per post — state the exercise and weight.",
+            "Be specific: mention the cue you want checked.",
+            "No medical advice; when in doubt, see a physio.",
+        ],
+        "meal-wins" => vec![
+            "Include rough protein and cost when you can.",
+            "Home-cooked or hostel food both count.",
+            "Keep it real — no staged ads.",
+        ],
+        "beginners" => vec![
+            "No question is too small.",
+            "Celebrate small wins.",
+            "Be kind — everyone was a beginner once.",
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn seed_flairs(slug: &str) -> Vec<&'static str> {
+    match slug {
+        "workout-form-checks" => vec!["Form check", "PR", "Question"],
+        "meal-wins" => vec!["High protein", "Budget", "Meal prep"],
+        "beginners" => vec!["Question", "Small win"],
+        _ => Vec::new(),
+    }
+}
+
 async fn ensure_seed_communities(store: &DynamoStore) -> Result<(), String> {
     for (slug, name, description) in SEED_COMMUNITIES {
         let pk = communities_partition();
         let key = DynamoStore::key_for_id(slug);
-        if store.get(&pk, &key).await.map_err(failure)?.is_none() {
-            let _ = store
-                .put(
-                    &pk,
-                    &key,
-                    &json!({
-                        "id": slug, "name": name, "description": description,
-                        "creator_id": "system", "creator_name": "FitMentor",
-                        "created_at": now_text(),
-                    }),
-                    None,
-                )
-                .await;
+        match store.get(&pk, &key).await.map_err(failure)? {
+            None => {
+                let _ = store
+                    .put(
+                        &pk,
+                        &key,
+                        &json!({
+                            "id": slug, "name": name, "description": description,
+                            "creator_id": "system", "creator_name": "FitMentor",
+                            "created_at": now_text(),
+                            "rules": seed_rules(slug), "flairs": seed_flairs(slug),
+                            "mods": [], "sticky_post_id": Value::Null,
+                        }),
+                        None,
+                    )
+                    .await;
+            }
+            Some(row) if row.payload.get("rules").is_none() => {
+                let mut updated = row.payload.clone();
+                updated["rules"] = json!(seed_rules(slug));
+                updated["flairs"] = json!(seed_flairs(slug));
+                if updated.get("mods").is_none() {
+                    updated["mods"] = json!([]);
+                }
+                let _ = store
+                    .put(&pk, &row.key, &updated, Some(&row.raw_payload))
+                    .await;
+            }
+            Some(_) => {}
         }
     }
     Ok(())
@@ -1027,12 +1284,18 @@ async fn community_meta(
             }
         }
     }
+    let mods = community_mods(payload);
     Ok(json!({
         "id": slug, "slug": slug, "name": s(payload, "name"),
         "description": s(payload, "description"), "creator_id": s(payload, "creator_id"),
         "creator_name": s(payload, "creator_name"), "member_count": member_count,
         "joined_by_me": joined, "post_count": post_count, "week_post_count": week_post_count,
         "created_at": s(payload, "created_at"),
+        "rules": string_array(payload, "rules"),
+        "flairs": string_array(payload, "flairs"),
+        "mods": mods,
+        "is_mod_by_me": mods.iter().any(|id| id == viewer),
+        "sticky_post_id": payload.get("sticky_post_id"),
     }))
 }
 
@@ -1073,15 +1336,470 @@ async fn following_count(store: &DynamoStore, target: &str) -> Result<usize, Str
         .count())
 }
 
-async fn score_row(store: &DynamoStore, row: &DynamoRow) -> Result<i64, String> {
-    let id = s(&row.payload, "id").to_string();
-    let likes = store
-        .query(&likes_partition(&id))
+/// (up, down, viewer's vote) for a post. Legacy likes count as upvotes for
+/// users who have not voted yet, so old rows keep contributing to scores
+/// until `apply_vote` migrates them on first interaction.
+async fn vote_counts(
+    store: &DynamoStore,
+    post_id: &str,
+    viewer: &str,
+) -> Result<(i64, i64, i64), String> {
+    let votes = store
+        .query(&votes_partition(post_id))
+        .await
+        .map_err(failure)?;
+    let mut voters: HashSet<String> = HashSet::new();
+    let (mut up, mut down, mut my_vote) = (0i64, 0i64, 0i64);
+    for row in &votes {
+        if s(&row.payload, "post_id") != post_id {
+            continue;
+        }
+        let voter = s(&row.payload, "user_id");
+        if !voter.is_empty() {
+            voters.insert(voter.to_string());
+        }
+        match n(&row.payload, "direction") {
+            1 => {
+                up += 1;
+                if voter == viewer {
+                    my_vote = 1;
+                }
+            }
+            -1 => {
+                down += 1;
+                if voter == viewer {
+                    my_vote = -1;
+                }
+            }
+            _ => {}
+        }
+    }
+    for row in store
+        .query(&likes_partition(post_id))
         .await
         .map_err(failure)?
-        .iter()
-        .filter(|r| s(&r.payload, "post_id") == id)
-        .count() as i64;
+    {
+        if s(&row.payload, "post_id") != post_id {
+            continue;
+        }
+        let liker = s(&row.payload, "user_id");
+        if !liker.is_empty() && !voters.contains(liker) {
+            up += 1;
+            if liker == viewer && my_vote == 0 {
+                my_vote = 1;
+            }
+        }
+    }
+    Ok((up, down, my_vote))
+}
+
+async fn vote_score_only(store: &DynamoStore, post_id: &str) -> Result<i64, String> {
+    let (up, down, _) = vote_counts(store, post_id, "").await?;
+    Ok(up - down)
+}
+
+/// Score excluding one user's own vote (used for karma: self-votes earn none).
+async fn vote_score_excluding(
+    store: &DynamoStore,
+    post_id: &str,
+    exclude: &str,
+) -> Result<i64, String> {
+    let votes = store
+        .query(&votes_partition(post_id))
+        .await
+        .map_err(failure)?;
+    let mut voters: HashSet<String> = HashSet::new();
+    let (mut up, mut down) = (0i64, 0i64);
+    for row in &votes {
+        if s(&row.payload, "post_id") != post_id {
+            continue;
+        }
+        let voter = s(&row.payload, "user_id");
+        if !voter.is_empty() {
+            voters.insert(voter.to_string());
+        }
+        if voter == exclude {
+            continue;
+        }
+        match n(&row.payload, "direction") {
+            1 => up += 1,
+            -1 => down += 1,
+            _ => {}
+        }
+    }
+    for row in store
+        .query(&likes_partition(post_id))
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "post_id") != post_id {
+            continue;
+        }
+        let liker = s(&row.payload, "user_id");
+        if !liker.is_empty() && liker != exclude && !voters.contains(liker) {
+            up += 1;
+        }
+    }
+    Ok(up - down)
+}
+
+async fn poll_counts(
+    store: &DynamoStore,
+    post_id: &str,
+    viewer: &str,
+    option_count: usize,
+) -> Result<(Vec<i64>, i64, i64), String> {
+    let mut counts = vec![0i64; option_count];
+    let mut total = 0i64;
+    let mut my_choice = -1i64;
+    for row in store
+        .query(&poll_votes_partition(post_id))
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "post_id") != post_id {
+            continue;
+        }
+        let choice = n(&row.payload, "option_index");
+        if choice >= 0 && (choice as usize) < counts.len() {
+            counts[choice as usize] += 1;
+            total += 1;
+            if s(&row.payload, "user_id") == viewer {
+                my_choice = choice;
+            }
+        }
+    }
+    Ok((counts, total, my_choice))
+}
+
+async fn user_karma_from_rows(
+    store: &DynamoStore,
+    rows: &[DynamoRow],
+    target: &str,
+) -> Result<(i64, i64), String> {
+    let (mut post_karma, mut comment_karma) = (0i64, 0i64);
+    for row in rows {
+        if s(&row.payload, "user_id") != target || n(&row.payload, "hidden") != 0 {
+            continue;
+        }
+        let score = vote_score_excluding(store, s(&row.payload, "id"), target).await?;
+        if is_top_level(&row.payload) {
+            post_karma += score;
+        } else {
+            comment_karma += score;
+        }
+    }
+    Ok((post_karma, comment_karma))
+}
+
+async fn user_rows(store: &DynamoStore, target: &str) -> Result<Vec<DynamoRow>, String> {
+    let mut rows = store
+        .query(&posts_user_partition(target))
+        .await
+        .map_err(failure)?;
+    rows.retain(|row| s(&row.payload, "user_id") == target);
+    Ok(rows)
+}
+
+async fn user_karma(store: &DynamoStore, target: &str) -> Result<(i64, i64), String> {
+    if target.is_empty() {
+        return Ok((0, 0));
+    }
+    let rows = user_rows(store, target).await?;
+    user_karma_from_rows(store, &rows, target).await
+}
+
+async fn apply_vote(
+    store: &DynamoStore,
+    user_id: &str,
+    post_id: &str,
+    desired: i64,
+) -> Result<(i64, i64, i64, i64), String> {
+    if ![-1, 0, 1].contains(&desired) {
+        return Err("invalid_direction".into());
+    }
+    let vote_pk = votes_partition(post_id);
+    let mirror_pk = votes_by_user_partition(user_id);
+    let key = DynamoStore::key_for_pair(post_id, user_id);
+    let mirror_key = DynamoStore::key_for_pair(user_id, post_id);
+    let like_pk = likes_partition(post_id);
+    let like_mirror_pk = likes_by_user_partition(user_id);
+    let existing = store.get(&vote_pk, &key).await.map_err(failure)?;
+    let legacy = store.get(&like_pk, &key).await.map_err(failure)?;
+    let current = match &existing {
+        Some(row) => n(&row.payload, "direction"),
+        None if legacy.is_some() => 1,
+        None => 0,
+    };
+    if desired != current || existing.is_some() {
+        if desired == 0 {
+            if let Some(row) = &existing {
+                store
+                    .delete_if_unchanged(&vote_pk, &row.key, &row.raw_payload)
+                    .await
+                    .map_err(failure)?;
+            }
+            if let Ok(Some(mirror)) = store.get(&mirror_pk, &mirror_key).await {
+                let _ = store
+                    .delete_if_unchanged(&mirror_pk, &mirror.key, &mirror.raw_payload)
+                    .await;
+            }
+        } else {
+            let payload = json!({
+                "post_id": post_id, "user_id": user_id,
+                "direction": desired, "created_at": now_text(),
+            });
+            match &existing {
+                Some(row) => {
+                    store
+                        .put(&vote_pk, &row.key, &payload, Some(&row.raw_payload))
+                        .await
+                        .map_err(failure)?;
+                }
+                None => {
+                    store
+                        .put(&vote_pk, &key, &payload, None)
+                        .await
+                        .map_err(failure)?;
+                }
+            }
+            let _ = match store.get(&mirror_pk, &mirror_key).await {
+                Ok(Some(mirror)) => {
+                    store
+                        .put(&mirror_pk, &mirror.key, &payload, Some(&mirror.raw_payload))
+                        .await
+                }
+                _ => store.put(&mirror_pk, &mirror_key, &payload, None).await,
+            };
+        }
+    }
+    // Migrate/clear any legacy like for this user once a vote row governs.
+    if let Some(row) = &legacy {
+        let _ = store
+            .delete_if_unchanged(&like_pk, &row.key, &row.raw_payload)
+            .await;
+        if let Ok(Some(mirror)) = store.get(&like_mirror_pk, &mirror_key).await {
+            let _ = store
+                .delete_if_unchanged(&like_mirror_pk, &mirror.key, &mirror.raw_payload)
+                .await;
+        }
+    }
+    let (up, down, my_vote) = vote_counts(store, post_id, user_id).await?;
+    Ok((my_vote, up - down, up, down))
+}
+
+fn hot_score(score: i64, created_ts: i64) -> f64 {
+    let order = (score.abs() as f64).max(1.0).log10();
+    let sign = if score > 0 {
+        1.0
+    } else if score < 0 {
+        -1.0
+    } else {
+        0.0
+    };
+    order + sign * (created_ts - 1_134_028_003) as f64 / 45_000.0
+}
+
+fn sort_mode(vars: &Value, default: &str) -> String {
+    let mode = arg(vars, "sort").trim().to_ascii_lowercase();
+    if ["best", "hot", "new", "top", "rising", "controversial"].contains(&mode.as_str()) {
+        mode
+    } else {
+        default.to_string()
+    }
+}
+
+async fn sort_rows(
+    store: &DynamoStore,
+    rows: &mut Vec<DynamoRow>,
+    vars: &Value,
+    default_mode: &str,
+) -> Result<(), String> {
+    let mode = sort_mode(vars, default_mode);
+    let now = Utc::now().timestamp();
+    let top_cutoff = match arg(vars, "window").trim() {
+        "day" => now - 86_400,
+        "month" => now - 30 * 86_400,
+        "all" => 0,
+        _ => now - 7 * 86_400,
+    };
+    struct Scored {
+        row: DynamoRow,
+        score: i64,
+        engagement: i64,
+        ts: i64,
+    }
+    let mut scored: Vec<Scored> = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        let ts = parse_ts(s(&row.payload, "created_at"));
+        if mode == "top" && top_cutoff > 0 && ts < top_cutoff {
+            continue;
+        }
+        if mode == "rising" && ts < now - 86_400 {
+            continue;
+        }
+        let id = s(&row.payload, "id").to_string();
+        let score = vote_score_only(store, &id).await?;
+        let replies = store
+            .query(&posts_parent_partition(&id))
+            .await
+            .map_err(failure)?
+            .iter()
+            .filter(|r| s(&r.payload, "parent_id") == id)
+            .count() as i64;
+        let reshares = store
+            .query(&posts_reshare_partition(&id))
+            .await
+            .map_err(failure)?
+            .iter()
+            .filter(|r| !s(&r.payload, "id").is_empty())
+            .count() as i64;
+        scored.push(Scored {
+            row,
+            score,
+            engagement: replies * 3 + reshares * 5,
+            ts,
+        });
+    }
+    scored.sort_by(|a, b| {
+        let key = |item: &Scored| -> (f64, i64, i64) {
+            match mode.as_str() {
+                "hot" => (hot_score(item.score, item.ts), item.score, item.ts),
+                "rising" => {
+                    let age_hours = ((now - item.ts).max(0) as f64) / 3600.0;
+                    (item.score as f64 / (age_hours + 2.0), item.score, item.ts)
+                }
+                "new" => (item.ts as f64, item.score, item.ts),
+                "top" => (item.score as f64, item.engagement, item.ts),
+                _ => (item.score as f64, item.engagement, item.ts),
+            }
+        };
+        let (ka, kb) = (key(a), key(b));
+        kb.0.partial_cmp(&ka.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| kb.1.cmp(&ka.1))
+            .then_with(|| kb.2.cmp(&ka.2))
+    });
+    *rows = scored.into_iter().map(|item| item.row).collect();
+    Ok(())
+}
+
+async fn sort_comment_rows(
+    store: &DynamoStore,
+    rows: &mut Vec<DynamoRow>,
+    mode: &str,
+) -> Result<(), String> {
+    struct Scored {
+        row: DynamoRow,
+        up: i64,
+        down: i64,
+        children: i64,
+        ts: i64,
+    }
+    let mut scored: Vec<Scored> = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        let id = s(&row.payload, "id").to_string();
+        let (up, down, _) = vote_counts(store, &id, "").await?;
+        let children = store
+            .query(&posts_parent_partition(&id))
+            .await
+            .map_err(failure)?
+            .iter()
+            .filter(|r| s(&r.payload, "parent_id") == id)
+            .count() as i64;
+        let ts = parse_ts(s(&row.payload, "created_at"));
+        scored.push(Scored {
+            row,
+            up,
+            down,
+            children,
+            ts,
+        });
+    }
+    scored.sort_by(|a, b| {
+        let key = |item: &Scored| -> (i64, i64, i64) {
+            match mode {
+                "new" => (item.ts, item.up - item.down, item.children),
+                "controversial" => (
+                    item.up.min(item.down) * 2 + (item.up + item.down).abs(),
+                    item.up + item.down,
+                    item.ts,
+                ),
+                "best" => (
+                    item.up - item.down + item.children,
+                    item.up - item.down,
+                    item.ts,
+                ),
+                _ => (item.up - item.down, item.children, item.ts),
+            }
+        };
+        let (ka, kb) = (key(a), key(b));
+        kb.cmp(&ka)
+    });
+    *rows = scored.into_iter().map(|item| item.row).collect();
+    Ok(())
+}
+
+async fn root_id_of(store: &DynamoStore, row: &DynamoRow) -> String {
+    let stored = s(&row.payload, "root_id");
+    if !stored.is_empty() {
+        return stored.to_string();
+    }
+    let own_id = s(&row.payload, "id").to_string();
+    if is_top_level(&row.payload) {
+        return own_id;
+    }
+    let mut current = row
+        .payload
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    for _ in 0..25 {
+        if current.is_empty() {
+            return own_id;
+        }
+        match get_post(store, &current).await {
+            Ok(Some(parent)) => {
+                let parent_root = s(&parent.payload, "root_id");
+                if !parent_root.is_empty() {
+                    return parent_root.to_string();
+                }
+                if is_top_level(&parent.payload) {
+                    return s(&parent.payload, "id").to_string();
+                }
+                current = s(&parent.payload, "parent_id").to_string();
+            }
+            _ => return own_id,
+        }
+    }
+    own_id
+}
+
+async fn post_depth(store: &DynamoStore, id: &str) -> Result<i64, String> {
+    let mut depth = 0i64;
+    let mut current_id = id.to_string();
+    for _ in 0..25 {
+        let Some(row) = get_post(store, &current_id).await? else {
+            break;
+        };
+        if is_top_level(&row.payload) {
+            break;
+        }
+        depth += 1;
+        current_id = s(&row.payload, "parent_id").to_string();
+        if current_id.is_empty() {
+            break;
+        }
+    }
+    Ok(depth)
+}
+
+const MAX_COMMENT_DEPTH: i64 = 5;
+
+async fn score_row(store: &DynamoStore, row: &DynamoRow) -> Result<i64, String> {
+    let id = s(&row.payload, "id").to_string();
+    let score = vote_score_only(store, &id).await?;
     let replies = store
         .query(&posts_parent_partition(&id))
         .await
@@ -1096,7 +1814,111 @@ async fn score_row(store: &DynamoStore, row: &DynamoRow) -> Result<i64, String> 
         .iter()
         .filter(|r| !s(&r.payload, "id").is_empty())
         .count() as i64;
-    Ok(likes * 2 + replies * 3 + reshares * 5)
+    Ok(score * 2 + replies * 3 + reshares * 5)
+}
+
+async fn upvoted_posts(
+    store: &DynamoStore,
+    owner: &str,
+    viewer: &str,
+    take: usize,
+) -> Result<Vec<DynamoRow>, String> {
+    // Vote mirrors first (newest vote first), then legacy like mirrors for
+    // anything not yet migrated.
+    let hidden = hidden_authors(store, viewer).await?;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<DynamoRow> = Vec::new();
+    let mut mirrors = store
+        .query(&votes_by_user_partition(owner))
+        .await
+        .map_err(failure)?;
+    mirrors.retain(|row| s(&row.payload, "user_id") == owner && n(&row.payload, "direction") == 1);
+    mirrors.sort_by(|a, b| s(&b.payload, "created_at").cmp(s(&a.payload, "created_at")));
+    let mut legacy = store
+        .query(&likes_by_user_partition(owner))
+        .await
+        .map_err(failure)?;
+    legacy.retain(|row| s(&row.payload, "user_id") == owner);
+    legacy.sort_by(|a, b| s(&b.payload, "created_at").cmp(s(&a.payload, "created_at")));
+    for mirror in mirrors.into_iter().chain(legacy) {
+        if out.len() >= take {
+            break;
+        }
+        let post_id = s(&mirror.payload, "post_id").to_string();
+        if post_id.is_empty() || !seen.insert(post_id.clone()) {
+            continue;
+        }
+        if let Ok(Some(post)) = get_post(store, &post_id).await {
+            if n(&post.payload, "hidden") == 0 && !hidden.contains(s(&post.payload, "user_id")) {
+                out.push(post);
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn build_comments(
+    store: &DynamoStore,
+    parent_id: &str,
+    viewer: &str,
+    depth: i64,
+    mode: &str,
+    hidden: &HashSet<String>,
+    budget: &mut i32,
+) -> Result<Vec<Value>, String> {
+    let mut children = store
+        .query(&posts_parent_partition(parent_id))
+        .await
+        .map_err(failure)?;
+    children.retain(|row| {
+        s(&row.payload, "parent_id") == parent_id
+            && n(&row.payload, "hidden") == 0
+            && !hidden.contains(s(&row.payload, "user_id"))
+    });
+    sort_comment_rows(store, &mut children, mode).await?;
+    let mut out = Vec::with_capacity(children.len());
+    for row in &children {
+        if *budget <= 0 {
+            break;
+        }
+        *budget -= 1;
+        let mut node = decorated_for(store, row, viewer).await?;
+        let child_id = s(&row.payload, "id").to_string();
+        let kids = if depth < MAX_COMMENT_DEPTH {
+            Box::pin(build_comments(
+                store,
+                &child_id,
+                viewer,
+                depth + 1,
+                mode,
+                hidden,
+                budget,
+            ))
+            .await?
+        } else {
+            Vec::new()
+        };
+        node["children"] = json!(kids);
+        node["depth"] = json!(depth);
+        out.push(node);
+    }
+    Ok(out)
+}
+
+async fn community_row(store: &DynamoStore, slug: &str) -> Result<Option<DynamoRow>, String> {
+    store
+        .get(&communities_partition(), &DynamoStore::key_for_id(slug))
+        .await
+        .map_err(failure)
+}
+
+fn slug_arg(vars: &Value) -> String {
+    [arg(vars, "slug"), arg(vars, "communityId"), arg(vars, "id")]
+        .into_iter()
+        .find(|v| !v.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 pub async fn execute(
@@ -1107,40 +1929,42 @@ pub async fn execute(
     vars: &Value,
 ) -> Result<Value, String> {
     match operation {
-        "feed" | "myPosts" | "myLikedPosts" | "search" => {
+        "feed" | "myPosts" | "myLikedPosts" | "myUpvotedPosts" | "search" => {
             let mut selected = if operation == "feed" {
-                visible_feed(store, user_id).await?
-            } else if operation == "myLikedPosts" {
-                let mut mirrors = store
-                    .query(&likes_by_user_partition(user_id))
+                // Home: joined communities + followed people (+ own posts).
+                // Falls back to the global feed before the user joins/follows.
+                let following = following_ids(store, user_id).await?;
+                let joined: HashSet<String> = store
+                    .query(&community_members_by_user_partition(user_id))
                     .await
-                    .map_err(failure)?;
-                mirrors.retain(|row| s(&row.payload, "user_id") == user_id);
-                mirrors
-                    .sort_by(|a, b| s(&b.payload, "created_at").cmp(s(&a.payload, "created_at")));
-                let hidden = hidden_authors(store, user_id).await?;
-                let mut posts = Vec::new();
-                for mirror in mirrors.into_iter().take(limit(vars).saturating_mul(3)) {
-                    let post_id = s(&mirror.payload, "post_id");
-                    if post_id.is_empty() {
-                        continue;
-                    }
-                    if let Ok(Some(post)) = get_post(store, post_id).await {
-                        if n(&post.payload, "hidden") == 0
-                            && !hidden.contains(s(&post.payload, "user_id"))
-                        {
-                            posts.push(post);
-                        }
-                    }
+                    .map_err(failure)?
+                    .iter()
+                    .filter(|row| s(&row.payload, "user_id") == user_id)
+                    .map(|row| s(&row.payload, "community_id").to_string())
+                    .filter(|slug| !slug.is_empty())
+                    .collect();
+                let mut posts = visible_feed(store, user_id).await?;
+                if !following.is_empty() || !joined.is_empty() {
+                    posts.retain(|row| {
+                        let author = s(&row.payload, "user_id");
+                        author == user_id
+                            || following.contains(author)
+                            || joined.contains(s(&row.payload, "community_id"))
+                    });
                 }
+                sort_rows(store, &mut posts, vars, "best").await?;
                 posts
+            } else if operation == "myLikedPosts" || operation == "myUpvotedPosts" {
+                upvoted_posts(store, user_id, user_id, limit(vars).saturating_mul(3)).await?
             } else if operation == "myPosts" {
                 let mut posts = store
                     .query(&posts_user_partition(user_id))
                     .await
                     .map_err(failure)?;
                 posts.retain(|row| {
-                    s(&row.payload, "user_id") == user_id && is_top_level(&row.payload)
+                    s(&row.payload, "user_id") == user_id
+                        && is_top_level(&row.payload)
+                        && n(&row.payload, "hidden") == 0
                 });
                 newest(&mut posts);
                 posts
@@ -1155,6 +1979,7 @@ pub async fn execute(
                         .ok()
                         .is_some_and(|b| s(&b, "text").to_lowercase().contains(&q))
                 });
+                sort_rows(store, &mut posts, vars, "best").await?;
                 posts
             };
             selected.truncate(limit(vars));
@@ -1162,6 +1987,7 @@ pub async fn execute(
                 "feed" => "feed",
                 "myPosts" => "myPosts",
                 "myLikedPosts" => "myLikedPosts",
+                "myUpvotedPosts" => "myUpvotedPosts",
                 _ => "search",
             };
             Ok(json!({ key: decorate_many(store,selected,user_id).await? }))
@@ -1174,17 +2000,61 @@ pub async fn execute(
             else {
                 return Err("post_not_found".into());
             };
+            let hidden = hidden_authors(store, user_id).await?;
             let mut replies = store
                 .query(&posts_parent_partition(id))
                 .await
                 .map_err(failure)?;
-            replies.retain(|r| s(&r.payload, "parent_id") == id && n(&r.payload, "hidden") == 0);
-            replies.sort_by(|a, b| s(&a.payload, "created_at").cmp(s(&b.payload, "created_at")));
+            replies.retain(|r| {
+                s(&r.payload, "parent_id") == id
+                    && n(&r.payload, "hidden") == 0
+                    && !hidden.contains(s(&r.payload, "user_id"))
+            });
+            let mode = sort_mode(vars, "best");
+            sort_comment_rows(store, &mut replies, &mode).await?;
             replies.truncate(50);
             Ok(
                 json!({"post": decorate_many(store,vec![post],user_id).await?.remove(0),
                 "replies": decorate_many(store,replies,user_id).await? }),
             )
+        }
+        "thread" => {
+            let id = arg(vars, "id");
+            let Some(post) = get_post(store, id)
+                .await?
+                .filter(|r| n(&r.payload, "hidden") == 0)
+            else {
+                return Err("post_not_found".into());
+            };
+            // Threads always open on the root post even if a comment id was given.
+            let root = root_id_of(store, &post).await;
+            let root_row = if root == id {
+                post
+            } else {
+                get_post(store, &root)
+                    .await?
+                    .filter(|r| n(&r.payload, "hidden") == 0)
+                    .ok_or("post_not_found")?
+            };
+            let hidden = hidden_authors(store, user_id).await?;
+            let mode = sort_mode(vars, "best");
+            let mut budget: i32 = 200;
+            let comments = build_comments(
+                store,
+                s(&root_row.payload, "id"),
+                user_id,
+                1,
+                &mode,
+                &hidden,
+                &mut budget,
+            )
+            .await?;
+            let root_id = s(&root_row.payload, "id").to_string();
+            Ok(json!({
+                "post": decorate_many(store, vec![root_row], user_id).await?.remove(0),
+                "comments": comments,
+                "root_id": root_id,
+            }))
         }
         "notifications" | "unreadNotificationCount" => {
             let mut selected = store
@@ -1256,6 +2126,9 @@ pub async fn execute(
             else {
                 return Err("post_not_found".into());
             };
+            if post_depth(store, parent_id).await? >= MAX_COMMENT_DEPTH {
+                return Err("thread_too_deep".into());
+            }
             let post =
                 create_post(store, user_id, vars, Some(parent_id.into()), None, None).await?;
             notify(
@@ -1307,65 +2180,86 @@ pub async fn execute(
             Ok(json!({"deletePost":true}))
         }
         "toggleLike" => {
-            let id = arg(vars, "postId");
-            let Some(post) = get_post(store, id)
+            // Legacy shim: toggling now drives the vote row (no notification,
+            // matching Reddit where upvotes are silent).
+            let id = arg(vars, "postId").trim().to_string();
+            let Some(_post) = get_post(store, &id)
                 .await?
                 .filter(|r| n(&r.payload, "hidden") == 0)
             else {
                 return Err("post_not_found".into());
             };
-            let partition = likes_partition(id);
-            let key = DynamoStore::key_for_pair(id, user_id);
-            let mirror_key = DynamoStore::key_for_pair(user_id, id);
-            let existing = store.get(&partition, &key).await.map_err(failure)?;
-            let liked = if let Some(row) = existing {
-                store
-                    .delete_if_unchanged(&partition, &row.key, &row.raw_payload)
-                    .await
-                    .map_err(failure)?;
-                if let Ok(Some(mirror)) = store
-                    .get(&likes_by_user_partition(user_id), &mirror_key)
-                    .await
-                {
-                    let _ = store
-                        .delete_if_unchanged(
-                            &likes_by_user_partition(user_id),
-                            &mirror.key,
-                            &mirror.raw_payload,
-                        )
-                        .await;
-                }
-                false
-            } else {
-                store
-                    .put(
-                        &partition,
-                        &key,
-                        &json!({"post_id":id,"user_id":user_id,"created_at":now_text()}),
-                        None,
-                    )
-                    .await
-                    .map_err(failure)?;
-                notify(store, s(&post.payload, "user_id"), user_id, id, "like").await?;
-                // Mirror under the liker so "Liked" can list their posts.
-                let _ = store
-                    .put(
-                        &likes_by_user_partition(user_id),
-                        &mirror_key,
-                        &json!({"post_id":id,"user_id":user_id,"created_at":now_text()}),
-                        None,
-                    )
-                    .await;
-                true
+            let (_, _, my_vote_before) = vote_counts(store, &id, user_id).await?;
+            let desired = if my_vote_before == 1 { 0 } else { 1 };
+            let (my_vote, _score, up, _down) = apply_vote(store, user_id, &id, desired).await?;
+            Ok(json!({"toggleLike":{"liked":my_vote == 1,"count":up}}))
+        }
+        "setVote" => {
+            let id = arg(vars, "postId").trim().to_string();
+            let direction = vars
+                .get("direction")
+                .and_then(Value::as_i64)
+                .ok_or("invalid_direction")?;
+            let Some(_post) = get_post(store, &id)
+                .await?
+                .filter(|r| n(&r.payload, "hidden") == 0)
+            else {
+                return Err("post_not_found".into());
             };
-            let count = store
-                .query(&partition)
-                .await
-                .map_err(failure)?
-                .iter()
-                .filter(|r| s(&r.payload, "post_id") == id)
-                .count();
-            Ok(json!({"toggleLike":{"liked":liked,"count":count}}))
+            let (my_vote, score, up, down) = apply_vote(store, user_id, &id, direction).await?;
+            Ok(json!({"setVote": {
+                "post_id": id, "my_vote": my_vote, "score": score,
+                "up_count": up, "down_count": down,
+            }}))
+        }
+        "votePoll" => {
+            let id = arg(vars, "postId").trim().to_string();
+            let choice = vars
+                .get("optionIndex")
+                .and_then(Value::as_i64)
+                .ok_or("invalid_poll_choice")?;
+            let Some(post) = get_post(store, &id)
+                .await?
+                .filter(|r| n(&r.payload, "hidden") == 0)
+            else {
+                return Err("post_not_found".into());
+            };
+            let body: Value = serde_json::from_str(s(&post.payload, "body")).unwrap_or(Value::Null);
+            let option_count = body
+                .get("poll")
+                .and_then(|poll| poll.get("options"))
+                .and_then(Value::as_array)
+                .map(|options| options.len() as i64)
+                .unwrap_or(0);
+            if option_count == 0 || choice < 0 || choice >= option_count {
+                return Err("invalid_poll_choice".into());
+            }
+            let pk = poll_votes_partition(&id);
+            let key = DynamoStore::key_for_pair(&id, user_id);
+            let payload = json!({
+                "post_id": id, "user_id": user_id,
+                "option_index": choice, "created_at": now_text(),
+            });
+            match store.get(&pk, &key).await.map_err(failure)? {
+                Some(row) => {
+                    store
+                        .put(&pk, &row.key, &payload, Some(&row.raw_payload))
+                        .await
+                        .map_err(failure)?;
+                }
+                None => {
+                    store
+                        .put(&pk, &key, &payload, None)
+                        .await
+                        .map_err(failure)?;
+                }
+            }
+            let (counts, total, my_choice) =
+                poll_counts(store, &id, user_id, option_count as usize).await?;
+            Ok(json!({"votePoll": {
+                "post_id": id, "my_choice": my_choice,
+                "counts": counts, "total_votes": total,
+            }}))
         }
         "reportPost" => {
             let id = arg(vars, "postId");
@@ -1477,25 +2371,76 @@ pub async fn execute(
             }
             let hidden = hidden_authors(store, user_id).await?;
             let blocked = target != user_id && hidden.contains(&target);
-            let mut posts = Vec::new();
-            if !blocked {
-                posts = store
-                    .query(&posts_user_partition(&target))
-                    .await
-                    .map_err(failure)?;
-                posts.retain(|row| {
-                    s(&row.payload, "user_id") == target
-                        && is_top_level(&row.payload)
-                        && n(&row.payload, "hidden") == 0
-                });
-                newest(&mut posts);
-            }
-            let post_count = posts.len();
-            posts.truncate(limit(vars));
+            let kind = arg(vars, "kind").trim().to_ascii_lowercase();
+            let all_rows: Vec<DynamoRow> = if blocked {
+                Vec::new()
+            } else {
+                user_rows(store, &target).await?
+            };
+            let visible_rows: Vec<DynamoRow> = all_rows
+                .iter()
+                .filter(|row| n(&row.payload, "hidden") == 0)
+                .map(clone_row)
+                .collect();
+            let post_count = visible_rows
+                .iter()
+                .filter(|r| is_top_level(&r.payload))
+                .count();
+            let comment_count = visible_rows.len() - post_count;
+            let (post_karma, comment_karma) = if blocked {
+                (0, 0)
+            } else {
+                user_karma_from_rows(store, &visible_rows, &target).await?
+            };
+            let posts: Vec<DynamoRow> = if blocked {
+                Vec::new()
+            } else {
+                match kind.as_str() {
+                    "comments" => {
+                        let mut comments: Vec<DynamoRow> = visible_rows
+                            .iter()
+                            .filter(|row| !is_top_level(&row.payload))
+                            .map(clone_row)
+                            .collect();
+                        let mode = sort_mode(vars, "new");
+                        sort_comment_rows(store, &mut comments, &mode).await?;
+                        comments.truncate(limit(vars));
+                        comments
+                    }
+                    "upvoted" => {
+                        let mut upvoted =
+                            upvoted_posts(store, &target, user_id, limit(vars).saturating_mul(3))
+                                .await?;
+                        if !arg(vars, "sort").trim().is_empty() {
+                            sort_rows(store, &mut upvoted, vars, "new").await?;
+                        }
+                        upvoted.truncate(limit(vars));
+                        upvoted
+                    }
+                    _ => {
+                        let mut top: Vec<DynamoRow> = visible_rows
+                            .iter()
+                            .filter(|row| is_top_level(&row.payload))
+                            .map(clone_row)
+                            .collect();
+                        sort_rows(store, &mut top, vars, "new").await?;
+                        top.truncate(limit(vars));
+                        top
+                    }
+                }
+            };
             let name = if blocked {
                 "User".to_string()
             } else {
                 author(store, &target).await
+            };
+            let member_since = if blocked {
+                String::new()
+            } else {
+                match dynamo_user::find_user(store, &target).await {
+                    Ok(Some((user, _))) => user.created_at,
+                    _ => String::new(),
+                }
             };
             let followed_by_me = !blocked
                 && target != user_id
@@ -1508,6 +2453,11 @@ pub async fn execute(
                     "follower_count": follower_count(store, &target).await?,
                     "following_count": following_count(store, &target).await?,
                     "post_count": post_count,
+                    "comment_count": comment_count,
+                    "post_karma": post_karma,
+                    "comment_karma": comment_karma,
+                    "karma": post_karma + comment_karma,
+                    "member_since": member_since,
                 },
             }))
         }
@@ -1532,12 +2482,16 @@ pub async fn execute(
             let mut out = Vec::with_capacity(people.len());
             for (posts, _score, target) in people {
                 let name = author(store, &target).await;
+                let (post_karma, comment_karma) = user_karma(store, &target).await?;
                 out.push(json!({
                     "user_id": target, "name": name, "author_name": name,
                     "post_count": posts,
                     "follower_count": follower_count(store, &target).await?,
                     "following_count": following_count(store, &target).await?,
                     "followed_by_me": false,
+                    "post_karma": post_karma,
+                    "comment_karma": comment_karma,
+                    "karma": post_karma + comment_karma,
                 }));
             }
             Ok(json!({"suggestedUsers": out}))
@@ -1582,6 +2536,7 @@ pub async fn execute(
             let ids = following_ids(store, user_id).await?;
             let mut posts = visible_feed(store, user_id).await?;
             posts.retain(|row| ids.contains(s(&row.payload, "user_id")));
+            sort_rows(store, &mut posts, vars, "best").await?;
             posts.truncate(limit(vars));
             Ok(json!({"followingFeed": decorate_many(store, posts, user_id).await?}))
         }
@@ -1601,23 +2556,29 @@ pub async fn execute(
         }
         "getCommunity" => {
             ensure_seed_communities(store).await?;
-            let slug = [arg(vars, "slug"), arg(vars, "communityId"), arg(vars, "id")]
-                .into_iter()
-                .find(|v| !v.trim().is_empty())
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let slug = slug_arg(vars);
             if slug.is_empty() {
                 return Err("community_not_found".into());
             }
-            let Some(row) = store
-                .get(&communities_partition(), &DynamoStore::key_for_id(&slug))
-                .await
-                .map_err(failure)?
-            else {
+            let Some(row) = community_row(store, &slug).await? else {
                 return Err("community_not_found".into());
             };
-            let meta = community_meta(store, &row.payload, user_id).await?;
+            let mut meta = community_meta(store, &row.payload, user_id).await?;
+            if let Some(sticky) = meta.get("sticky_post_id").and_then(Value::as_str) {
+                let sticky = sticky.to_string();
+                if !sticky.is_empty() {
+                    let valid = match get_post(store, &sticky).await {
+                        Ok(Some(post)) => {
+                            n(&post.payload, "hidden") == 0
+                                && s(&post.payload, "community_id") == slug
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        meta["sticky_post_id"] = Value::Null;
+                    }
+                }
+            }
             let hidden = hidden_authors(store, user_id).await?;
             let mut posts = store
                 .query(&posts_community_partition(&slug))
@@ -1628,7 +2589,7 @@ pub async fn execute(
                     && n(&r.payload, "hidden") == 0
                     && !hidden.contains(s(&r.payload, "user_id"))
             });
-            newest(&mut posts);
+            sort_rows(store, &mut posts, vars, "best").await?;
             posts.truncate(limit(vars));
             Ok(json!({
                 "community": meta,
@@ -1659,6 +2620,8 @@ pub async fn execute(
                     "id": slug, "name": name_chars, "description": description,
                     "creator_id": user_id, "creator_name": creator_name,
                     "created_at": now_text(),
+                    "rules": [], "flairs": [], "mods": [user_id],
+                    "sticky_post_id": Value::Null,
                 });
                 let member = json!({
                     "user_id": user_id, "community_id": slug, "created_at": now_text(),
@@ -1757,6 +2720,271 @@ pub async fn execute(
                 "joined": joined, "community_id": slug, "member_count": member_count,
             }}))
         }
+        "searchUsers" => {
+            let q = arg(vars, "query").trim().to_lowercase();
+            if q.is_empty() {
+                return Ok(json!({"searchUsers": []}));
+            }
+            let following = following_ids(store, user_id).await?;
+            let mut agg: HashMap<String, usize> = HashMap::new();
+            for row in visible_feed(store, user_id).await? {
+                let target = s(&row.payload, "user_id").to_string();
+                if !target.is_empty() {
+                    *agg.entry(target).or_insert(0) += 1;
+                }
+            }
+            let mut people: Vec<(String, usize)> = agg.into_iter().collect();
+            people.sort_by_key(|a| std::cmp::Reverse(a.1));
+            let mut out = Vec::new();
+            for (target, posts) in people {
+                if out.len() >= limit(vars) {
+                    break;
+                }
+                let name = author(store, &target).await;
+                if !name.to_lowercase().contains(&q) {
+                    continue;
+                }
+                let (post_karma, comment_karma) = user_karma(store, &target).await?;
+                out.push(json!({
+                    "user_id": target, "name": name, "author_name": name,
+                    "post_count": posts,
+                    "follower_count": follower_count(store, &target).await?,
+                    "following_count": following_count(store, &target).await?,
+                    "followed_by_me": following.contains(&target),
+                    "post_karma": post_karma,
+                    "comment_karma": comment_karma,
+                    "karma": post_karma + comment_karma,
+                }));
+            }
+            Ok(json!({"searchUsers": out}))
+        }
+        "searchCommunities" => {
+            ensure_seed_communities(store).await?;
+            let q = arg(vars, "query").trim().to_lowercase();
+            if q.is_empty() {
+                return Ok(json!({"searchCommunities": []}));
+            }
+            let rows = store
+                .query(&communities_partition())
+                .await
+                .map_err(failure)?;
+            let mut out = Vec::new();
+            for row in &rows {
+                let haystack = format!(
+                    "{} {}",
+                    s(&row.payload, "name").to_lowercase(),
+                    s(&row.payload, "description").to_lowercase()
+                );
+                if s(&row.payload, "id").is_empty() || !haystack.contains(&q) {
+                    continue;
+                }
+                out.push(community_meta(store, &row.payload, user_id).await?);
+                if out.len() >= limit(vars) {
+                    break;
+                }
+            }
+            Ok(json!({"searchCommunities": out}))
+        }
+        "updateCommunitySettings" => {
+            let slug = slug_arg(vars);
+            let Some(row) = community_row(store, &slug).await? else {
+                return Err("community_not_found".into());
+            };
+            if !is_mod(&row.payload, user_id) {
+                return Err("not_a_mod".into());
+            }
+            let mut updated = row.payload.clone();
+            if vars.get("rules").is_some() {
+                updated["rules"] = json!(sanitize_string_array(vars.get("rules"), 10, 200));
+            }
+            if vars.get("flairs").is_some() {
+                updated["flairs"] = json!(sanitize_string_array(vars.get("flairs"), 8, 30));
+            }
+            if let Some(description) = vars.get("description") {
+                updated["description"] =
+                    json!(clean_string(Some(description), 240).unwrap_or_default());
+            }
+            store
+                .put(
+                    &communities_partition(),
+                    &row.key,
+                    &updated,
+                    Some(&row.raw_payload),
+                )
+                .await
+                .map_err(failure)?;
+            Ok(json!({
+                "updateCommunitySettings": community_meta(store, &updated, user_id).await?,
+            }))
+        }
+        "setStickyPost" => {
+            let slug = slug_arg(vars);
+            let Some(row) = community_row(store, &slug).await? else {
+                return Err("community_not_found".into());
+            };
+            if !is_mod(&row.payload, user_id) {
+                return Err("not_a_mod".into());
+            }
+            let post_id = arg(vars, "postId").trim().to_string();
+            if !post_id.is_empty() {
+                let Some(post) = get_post(store, &post_id)
+                    .await?
+                    .filter(|r| n(&r.payload, "hidden") == 0)
+                else {
+                    return Err("post_not_found".into());
+                };
+                if !is_top_level(&post.payload) || s(&post.payload, "community_id") != slug {
+                    return Err("invalid_post".into());
+                }
+            }
+            let mut updated = row.payload.clone();
+            updated["sticky_post_id"] = if post_id.is_empty() {
+                Value::Null
+            } else {
+                json!(post_id)
+            };
+            store
+                .put(
+                    &communities_partition(),
+                    &row.key,
+                    &updated,
+                    Some(&row.raw_payload),
+                )
+                .await
+                .map_err(failure)?;
+            Ok(json!({
+                "setStickyPost": community_meta(store, &updated, user_id).await?,
+            }))
+        }
+        "modRemovePost" => {
+            let id = arg(vars, "postId").trim().to_string();
+            let Some(post) = get_post(store, &id).await? else {
+                return Err("post_not_found".into());
+            };
+            let slug = s(&post.payload, "community_id").to_string();
+            if slug.is_empty() {
+                return Err("not_a_mod".into());
+            }
+            let Some(community) = community_row(store, &slug).await? else {
+                return Err("community_not_found".into());
+            };
+            if !is_mod(&community.payload, user_id) {
+                return Err("not_a_mod".into());
+            }
+            if n(&post.payload, "hidden") == 0 {
+                let mut updated = post.payload.clone();
+                updated["hidden"] = json!(1);
+                let partition = post_partition(&post);
+                store
+                    .put(&partition, &post.key, &updated, Some(&post.raw_payload))
+                    .await
+                    .map_err(failure)?;
+                let author_id = s(&post.payload, "user_id").to_string();
+                let user_pk = posts_user_partition(&author_id);
+                if let Ok(Some(index_row)) =
+                    store.get(&user_pk, &DynamoStore::key_for_id(&id)).await
+                {
+                    let _ = store
+                        .put(
+                            &user_pk,
+                            &index_row.key,
+                            &updated,
+                            Some(&index_row.raw_payload),
+                        )
+                        .await;
+                }
+                if is_top_level(&post.payload) {
+                    let community_pk = posts_community_partition(&slug);
+                    if let Ok(Some(index_row)) = store
+                        .get(&community_pk, &DynamoStore::key_for_id(&id))
+                        .await
+                    {
+                        let _ = store
+                            .put(
+                                &community_pk,
+                                &index_row.key,
+                                &updated,
+                                Some(&index_row.raw_payload),
+                            )
+                            .await;
+                    }
+                }
+            }
+            Ok(json!({"modRemovePost": true}))
+        }
+        "modReportQueue" => {
+            let slug = slug_arg(vars);
+            let Some(community) = community_row(store, &slug).await? else {
+                return Err("community_not_found".into());
+            };
+            if !is_mod(&community.payload, user_id) {
+                return Err("not_a_mod".into());
+            }
+            let posts = store
+                .query(&posts_community_partition(&slug))
+                .await
+                .map_err(failure)?;
+            let mut reports: Vec<Value> = Vec::new();
+            for post in posts.iter().take(30) {
+                if !is_top_level(&post.payload) || n(&post.payload, "hidden") != 0 {
+                    continue;
+                }
+                let post_id = s(&post.payload, "id").to_string();
+                let body: Value =
+                    serde_json::from_str(s(&post.payload, "body")).unwrap_or(Value::Null);
+                let snippet: String = s(&body, "text").chars().take(140).collect();
+                for report in store
+                    .query(&reports_partition(&post_id))
+                    .await
+                    .map_err(failure)?
+                {
+                    if n(&report.payload, "reviewed") != 0 {
+                        continue;
+                    }
+                    let p = &report.payload;
+                    reports.push(json!({
+                        "id": s(p, "id"), "post_id": post_id,
+                        "reporter_id": s(p, "reporter_id"),
+                        "reason": s(p, "reason"),
+                        "created_at": s(p, "created_at"),
+                        "post_text": snippet,
+                        "author_name": s(&post.payload, "author_name"),
+                        "author_id": s(&post.payload, "user_id"),
+                    }));
+                }
+            }
+            reports.sort_by(|a, b| s(b, "created_at").cmp(s(a, "created_at")));
+            reports.truncate(limit(vars).max(20));
+            Ok(json!({"modReportQueue": reports}))
+        }
+        "dismissReport" => {
+            let post_id = arg(vars, "postId").trim().to_string();
+            let report_id = arg(vars, "reportId").trim().to_string();
+            let Some(post) = get_post(store, &post_id).await? else {
+                return Err("post_not_found".into());
+            };
+            let slug = s(&post.payload, "community_id").to_string();
+            let Some(community) = community_row(store, &slug).await? else {
+                return Err("not_a_mod".into());
+            };
+            if !is_mod(&community.payload, user_id) {
+                return Err("not_a_mod".into());
+            }
+            let pk = reports_partition(&post_id);
+            if let Some(row) = store
+                .get(&pk, &DynamoStore::key_for_id(&report_id))
+                .await
+                .map_err(failure)?
+            {
+                let mut updated = row.payload.clone();
+                updated["reviewed"] = json!(1);
+                store
+                    .put(&pk, &row.key, &updated, Some(&row.raw_payload))
+                    .await
+                    .map_err(failure)?;
+            }
+            Ok(json!({"dismissReport": true}))
+        }
         "requestUploadUrl" => request_upload(store, config, user_id, vars).await,
         _ => Err(format!("unknown_operation: {operation}")),
     }
@@ -1765,6 +2993,43 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_score_rewards_recent_and_high_scores() {
+        let base = 1_700_000_100;
+        // Same score: newer wins.
+        assert!(hot_score(10, base + 45_000) > hot_score(10, base));
+        // Same time: higher score wins.
+        assert!(hot_score(100, base) > hot_score(2, base));
+        // Negative scores sink below zero-score posts of the same age.
+        assert!(hot_score(0, base) > hot_score(-5, base));
+    }
+
+    #[test]
+    fn poll_sanitize_requires_two_options() {
+        let poll = sanitize_poll(
+            Some(&json!({"question":"Cut or bulk?","options":["Cut","Bulk","Recomp"]})),
+            "",
+        )
+        .expect("valid poll")
+        .expect("present");
+        assert_eq!(poll["options"].as_array().expect("options").len(), 3);
+        assert!(sanitize_poll(Some(&json!({"question":"Q?","options":["Only"]})), "").is_err());
+        assert!(sanitize_poll(None, "").expect("none").is_none());
+    }
+
+    #[test]
+    fn community_mods_fall_back_to_creator() {
+        assert_eq!(
+            community_mods(&json!({"creator_id":"u1"})),
+            vec!["u1".to_string()]
+        );
+        assert!(community_mods(&json!({"creator_id":"system"})).is_empty());
+        assert_eq!(
+            community_mods(&json!({"creator_id":"u1","mods":["u2","u3"]})),
+            vec!["u2".to_string(), "u3".to_string()]
+        );
+    }
 
     #[test]
     fn parse_ts_handles_stored_formats() {
