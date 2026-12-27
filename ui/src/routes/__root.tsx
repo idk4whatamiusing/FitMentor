@@ -12,7 +12,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { reportLovableError } from "../utils/lovable-error-reporting";
 import { Toaster } from "../components/ui/sonner";
-import { loadTheme } from "../utils/theme";
+import { loadThemeMode, resolveTheme, ensureSystemThemeListener } from "../utils/theme";
 import { isNative } from "../utils/platform";
 import { ensureSession } from "../services/native/oauth";
 import { checkSession } from "@/utils/oauth";
@@ -22,7 +22,11 @@ import appCss from "../styles.css?url";
 
 function initTheme() {
   if (typeof document !== "undefined") {
-    document.documentElement.classList.toggle("dark", loadTheme() === "dark");
+    document.documentElement.classList.toggle(
+      "dark",
+      resolveTheme(loadThemeMode()) === "dark",
+    );
+    ensureSystemThemeListener();
   }
 }
 initTheme();

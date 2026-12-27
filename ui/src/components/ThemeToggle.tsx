@@ -8,6 +8,9 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));
+    const sync = () => setIsDark(document.documentElement.classList.contains("dark"));
+    window.addEventListener("fitmentor:theme", sync);
+    return () => window.removeEventListener("fitmentor:theme", sync);
   }, []);
 
   const toggle = () => {

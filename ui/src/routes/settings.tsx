@@ -10,16 +10,25 @@ import {
   Download,
   Loader,
   LogOut,
+  Monitor,
+  Moon,
   Palette,
   Search,
   Shield,
+  Sun,
   User,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { MobileShell } from "@/components/MobileShell";
 import { Avatar } from "@/components/Avatar";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import {
+  loadThemeMode,
+  resolveTheme,
+  saveThemeMode,
+  type Theme,
+  type ThemeMode,
+} from "@/utils/theme";
 import { PLANS, PolarCheckout } from "@/components/ProfileSettings";
 import { cn } from "@/utils/cn";
 import { useAuth, logout, forgetDevice } from "@/utils/oauth";
@@ -186,6 +195,23 @@ function SettingsPage() {
   const [sub, setSub] = useState<Subscription | null>(() => loadSubscription());
   const [checkoutTier, setCheckoutTier] = useState<PlanTier | null>(null);
   const [prefs, setPrefs] = useState<NotifPrefs>({ reply: true, reshare: true, follow: true });
+  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [resolvedTheme, setResolvedTheme] = useState<Theme>("dark");
+
+  useEffect(() => {
+    const mode = loadThemeMode();
+    setThemeMode(mode);
+    setResolvedTheme(resolveTheme(mode));
+    const onTheme = (event: Event) => {
+      const detail = (event as CustomEvent<{ mode: ThemeMode; resolved: Theme }>).detail;
+      if (detail) {
+        setThemeMode(detail.mode);
+        setResolvedTheme(detail.resolved);
+      }
+    };
+    window.addEventListener("fitmentor:theme", onTheme);
+    return () => window.removeEventListener("fitmentor:theme", onTheme);
+  }, []);
   const [blocked, setBlocked] = useState<SuggestedUser[]>([]);
   const [blockedLoading, setBlockedLoading] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
@@ -465,6 +491,8 @@ function SettingsPage() {
       }
       case "privacy":
         return blocked.length > 0 ? `${blocked.length} blocked` : undefined;
+      case "appearance":
+        return themeMode === "system" ? "System" : themeMode === "dark" ? "Dark" : "Light";
       case "session":
         return authUser?.email ?? undefined;
       default:
@@ -873,13 +901,48 @@ function SettingsPage() {
   const appearancePane = sectionShell(
     "appearance",
     "Appearance",
-    "Light or dark — applies everywhere instantly.",
-    <div className="flex items-center justify-between rounded-[2rem] border border-border bg-card p-6">
-      <div>
-        <p className="text-sm font-medium">Theme</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">Switch between light and dark.</p>
+    "Light, dark, or follow your device automatically.",
+    <div className="rounded-[2rem] border border-border bg-card p-6">
+      <p className="text-sm font-medium">Theme</p>
+      <div role="radiogroup" aria-label="Theme" className="mt-3 grid grid-cols-3 gap-2">
+        {(
+          [
+            { id: "light", label: "Light", icon: Sun },
+            { id: "dark", label: "Dark", icon: Moon },
+            { id: "system", label: "System", icon: Monitor },
+          ] as { id: ThemeMode; label: string; icon: LucideIcon }[]
+        ).map((option) => {
+          const Icon = option.icon;
+          const selected = themeMode === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => {
+                const resolved = saveThemeMode(option.id);
+                setThemeMode(option.id);
+                setResolvedTheme(resolved);
+              }}
+              className={cn(
+                "flex flex-col items-center gap-1.5 rounded-2xl border px-3 py-3.5 text-sm font-medium transition-colors",
+                selected
+                  ? "border-orange bg-orange/5 text-foreground"
+                  : "border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+              )}
+            >
+              <Icon className={cn("h-5 w-5", selected && "text-orange")} />
+              {option.label}
+            </button>
+          );
+        })}
       </div>
-      <ThemeToggle />
+      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        {themeMode === "system"
+          ? `Following your device appearance — currently ${resolvedTheme}. It updates automatically when your system theme changes.`
+          : "Applies everywhere instantly. Pick System to follow your device automatically."}
+      </p>
     </div>,
   );
 
