@@ -317,11 +317,16 @@ function CommunityPage() {
     }
   }, []);
 
-  const loadFollowing = useCallback(async () => {
-    try {
-      setLoading(true);
-      const { community } = await import("@/utils/community");
-      const data = await community.followingFeed(30, sort, topWindow);
+  const loadFollowing = useCallback(
+    async (sortOverride?: SortMode, windowOverride?: TopWindow) => {
+      try {
+        setLoading(true);
+        const { community } = await import("@/utils/community");
+        const data = await community.followingFeed(
+          30,
+          sortOverride ?? sort,
+          windowOverride ?? topWindow,
+        );
       setFollowingPostsList(data.followingFeed.map(toCommunityView));
     } catch {
       // keep previous list on transient errors
@@ -602,8 +607,17 @@ function CommunityPage() {
     setSearchResults([]);
     if (next === "mine") void loadMine();
     if (next === "liked") void loadLiked();
-    if (next === "following") void loadFollowing();
-    if (next === "explore") void loadExplore();
+    if (next === "following") {
+      // No sort pills on Following: always Best, no hidden sort carry-over.
+      setSort("best");
+      setTopWindow("week");
+      void loadFollowing("best", "week");
+    }
+    if (next === "explore") {
+      setSort("best");
+      setTopWindow("week");
+      void loadExplore();
+    }
     if (next === "feed") void loadFeed();
   };
 
@@ -2553,7 +2567,7 @@ function CommunityPage() {
             </section>
           ) : null}
 
-          {!threadPost && !isSearching && !explorePanelActive && !authorView && (tab === "feed" || tab === "following" || tab === "explore" || !!communityView) ? (
+          {!threadPost && !isSearching && !explorePanelActive && !authorView && (tab === "feed" || !!communityView) ? (
             <div className="mt-4">
               <div className="flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
                 {(
