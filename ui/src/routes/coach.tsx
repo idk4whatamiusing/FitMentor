@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -588,9 +588,16 @@ function Coach() {
         <div className="flex items-center justify-between">
           <p className="label-micro text-muted-foreground">AI usage today</p>
           {quota?.tier ? (
-            <span className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+            <Link
+              to="/home"
+              hash="settings"
+              hashScrollIntoView={false}
+              title="View plans"
+              aria-label="View plans"
+              className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink transition-opacity hover:opacity-85"
+            >
               {getPlanName(quota.tier as PlanTier)}
-            </span>
+            </Link>
           ) : null}
         </div>
         {quota ? (
