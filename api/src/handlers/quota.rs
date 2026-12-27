@@ -54,6 +54,7 @@ pub struct WindowUsage {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QuotaResult {
     pub allowed: bool,
     /// Tightest window's usage — kept for older clients.
@@ -252,9 +253,9 @@ pub async fn peek(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     let result = peek_dynamo(&state.dynamo, &auth_user.user_id, &tier)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
-    Ok(Json(
-        serde_json::to_value(&result).unwrap_or_else(|_| json!({})),
-    ))
+    let mut value = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+    value["tier"] = json!(tier);
+    Ok(Json(value))
 }
 
 pub(crate) fn quota_error_message(result: &QuotaResult) -> String {
