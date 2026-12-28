@@ -95,7 +95,7 @@ impl Config {
             polar_api_base: env::var("POLAR_API_BASE")
                 .unwrap_or_else(|_| "https://api.polar.sh".to_string()),
             app_url: env::var("APP_URL")
-                .unwrap_or_else(|_| "https://fitmentor-ey9.pages.dev".to_string()),
+                .unwrap_or_else(|_| "https://fitmentor.gt.tc".to_string()),
             jwt_secret: env::var("JWT_SECRET").unwrap_or_default(),
             jwt_ttl_days: env::var("JWT_TTL_DAYS")
                 .ok()

@@ -67,7 +67,7 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
     }
 
     let success_url = format!(
-        "{}/profile?checkout=success",
+        "{}/settings?checkout=success#plan",
         state.config.app_url.trim_end_matches('/')
     );
     let mut payload = json!({

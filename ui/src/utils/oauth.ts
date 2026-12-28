@@ -38,7 +38,7 @@ function clearSessionCookie() {
 }
 
 function getAppUrl(): string {
-  return getEnv("APP_URL") || "https://fitmentor-ey9.pages.dev";
+  return getEnv("APP_URL") || "https://fitmentor.gt.tc";
 }
 
 function base64UrlDecode(str: string): string {

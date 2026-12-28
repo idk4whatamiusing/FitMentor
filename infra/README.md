@@ -87,7 +87,7 @@ Set these in the Pages project (`fitmentor`) and redeploy:
 |---|---|
 | `API_URL` | Lambda Function URL from `terraform output api_function_url` |
 | `API_SHARED_SECRET` | **must equal** the Lambda value |
-| `APP_URL` | `https://fitmentor-ey9.pages.dev` |
+| `APP_URL` | `https://fitmentor.gt.tc` (flip the TF `app_url` var default once the Pages custom domain + DNS are live; until then the deployed value may still be the `pages.dev` URL) |
 
 `AI_WORKER_URL` and `AI_SHARED_SECRET` are Lambda environment variables set
 from the inference stack's remote-state outputs, not Pages settings. Sessions
