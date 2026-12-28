@@ -6,7 +6,7 @@ pages_build_output_dir = "dist"
 
 [[kv_namespaces]]
 binding = "fitmentor_sessions"
-id = "c365fd20f0a9408899b3a01024529941"
+id = "9b4c02d2a3cf4bce95d7950f76c2249c"
 
 [ai]
 binding = "AI"

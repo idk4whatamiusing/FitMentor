@@ -85,17 +85,17 @@ function ExerciseDetail() {
                 controls
                 playsInline
                 preload="metadata"
-                poster={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.jpg`}
+                poster={`${isNative() ? "https://app.fitmentor.gt.tc" : ""}/videos/exercises/${tutorial.slug}.jpg`}
                 onError={() => setVideoFailed(true)}
                 aria-label={`${tutorial.variant ?? ex.name} demonstration`}
               >
                 <source
-                  src={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.mp4`}
+                  src={`${isNative() ? "https://app.fitmentor.gt.tc" : ""}/videos/exercises/${tutorial.slug}.mp4`}
                   type="video/mp4"
                 />
                 <track
                   kind="captions"
-                  src={`${isNative() ? "https://fitmentor-ey9.pages.dev" : ""}/videos/exercises/${tutorial.slug}.vtt`}
+                  src={`${isNative() ? "https://app.fitmentor.gt.tc" : ""}/videos/exercises/${tutorial.slug}.vtt`}
                   srcLang="en"
                   label="English"
                 />
