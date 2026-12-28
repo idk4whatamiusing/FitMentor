@@ -102,6 +102,27 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/admin/overview", get(admin::overview))
         .route("/v1/admin/users", get(admin::users))
         .route(
+            "/v1/admin/users/{id}",
+            get(admin::user_detail).delete(admin::delete_user),
+        )
+        .route("/v1/admin/users/{id}/ban", post(admin::ban_user))
+        .route("/v1/admin/users/{id}/unban", post(admin::unban_user))
+        .route("/v1/admin/users/{id}/reset-quota", post(admin::reset_quota))
+        .route("/v1/admin/users/{id}/grant-quota", post(admin::grant_quota))
+        .route("/v1/admin/users/{id}/comp-plan", post(admin::comp_plan))
+        .route("/v1/admin/users/{id}/preview", post(admin::preview_user))
+        .route("/v1/admin/users/{id}/export", get(admin::export_user))
+        .route("/v1/admin/audit", get(admin::audit_list))
+        .route(
+            "/v1/admin/broadcasts",
+            get(admin::list_broadcasts).post(admin::create_broadcast),
+        )
+        .route(
+            "/v1/admin/broadcasts/{id}/cancel",
+            post(admin::cancel_broadcast),
+        )
+        .route("/v1/broadcasts/latest", get(admin::latest_broadcast))
+        .route(
             "/v1/admin/cleanup-test-data",
             post(admin::cleanup_test_data),
         )
@@ -152,12 +173,16 @@ async fn generate_plans(
             // On-demand generation counts as one AI action for this user.
             // (Hourly batch generation below is background work and is not
             // charged to individual users.)
+            crate::handlers::admin::ensure_not_banned(&state.dynamo, user_id).await?;
             let tier = quota::tier_for_user(&state.dynamo, user_id)
                 .await
                 .unwrap_or_else(|_| "free".to_string());
-            let quota_result = quota::check_and_consume_dynamo(&state.dynamo, user_id, &tier)
-                .await
-                .map_err(|_| crate::error::ApiError::Internal("AI quota update failed".into()))?;
+            let quota_result =
+                quota::check_and_consume_dynamo(&state.dynamo, user_id, &tier, "planner")
+                    .await
+                    .map_err(|_| {
+                        crate::error::ApiError::Internal("AI quota update failed".into())
+                    })?;
             if !quota_result.allowed {
                 return Err(crate::error::ApiError::BadRequest(
                     quota::quota_error_message(&quota_result),

@@ -38,6 +38,10 @@ pub struct Config {
     pub admin_emails: Vec<String>,
     /// Owner allowlist by auth subject id.
     pub admin_user_ids: Vec<String>,
+    /// Estimated AWS cost per AI action in INR, for admin cost reporting.
+    pub ai_cost_per_action_inr: f64,
+    /// Global monthly AI-action budget used for admin headroom reporting.
+    pub global_ai_budget_month: i64,
 }
 
 fn parse_flag(value: &str) -> bool {
@@ -123,6 +127,14 @@ impl Config {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
                 .collect(),
+            ai_cost_per_action_inr: env::var("AI_COST_PER_ACTION_INR")
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(0.15),
+            global_ai_budget_month: env::var("ADMIN_GLOBAL_AI_BUDGET_MONTH")
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(10_000),
         })
     }
 }

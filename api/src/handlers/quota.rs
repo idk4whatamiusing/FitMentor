@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth;
-use crate::dynamo::{user_partition, DynamoRow, DynamoStore};
+use crate::dynamo::{entity_partition, user_partition, DynamoRow, DynamoStore};
 use crate::error::{ApiError, ApiResult};
 
 /// (5h, week, month) action limits per tier.
@@ -277,17 +277,60 @@ pub(crate) fn quota_error_message(result: &QuotaResult) -> String {
     format!("AI limit reached ({} / {}).", result.used, result.limit)
 }
 
+fn sanitize_feature(feature: &str) -> String {
+    let cleaned: String = feature
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(32)
+        .collect();
+    if cleaned.is_empty() {
+        "api".to_string()
+    } else {
+        cleaned
+    }
+}
+
+async fn bump_day_counter(store: &DynamoStore, day: &str, key: &str, expires_at: i64) {
+    let pk = entity_partition("ai_stats_day", "DAY", day);
+    let sk = DynamoStore::key_for_id(key);
+    for _ in 0..3 {
+        let old: Option<DynamoRow> = store.get(&pk, &sk).await.unwrap_or_default();
+        let used = old
+            .as_ref()
+            .and_then(|row| row.payload.get("used"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let payload = json!({ "key": key, "day": day, "used": used + 1, "expires_at": expires_at });
+        let result = store
+            .put(
+                &pk,
+                &sk,
+                &payload,
+                old.as_ref().map(|row| row.raw_payload.as_str()),
+            )
+            .await;
+        if result.is_ok() {
+            return;
+        }
+    }
+}
+
 pub async fn check_and_consume_dynamo(
     store: &DynamoStore,
     user_id: &str,
     tier: &str,
+    feature: &str,
 ) -> Result<QuotaResult, String> {
+    let feature = sanitize_feature(feature);
     let partition = quota_partition(user_id);
     for _ in 0..5 {
         let now = Utc::now();
         let (specs, existing) = read_windows(store, user_id, tier, now).await?;
         let current = usages(&specs, &existing);
         if let Some(blocked) = current.iter().find(|w| w.used >= w.limit) {
+            let day = now.format("%Y-%m-%d").to_string();
+            bump_day_counter(store, &day, "denied", now.timestamp() + 35 * 86_400).await;
             return Ok(QuotaResult {
                 allowed: false,
                 used: blocked.used,
@@ -312,6 +355,33 @@ pub async fn check_and_consume_dynamo(
                 &payload,
                 old.as_ref().map(|row| row.raw_payload.as_str()),
                 Some(spec.reset_at + 86_400),
+            )?);
+        }
+        // Global per-day feature counters for admin analytics (best-effort
+        // CAS inside the same transaction; a conflict retries everything).
+        let day = now.format("%Y-%m-%d").to_string();
+        let stats_pk = entity_partition("ai_stats_day", "DAY", &day);
+        let stats_rows = store.query(&stats_pk).await?;
+        let expires = now.timestamp() + 35 * 86_400;
+        let mut stat_keys = vec![feature.as_str()];
+        if feature != "total" {
+            stat_keys.push("total");
+        }
+        for key in stat_keys {
+            let sk = DynamoStore::key_for_id(key);
+            let old = stats_rows.iter().find(|row| row.key == sk);
+            let used = old
+                .and_then(|row| row.payload.get("used"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let payload =
+                json!({ "key": key, "day": day, "used": used + 1, "expires_at": expires });
+            actions.push(store.put_item(
+                &stats_pk,
+                &sk,
+                &payload,
+                old.map(|row| row.raw_payload.as_str()),
+                Some(expires),
             )?);
         }
         match store.transact(actions).await {
@@ -343,7 +413,8 @@ pub async fn check_and_consume(
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let tier = tier_key(body.get("tier").and_then(Value::as_str).unwrap_or("free"));
 
-    let result = check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, tier)
+    let feature = body.get("feature").and_then(Value::as_str).unwrap_or("api");
+    let result = check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, tier, feature)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     Ok(Json(

@@ -141,46 +141,141 @@ export const proxyCoachQuota = createServerFn({ method: "GET" }).handler(async (
   };
 });
 
-export const proxyAdminOverview = createServerFn({ method: "GET" }).handler(async () => {
+async function adminFetch(path: string, init?: RequestInit) {
   const session = await resolveSession();
   if (!session) return null;
-  const res = await fetch(`${apiUrl()}/v1/admin/overview`, {
-    method: "GET",
+  const res = await fetch(`${apiUrl()}${path}`, {
+    ...init,
     headers: authHeaders(session.sub, session.email),
   });
   if (!res.ok) return null;
-  return (await res.json()) as import("@/utils/admin").AdminOverview;
-});
+  return res.json();
+}
+
+export const proxyAdminOverview = createServerFn({ method: "GET" })
+  .validator((d: unknown) => d as { days?: number })
+  .handler(async ({ data }) => {
+    const suffix = data.days ? `?days=${data.days}` : "";
+    return (await adminFetch(`/v1/admin/overview${suffix}`)) as
+      | import("@/utils/admin").AdminOverview
+      | null;
+  });
 
 export const proxyAdminUsers = createServerFn({ method: "GET" })
-  .validator((d: unknown) => d as { q?: string; limit?: number })
+  .validator(
+    (d: unknown) =>
+      d as {
+        q?: string;
+        limit?: number;
+        offset?: number;
+        sort?: string;
+        plan?: string;
+        kind?: string;
+      },
+  )
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    if (!session) return null;
     const params = new URLSearchParams();
     if (data.q) params.set("q", data.q);
     if (data.limit) params.set("limit", String(data.limit));
+    if (data.offset) params.set("offset", String(data.offset));
+    if (data.sort) params.set("sort", data.sort);
+    if (data.plan) params.set("plan", data.plan);
+    if (data.kind) params.set("kind", data.kind);
     const suffix = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`${apiUrl()}/v1/admin/users${suffix}`, {
-      method: "GET",
-      headers: authHeaders(session.sub, session.email),
+    return (await adminFetch(`/v1/admin/users${suffix}`)) as {
+      users: import("@/utils/admin").AdminUserRow[];
+      total: number;
+    } | null;
+  });
+
+export const proxyAdminUserDetail = createServerFn({ method: "GET" })
+  .validator((d: unknown) => d as { id: string })
+  .handler(async ({ data }) => {
+    return (await adminFetch(`/v1/admin/users/${encodeURIComponent(data.id)}`)) as
+      | import("@/utils/admin").AdminUserDetail
+      | null;
+  });
+
+export const proxyAdminUserAction = createServerFn({ method: "POST" })
+  .validator(
+    (d: unknown) =>
+      d as {
+        id: string;
+        action: "ban" | "unban" | "reset-quota" | "grant-quota" | "comp-plan" | "preview";
+        reason?: string;
+        amount?: number;
+        tier?: string;
+        days?: number;
+      },
+  )
+  .handler(async ({ data }) => {
+    const { id, action, ...body } = data;
+    return adminFetch(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
+      method: "POST",
+      body: JSON.stringify(body),
     });
-    if (!res.ok) return null;
-    return (await res.json()) as { users: import("@/utils/admin").AdminUserRow[] };
+  });
+
+export const proxyAdminDeleteUser = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { id: string })
+  .handler(async ({ data }) => {
+    return adminFetch(`/v1/admin/users/${encodeURIComponent(data.id)}`, {
+      method: "DELETE",
+    });
+  });
+
+export const proxyAdminExportUser = createServerFn({ method: "GET" })
+  .validator((d: unknown) => d as { id: string })
+  .handler(async ({ data }) => {
+    return adminFetch(`/v1/admin/users/${encodeURIComponent(data.id)}/export`);
+  });
+
+export const proxyAdminBroadcasts = createServerFn({ method: "GET" }).handler(async () => {
+  return (await adminFetch("/v1/admin/broadcasts")) as {
+    broadcasts: import("@/utils/admin").AdminBroadcast[];
+  } | null;
+});
+
+export const proxyAdminCreateBroadcast = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { text: string; expiresInHours?: number })
+  .handler(async ({ data }) => {
+    return adminFetch("/v1/admin/broadcasts", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  });
+
+export const proxyAdminCancelBroadcast = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { id: string })
+  .handler(async ({ data }) => {
+    return adminFetch(`/v1/admin/broadcasts/${encodeURIComponent(data.id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  });
+
+export const proxyLatestBroadcast = createServerFn({ method: "GET" }).handler(async () => {
+  return (await adminFetch("/v1/broadcasts/latest")) as {
+    broadcast: import("@/utils/admin").AdminBroadcast | null;
+  } | null;
+});
+
+export const proxyAdminAudit = createServerFn({ method: "GET" })
+  .validator((d: unknown) => d as { limit?: number })
+  .handler(async ({ data }) => {
+    const suffix = data.limit ? `?limit=${data.limit}` : "";
+    return (await adminFetch(`/v1/admin/audit${suffix}`)) as {
+      audit: import("@/utils/admin").AdminAuditRow[];
+    } | null;
   });
 
 export const proxyAdminCleanup = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { dryRun?: boolean; confirm?: string })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    if (!session) return null;
-    const res = await fetch(`${apiUrl()}/v1/admin/cleanup-test-data`, {
+    return (await adminFetch("/v1/admin/cleanup-test-data", {
       method: "POST",
-      headers: authHeaders(session.sub, session.email),
       body: JSON.stringify(data),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as import("@/utils/admin").CleanupReport;
+    })) as import("@/utils/admin").CleanupReport | null;
   });
 
 export const proxyCoachSession = createServerFn({ method: "POST" })

@@ -11,16 +11,19 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
-use chrono::{Duration, Utc};
+use chrono::{Datelike, Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
 use crate::dynamo::{entity_partition, table_partition, user_partition, DynamoRow, DynamoStore};
+use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
 use crate::handlers::{community_dynamo, quota};
+use crate::media;
 
 fn field<'a>(row: &'a DynamoRow, name: &str) -> &'a str {
     row.payload.get(name).and_then(Value::as_str).unwrap_or("")
@@ -42,6 +45,41 @@ fn is_admin(state: &AppState, auth_user: &auth::AuthUser) -> bool {
             .admin_user_ids
             .iter()
             .any(|id| id == &auth_user.user_id)
+}
+
+/// Rejects banned accounts. Lookup failures fail open (a transient storage
+/// error must never lock every user out); missing user rows are allowed
+/// (synthetic header-auth test users may not have rows yet).
+pub(crate) async fn ensure_not_banned(store: &DynamoStore, sub: &str) -> Result<(), ApiError> {
+    match dynamo_user::find_user(store, sub).await {
+        Ok(Some((_, row))) => {
+            if row.payload.get("banned").and_then(Value::as_bool) == Some(true) {
+                Err(ApiError::Forbidden)
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn audit(store: &DynamoStore, admin_sub: &str, action: &str, target: &str, details: Value) {
+    let id = Uuid::new_v4().to_string();
+    let _ = store
+        .put(
+            &table_partition("admin_audit"),
+            &DynamoStore::key_for_id(&id),
+            &json!({
+                "id": id,
+                "admin_sub": admin_sub,
+                "action": action,
+                "target": target,
+                "details": details,
+                "created_at": crate::db::now_text(),
+            }),
+            None,
+        )
+        .await;
 }
 
 fn require_admin(state: &AppState, auth_user: &auth::AuthUser) -> ApiResult<()> {
@@ -97,16 +135,17 @@ async fn all_users(store: &DynamoStore) -> Result<Vec<AdminUser>, ApiError> {
         .collect())
 }
 
-async fn log_dates(store: &DynamoStore, internal_id: &str) -> Vec<String> {
+/// (date, workout_done) pairs from a user's daily_logs partition.
+async fn log_rows(store: &DynamoStore, internal_id: &str) -> Vec<(String, bool)> {
     match store
         .query(&user_partition("daily_logs", internal_id))
         .await
     {
         Ok(rows) => rows
             .iter()
-            .map(|row| {
+            .filter_map(|row| {
                 let date = field(row, "date");
-                if date.is_empty() {
+                let date = if date.is_empty() {
                     row.payload
                         .get("id")
                         .and_then(Value::as_str)
@@ -114,21 +153,42 @@ async fn log_dates(store: &DynamoStore, internal_id: &str) -> Vec<String> {
                         .rsplit(':')
                         .next()
                         .unwrap_or("")
-                        .to_string()
                 } else {
-                    date.to_string()
+                    date
+                };
+                if date.len() < 10 {
+                    return None;
                 }
+                let workout = num(row, "workout_done") != 0
+                    || row.payload.get("workoutDone").and_then(Value::as_bool) == Some(true);
+                Some((date[..10].to_string(), workout))
             })
-            .filter(|date| date.len() >= 10)
-            .map(|date| date[..10].to_string())
             .collect(),
         Err(_) => Vec::new(),
     }
 }
 
+async fn log_dates(store: &DynamoStore, internal_id: &str) -> Vec<String> {
+    log_rows(store, internal_id)
+        .await
+        .into_iter()
+        .map(|(date, _)| date)
+        .collect()
+}
+
+#[derive(Deserialize)]
+pub struct AdminOverviewQuery {
+    pub days: Option<i64>,
+}
+
 /// GET /v1/admin/overview — aggregate counts for any signed-in user.
 /// Never returns emails or per-user rows.
-pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+pub async fn overview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdminOverviewQuery>,
+) -> ApiResult {
+    let range_days = query.days.unwrap_or(30).clamp(7, 90);
     let auth_user = auth::require_user(&headers, &state.config)?;
     let admin = is_admin(&state, &auth_user);
     let store = &state.dynamo;
@@ -153,8 +213,35 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiR
     // (created date, set of active dates) per real user, for retention.
     let mut user_activity: Vec<(chrono::NaiveDate, HashSet<String>)> = Vec::new();
     let month_bucket = format!("m:{}", now.format("%Y-%m"));
+    let mut plan_counts: HashMap<String, i64> = HashMap::new();
+    let mut funnel_profile = 0i64;
+    let mut funnel_workout = 0i64;
+    let mut funnel_chat = 0i64;
     for user in &real {
-        let dates = log_dates(store, &user.id).await;
+        let log_list = log_rows(store, &user.id).await;
+        if log_list.iter().any(|(_, done)| *done) {
+            funnel_workout += 1;
+        }
+        if let Ok(Some((profile, _))) = dynamo_user::find_profile(store, &user.id).await {
+            if profile
+                .name
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty() && name != "Friend")
+            {
+                funnel_profile += 1;
+            }
+        }
+        if matches!(
+            store.query(&user_partition("chat_sessions", &user.sub)).await,
+            Ok(rows) if !rows.is_empty()
+        ) {
+            funnel_chat += 1;
+        }
+        let tier = quota::tier_for_user(store, &user.sub)
+            .await
+            .unwrap_or_else(|_| "free".to_string());
+        *plan_counts.entry(tier).or_insert(0) += 1;
+        let dates: Vec<String> = log_list.into_iter().map(|(date, _)| date).collect();
         if user.created_at.len() >= 10 {
             if let Ok(created_date) =
                 chrono::NaiveDate::parse_from_str(&user.created_at[..10], "%Y-%m-%d")
@@ -200,67 +287,227 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiR
         map
     });
 
-    let activity: Vec<Value> = (0..30)
-        .map(|days_ago| {
-            let date = (now.date_naive() - Duration::days(29 - days_ago))
-                .format("%Y-%m-%d")
-                .to_string();
-            json!({
-                "date": date,
-                "signups": signups_by_date.get(&date).copied().unwrap_or(0),
-                "active": active_by_date.get(&date).copied().unwrap_or(0),
-            })
-        })
-        .collect();
-
-    // Retention: share of a signup cohort active again in a later window
-    // (days 6–13 after signup ≈ week-1 return; days 27–34 ≈ week-5 return).
-    let retention = |start: i64, end: i64| -> Value {
-        let mut eligible = 0i64;
-        let mut retained = 0i64;
-        for (created_date, dates) in &user_activity {
-            let signup_age = (now.date_naive() - *created_date).num_days();
-            if signup_age < end {
-                continue;
-            }
-            eligible += 1;
-            let returned = dates.iter().any(|date| {
-                chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-                    .map(|day| {
-                        let age = (day - *created_date).num_days();
-                        (start..=end).contains(&age)
-                    })
-                    .unwrap_or(false)
-            });
-            if returned {
-                retained += 1;
-            }
-        }
-        json!({
-            "eligible": eligible,
-            "retained": retained,
-            "rate": if eligible > 0 {
-                serde_json::json!((retained as f64 / eligible as f64 * 1000.0).round() / 10.0)
-            } else {
-                Value::Null
-            },
-        })
-    };
-    let retention_week1 = retention(6, 13);
-    let retention_week5 = retention(27, 34);
-
     let feed_rows = store
         .query(&table_partition("community_posts"))
         .await
         .map_err(|_| internal_error())?;
-    let total_posts = feed_rows
+    let visible_posts: Vec<&DynamoRow> = feed_rows
         .iter()
         .filter(|row| {
             row.payload.get("parent_id").is_none_or(Value::is_null)
                 && num(row, "hidden") == 0
                 && !field(row, "id").is_empty()
         })
-        .count();
+        .collect();
+    let total_posts = visible_posts.len();
+    let mut open_reports = 0i64;
+    for post in &visible_posts {
+        let post_id = field(post, "id");
+        if post_id.is_empty() {
+            continue;
+        }
+        if let Ok(rows) = store
+            .query(&entity_partition("community_reports", "POST", post_id))
+            .await
+        {
+            open_reports += rows.iter().filter(|r| num(r, "reviewed") == 0).count() as i64;
+        }
+    }
+    let mut posts_by_date: HashMap<String, i64> = HashMap::new();
+    for row in &visible_posts {
+        let created = field(row, "created_at");
+        if created.len() >= 10 {
+            *posts_by_date.entry(created[..10].to_string()).or_insert(0) += 1;
+        }
+    }
+
+    // AI usage per day + per feature over the selected range.
+    let mut ai_by_date: HashMap<String, i64> = HashMap::new();
+    let mut feature_totals: HashMap<String, i64> = HashMap::new();
+    let mut ai_denials_range = 0i64;
+    for offset in 0..range_days {
+        let date = (now.date_naive() - Duration::days(offset))
+            .format("%Y-%m-%d")
+            .to_string();
+        if let Ok(rows) = store
+            .query(&entity_partition("ai_stats_day", "DAY", &date))
+            .await
+        {
+            for row in &rows {
+                let key = field(row, "key");
+                let used = num(row, "used");
+                match key {
+                    "total" => {
+                        ai_by_date.insert(date.clone(), used);
+                    }
+                    "denied" => ai_denials_range += used,
+                    "" => {}
+                    other => *feature_totals.entry(other.to_string()).or_insert(0) += used,
+                }
+            }
+        }
+    }
+
+    let activity: Vec<Value> = (0..range_days)
+        .map(|i| {
+            let date = (now.date_naive() - Duration::days(range_days - 1 - i))
+                .format("%Y-%m-%d")
+                .to_string();
+            json!({
+                "date": date,
+                "signups": signups_by_date.get(&date).copied().unwrap_or(0),
+                "active": active_by_date.get(&date).copied().unwrap_or(0),
+                "ai": ai_by_date.get(&date).copied().unwrap_or(0),
+                "posts": posts_by_date.get(&date).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+
+    // Retention: share of a signup cohort active again in a later window
+    // (days 6–13 after signup ≈ week-1 return; days 27–34 ≈ week-5 return).
+    let retention_for =
+        |users: &[(chrono::NaiveDate, HashSet<String>)], start: i64, end: i64| -> Value {
+            let mut eligible = 0i64;
+            let mut retained = 0i64;
+            for (created_date, dates) in users {
+                let signup_age = (now.date_naive() - *created_date).num_days();
+                if signup_age < end {
+                    continue;
+                }
+                eligible += 1;
+                let returned = dates.iter().any(|date| {
+                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                        .map(|day| {
+                            let age = (day - *created_date).num_days();
+                            (start..=end).contains(&age)
+                        })
+                        .unwrap_or(false)
+                });
+                if returned {
+                    retained += 1;
+                }
+            }
+            json!({
+                "eligible": eligible,
+                "retained": retained,
+                "rate": if eligible > 0 {
+                    serde_json::json!((retained as f64 / eligible as f64 * 1000.0).round() / 10.0)
+                } else {
+                    Value::Null
+                },
+            })
+        };
+    let retention_week1 = retention_for(&user_activity, 6, 13);
+    let retention_week5 = retention_for(&user_activity, 27, 34);
+
+    // Signup-week cohorts for the retention heatmap.
+    let mut by_week: HashMap<String, Vec<(chrono::NaiveDate, HashSet<String>)>> = HashMap::new();
+    for (created_date, dates) in &user_activity {
+        let monday =
+            *created_date - Duration::days(created_date.weekday().num_days_from_monday() as i64);
+        by_week
+            .entry(monday.format("%Y-%m-%d").to_string())
+            .or_default()
+            .push((*created_date, dates.clone()));
+    }
+    let mut cohort_keys: Vec<String> = by_week.keys().cloned().collect();
+    cohort_keys.sort_by(|a, b| b.cmp(a));
+    let cohorts: Vec<Value> = cohort_keys
+        .iter()
+        .take(12)
+        .map(|key| {
+            let group = &by_week[key];
+            json!({
+                "weekStart": key,
+                "signups": group.len(),
+                "week1": retention_for(group, 6, 13),
+                "week5": retention_for(group, 27, 34),
+            })
+        })
+        .collect();
+
+    // Deltas vs the previous equal-length window.
+    let change_pct = |current: i64, previous: i64| -> Value {
+        if previous <= 0 {
+            Value::Null
+        } else {
+            serde_json::json!(
+                ((current - previous) as f64 / previous as f64 * 1000.0).round() / 10.0
+            )
+        }
+    };
+    let signup_current = real
+        .iter()
+        .filter(|u| in_window(&u.created_at, range_days))
+        .count() as i64;
+    let signup_previous = real
+        .iter()
+        .filter(|u| {
+            crate::db::parse_timestamp(&u.created_at).is_some_and(|when| {
+                when > now - Duration::days(range_days * 2)
+                    && when <= now - Duration::days(range_days)
+            })
+        })
+        .count() as i64;
+    let window_bounds = |end_offset: i64| -> (String, String) {
+        let end = now.date_naive() - Duration::days(end_offset);
+        let start = end - Duration::days(range_days - 1);
+        (
+            start.format("%Y-%m-%d").to_string(),
+            end.format("%Y-%m-%d").to_string(),
+        )
+    };
+    let active_in = |start: &str, end: &str| -> i64 {
+        user_activity
+            .iter()
+            .filter(|(_, dates)| {
+                dates
+                    .iter()
+                    .any(|d| d.as_str() >= start && d.as_str() <= end)
+            })
+            .count() as i64
+    };
+    let (cur_start, cur_end) = window_bounds(0);
+    let (prev_start, prev_end) = window_bounds(range_days);
+    let active_current = active_in(&cur_start, &cur_end);
+    let active_previous = active_in(&prev_start, &prev_end);
+
+    let plan_count = |tier: &str| plan_counts.get(tier).copied().unwrap_or(0);
+    let mrr = plan_count("pro") * 99 + plan_count("premium") * 299 + plan_count("unlimited") * 999;
+
+    // All-users AI actions this month (budget headroom) + estimated cost.
+    let mut actions_all = ai_actions_month;
+    for user in users.iter().filter(|u| !u.is_real()) {
+        if let Ok(rows) = store.query(&user_partition("ai_quota_v2", &user.sub)).await {
+            for row in &rows {
+                if field(row, "bucket") == month_bucket {
+                    actions_all += num(row, "used");
+                }
+            }
+        }
+    }
+    let unit_cost = state.config.ai_cost_per_action_inr;
+    let estimated_cost = (actions_all as f64 * unit_cost * 100.0).round() / 100.0;
+    let cost_per_user = if real.is_empty() {
+        0.0
+    } else {
+        (estimated_cost / real.len() as f64 * 100.0).round() / 100.0
+    };
+    let budget_used_pct = if state.config.global_ai_budget_month > 0 {
+        (actions_all as f64 / state.config.global_ai_budget_month as f64 * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let mut ai_by_feature: Vec<Value> = feature_totals
+        .into_iter()
+        .map(|(feature, total)| json!({ "feature": feature, "total": total }))
+        .collect();
+    ai_by_feature.sort_by(|a, b| {
+        b.get("total")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .cmp(&a.get("total").and_then(Value::as_i64).unwrap_or(0))
+    });
 
     Ok(Json(json!({
         "isAdmin": admin,
@@ -273,10 +520,45 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiR
         "active7d": active_7d,
         "active30d": active_30d,
         "totalPosts": total_posts,
+        "openReports": open_reports,
         "aiActionsMonth": ai_actions_month,
         "retentionWeek1": retention_week1,
         "retentionWeek5": retention_week5,
         "activity": activity,
+        "rangeDays": range_days,
+        "deltas": {
+            "signups": {
+                "current": signup_current,
+                "previous": signup_previous,
+                "changePct": change_pct(signup_current, signup_previous),
+            },
+            "active": {
+                "current": active_current,
+                "previous": active_previous,
+                "changePct": change_pct(active_current, active_previous),
+            },
+        },
+        "planCounts": {
+            "free": plan_count("free"),
+            "pro": plan_count("pro"),
+            "premium": plan_count("premium"),
+            "unlimited": plan_count("unlimited"),
+        },
+        "mrr": mrr,
+        "funnel": {
+            "signedUp": real.len(),
+            "profileComplete": funnel_profile,
+            "firstWorkout": funnel_workout,
+            "firstChat": funnel_chat,
+            "retained7": retention_week1.get("retained").cloned().unwrap_or(json!(0)),
+        },
+        "cohorts": cohorts,
+        "aiByFeature": ai_by_feature,
+        "aiDenialsRange": ai_denials_range,
+        "estimatedAiCostMonth": estimated_cost,
+        "costPerUserInr": cost_per_user,
+        "budgetUsedPct": budget_used_pct,
+        "unitCostInr": unit_cost,
     })))
 }
 
@@ -284,9 +566,20 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiR
 pub struct AdminUsersQuery {
     pub q: Option<String>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub sort: Option<String>,
+    pub plan: Option<String>,
+    pub kind: Option<String>,
 }
 
-/// GET /v1/admin/users — owner-only user list (search + plan + activity).
+struct UserSummary {
+    user: AdminUser,
+    tier: String,
+    post_count: usize,
+    last_active: Option<String>,
+}
+
+/// GET /v1/admin/users — owner-only user list (search/filter/sort/paginate).
 pub async fn users(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -296,7 +589,11 @@ pub async fn users(
     require_admin(&state, &auth_user)?;
     let store = &state.dynamo;
     let needle = query.q.unwrap_or_default().to_lowercase();
-    let limit = query.limit.unwrap_or(100).clamp(1, 200) as usize;
+    let limit = query.limit.unwrap_or(20).clamp(1, 200) as usize;
+    let offset = query.offset.unwrap_or(0).max(0) as usize;
+    let sort = query.sort.unwrap_or_default().to_lowercase();
+    let plan_filter = query.plan.unwrap_or_default().to_lowercase();
+    let kind_filter = query.kind.unwrap_or_default().to_lowercase();
 
     let mut users = all_users(store).await?;
     users.retain(|u| {
@@ -304,13 +601,24 @@ pub async fn users(
             || u.name.to_lowercase().contains(&needle)
             || u.email.to_lowercase().contains(&needle)
     });
-    users.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
-    let mut out = Vec::new();
-    for user in users.iter().take(limit) {
+    let mut summaries: Vec<UserSummary> = Vec::new();
+    for user in users {
+        let kind_ok = match kind_filter.as_str() {
+            "real" => user.is_real(),
+            "team" => user.kind != "real" && !user.is_test(),
+            "test" => user.is_test(),
+            _ => true,
+        };
+        if !kind_ok {
+            continue;
+        }
         let tier = quota::tier_for_user(store, &user.sub)
             .await
             .unwrap_or_else(|_| "free".to_string());
+        if !plan_filter.is_empty() && plan_filter != "all" && tier != plan_filter {
+            continue;
+        }
         let post_count = store
             .query(&user_partition("community_posts", &user.sub))
             .await
@@ -321,19 +629,700 @@ pub async fn users(
             })
             .unwrap_or(0);
         let last_active = log_dates(store, &user.id).await.into_iter().max();
-        out.push(json!({
-            "id": user.id,
-            "sub": user.sub,
-            "email": user.email,
-            "name": user.name,
-            "createdAt": user.created_at,
-            "accountKind": user.kind,
-            "plan": tier,
-            "postCount": post_count,
-            "lastActive": last_active,
-        }));
+        summaries.push(UserSummary {
+            user,
+            tier,
+            post_count,
+            last_active,
+        });
     }
-    Ok(Json(json!({ "users": out })))
+
+    match sort.as_str() {
+        "name" => summaries.sort_by_cached_key(|a| a.user.name.to_lowercase()),
+        "posts" => summaries.sort_by_key(|a| std::cmp::Reverse(a.post_count)),
+        "lastActive" => summaries.sort_by(|a, b| {
+            b.last_active
+                .cmp(&a.last_active)
+                .then_with(|| b.user.created_at.cmp(&a.user.created_at))
+        }),
+        _ => summaries.sort_by(|a, b| b.user.created_at.cmp(&a.user.created_at)),
+    }
+
+    let total = summaries.len();
+    let out: Vec<Value> = summaries
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|s| {
+            json!({
+                "id": s.user.id,
+                "sub": s.user.sub,
+                "email": s.user.email,
+                "name": s.user.name,
+                "createdAt": s.user.created_at,
+                "accountKind": s.user.kind,
+                "plan": s.tier,
+                "postCount": s.post_count,
+                "lastActive": s.last_active,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "users": out, "total": total })))
+}
+
+async fn load_target(store: &DynamoStore, id: &str) -> Result<AdminUser, ApiError> {
+    all_users(store)
+        .await?
+        .into_iter()
+        .find(|u| u.id == id || u.sub == id)
+        .ok_or(ApiError::NotFound)
+}
+
+async fn user_row(store: &DynamoStore, internal_id: &str) -> Option<DynamoRow> {
+    store
+        .get(
+            &table_partition("users"),
+            &DynamoStore::key_for_id(internal_id),
+        )
+        .await
+        .ok()
+        .flatten()
+}
+
+/// GET /v1/admin/users/{id} — owner-only single-user detail.
+pub async fn user_detail(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    let tier = quota::tier_for_user(store, &target.sub)
+        .await
+        .unwrap_or_else(|_| "free".to_string());
+    let profile = dynamo_user::find_profile(store, &target.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|(row, _)| row.to_json());
+    let subscription = store
+        .query(&user_partition("subscriptions", &target.id))
+        .await
+        .map(|rows| {
+            rows.iter()
+                .max_by_key(|r| field(r, "updated_at").to_string())
+                .map(|r| {
+                    json!({
+                        "tier": field(r, "tier"),
+                        "status": field(r, "status"),
+                        "currentPeriodEnd": field(r, "current_period_end"),
+                        "paymentMethod": field(r, "payment_method"),
+                    })
+                })
+        })
+        .ok()
+        .flatten();
+    let quota_result = quota::peek_dynamo(store, &target.sub, &tier).await.ok();
+    let post_rows = store
+        .query(&user_partition("community_posts", &target.sub))
+        .await
+        .unwrap_or_default();
+    let post_count = post_rows
+        .iter()
+        .filter(|r| r.payload.get("parent_id").is_none_or(Value::is_null))
+        .count();
+    let comment_count = post_rows.len().saturating_sub(post_count);
+    let mut recent: Vec<&DynamoRow> = post_rows
+        .iter()
+        .filter(|r| r.payload.get("parent_id").is_none_or(Value::is_null))
+        .collect();
+    recent.sort_by(|a, b| field(b, "created_at").cmp(field(a, "created_at")));
+    let recent_posts: Vec<Value> = recent
+        .iter()
+        .take(5)
+        .map(|row| {
+            let body: Value =
+                serde_json::from_str(field(row, "body")).unwrap_or(Value::Null);
+            json!({
+                "id": field(row, "id"),
+                "created_at": field(row, "created_at"),
+                "community_id": row.payload.get("community_id"),
+                "text": body.get("text").and_then(Value::as_str).unwrap_or("").chars().take(160).collect::<String>(),
+            })
+        })
+        .collect();
+    let logs = log_rows(store, &target.id).await;
+    let workout_days_30 = logs
+        .iter()
+        .filter(|(date, done)| {
+            *done
+                && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                    .map(|day| (Utc::now().date_naive() - day).num_days() < 30)
+                    .unwrap_or(false)
+        })
+        .count();
+    let banned = user_row(store, &target.id)
+        .await
+        .and_then(|row| row.payload.get("banned").and_then(Value::as_bool))
+        .unwrap_or(false);
+
+    let mut value = json!({
+        "user": {
+            "id": target.id,
+            "sub": target.sub,
+            "email": target.email,
+            "name": target.name,
+            "createdAt": target.created_at,
+            "accountKind": target.kind,
+            "banned": banned,
+            "plan": tier,
+        },
+        "profile": profile,
+        "subscription": subscription,
+        "quota": quota_result
+            .as_ref()
+            .map(|q| json!({ "used": q.used, "limit": q.limit, "windows": q.windows })),
+        "postCount": post_count,
+        "commentCount": comment_count,
+        "workoutDays30": workout_days_30,
+        "lastActive": logs.iter().map(|(d, _)| d.clone()).max(),
+        "recentPosts": recent_posts,
+    });
+    media::sign_response(&mut value, &state.config);
+    Ok(Json(value))
+}
+
+async fn set_banned(
+    store: &DynamoStore,
+    target: &AdminUser,
+    banned: bool,
+    reason: &str,
+) -> Result<(), ApiError> {
+    let pk = table_partition("users");
+    let row = user_row(store, &target.id)
+        .await
+        .ok_or(ApiError::NotFound)?;
+    let mut updated = row.payload.clone();
+    updated["banned"] = json!(banned);
+    if banned {
+        updated["banned_reason"] = json!(reason);
+        updated["banned_at"] = json!(crate::db::now_text());
+    }
+    store
+        .put(&pk, &row.key, &updated, Some(&row.raw_payload))
+        .await
+        .map_err(|_| internal_error())
+}
+
+/// POST /v1/admin/users/{id}/ban — owner-only platform ban.
+pub async fn ban_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let reason = parsed
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(200)
+        .collect::<String>();
+    set_banned(store, &target, true, &reason).await?;
+    audit(
+        store,
+        &auth_user.user_id,
+        "ban_user",
+        &target.id,
+        json!({ "reason": reason }),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "banned": true })))
+}
+
+/// POST /v1/admin/users/{id}/unban — owner-only.
+pub async fn unban_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    set_banned(store, &target, false, "").await?;
+    audit(
+        store,
+        &auth_user.user_id,
+        "unban_user",
+        &target.id,
+        json!({}),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "banned": false })))
+}
+
+/// POST /v1/admin/users/{id}/reset-quota — clear all quota windows.
+pub async fn reset_quota(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    delete_all(store, &user_partition("ai_quota_v2", &target.sub)).await;
+    audit(
+        store,
+        &auth_user.user_id,
+        "reset_quota",
+        &target.id,
+        json!({}),
+    )
+    .await;
+    let tier = quota::tier_for_user(store, &target.sub)
+        .await
+        .unwrap_or_else(|_| "free".to_string());
+    let result = quota::peek_dynamo(store, &target.sub, &tier)
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(Json(
+        serde_json::to_value(&result).unwrap_or_else(|_| json!({})),
+    ))
+}
+
+/// POST /v1/admin/users/{id}/grant-quota {amount} — reduce current usage.
+pub async fn grant_quota(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let amount = parsed
+        .get("amount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .clamp(1, 10_000);
+    let pk = user_partition("ai_quota_v2", &target.sub);
+    if let Ok(rows) = store.query(&pk).await {
+        for row in &rows {
+            let mut updated = row.payload.clone();
+            let used = updated.get("used").and_then(Value::as_i64).unwrap_or(0);
+            updated["used"] = json!((used - amount).max(0));
+            let _ = store
+                .put(&pk, &row.key, &updated, Some(&row.raw_payload))
+                .await;
+        }
+    }
+    audit(
+        store,
+        &auth_user.user_id,
+        "grant_quota",
+        &target.id,
+        json!({ "amount": amount }),
+    )
+    .await;
+    let tier = quota::tier_for_user(store, &target.sub)
+        .await
+        .unwrap_or_else(|_| "free".to_string());
+    let result = quota::peek_dynamo(store, &target.sub, &tier)
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(Json(
+        serde_json::to_value(&result).unwrap_or_else(|_| json!({})),
+    ))
+}
+
+/// POST /v1/admin/users/{id}/comp-plan {tier, days?} — manual plan grant.
+pub async fn comp_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let tier = parsed
+        .get("tier")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !["pro", "premium", "unlimited"].contains(&tier.as_str()) {
+        return Err(ApiError::BadRequest("invalid tier".into()));
+    }
+    let days = parsed
+        .get("days")
+        .and_then(Value::as_i64)
+        .unwrap_or(30)
+        .clamp(1, 365);
+    let pk = user_partition("subscriptions", &target.id);
+    let existing = store
+        .query(&pk)
+        .await
+        .map_err(|_| internal_error())?
+        .into_iter()
+        .max_by_key(|r| field(r, "updated_at").to_string());
+    let now = Utc::now();
+    let sub_id = existing
+        .as_ref()
+        .and_then(|r| {
+            r.payload
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| format!("subscription:{}", target.id));
+    let created_at = existing
+        .as_ref()
+        .and_then(|r| r.payload.get("created_at").cloned())
+        .unwrap_or_else(|| json!(crate::db::now_text()));
+    let payload = json!({
+        "id": sub_id,
+        "user_id": target.id,
+        "polar_sub_id": "",
+        "polar_product_id": "",
+        "polar_price_id": "",
+        "tier": tier,
+        "status": "active",
+        "current_period_start": now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        "current_period_end": (now + Duration::days(days)).format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        "cancel_at_period_end": 0,
+        "payment_method": "admin_comp",
+        "created_at": created_at,
+        "updated_at": crate::db::now_text(),
+    });
+    let key = existing
+        .as_ref()
+        .map(|r| r.key.clone())
+        .unwrap_or_else(|| DynamoStore::key_for_id(&sub_id));
+    store
+        .put(
+            &pk,
+            &key,
+            &payload,
+            existing.as_ref().map(|r| r.raw_payload.as_str()),
+        )
+        .await
+        .map_err(|_| internal_error())?;
+    audit(
+        store,
+        &auth_user.user_id,
+        "comp_plan",
+        &target.id,
+        json!({ "tier": tier, "days": days }),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "tier": tier, "days": days })))
+}
+
+async fn payloads_of(store: &DynamoStore, pk: &str) -> Vec<Value> {
+    store
+        .query(pk)
+        .await
+        .map(|rows| {
+            rows.iter()
+                .map(|r| r.payload.clone())
+                .collect::<Vec<Value>>()
+        })
+        .unwrap_or_default()
+}
+
+/// GET /v1/admin/users/{id}/export — full data export for one user.
+pub async fn export_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    let logs = payloads_of(store, &user_partition("daily_logs", &target.id)).await;
+    let posts = payloads_of(store, &user_partition("community_posts", &target.sub)).await;
+    let subscriptions = payloads_of(store, &user_partition("subscriptions", &target.id)).await;
+    let quota_rows = payloads_of(store, &user_partition("ai_quota_v2", &target.sub)).await;
+    let profile = dynamo_user::find_profile(store, &target.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|(row, _)| row.to_json());
+    audit(
+        store,
+        &auth_user.user_id,
+        "export_user_data",
+        &target.id,
+        json!({}),
+    )
+    .await;
+    Ok(Json(json!({
+        "exportedAt": crate::db::now_text(),
+        "user": {
+            "id": target.id, "sub": target.sub, "email": target.email,
+            "name": target.name, "createdAt": target.created_at, "accountKind": target.kind,
+        },
+        "profile": profile,
+        "logs": logs,
+        "posts": posts,
+        "subscriptions": subscriptions,
+        "quotaCounters": quota_rows,
+    })))
+}
+
+async fn purge_community(store: &DynamoStore, community: &DynamoRow) {
+    let slug = field(community, "id").to_string();
+    if let Ok(posts) = store
+        .query(&entity_partition("community_posts", "COMMUNITY", &slug))
+        .await
+    {
+        for post in &posts {
+            let _ = community_dynamo::delete_post_tree(store, post).await;
+        }
+    }
+    delete_all(
+        store,
+        &entity_partition("community_members", "COMMUNITY", &slug),
+    )
+    .await;
+    delete_row(store, &table_partition("communities"), community).await;
+}
+
+/// DELETE /v1/admin/users/{id} — permanently delete one account + its data.
+pub async fn delete_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let target = load_target(store, &id).await?;
+    if target.sub == auth_user.user_id {
+        return Err(ApiError::BadRequest(
+            "cannot delete your own account".into(),
+        ));
+    }
+    if let Ok(communities) = store.query(&table_partition("communities")).await {
+        for community in &communities {
+            if field(community, "creator_id") == target.sub {
+                purge_community(store, community).await;
+            }
+        }
+    }
+    purge_user_data(store, &target).await;
+    audit(
+        store,
+        &auth_user.user_id,
+        "delete_user",
+        &target.id,
+        json!({ "email": target.email }),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// POST /v1/admin/users/{id}/preview — audit-logged read-only preview start.
+pub async fn preview_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let target = load_target(&state.dynamo, &id).await?;
+    audit(
+        &state.dynamo,
+        &auth_user.user_id,
+        "preview_user",
+        &target.id,
+        json!({}),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// GET /v1/admin/audit — owner-only recent admin actions.
+pub async fn audit_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdminUsersQuery>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 200) as usize;
+    let mut rows = state
+        .dynamo
+        .query(&table_partition("admin_audit"))
+        .await
+        .map_err(|_| internal_error())?;
+    rows.sort_by(|a, b| field(b, "created_at").cmp(field(a, "created_at")));
+    let out: Vec<Value> = rows
+        .iter()
+        .take(limit)
+        .map(|row| {
+            json!({
+                "id": field(row, "id"),
+                "adminSub": field(row, "admin_sub"),
+                "action": field(row, "action"),
+                "target": field(row, "target"),
+                "details": row.payload.get("details"),
+                "createdAt": field(row, "created_at"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "audit": out })))
+}
+
+fn broadcast_row_json(row: &DynamoRow) -> Value {
+    json!({
+        "id": field(row, "id"),
+        "text": field(row, "text"),
+        "active": row.payload.get("active").and_then(Value::as_bool).unwrap_or(false),
+        "createdAt": field(row, "created_at"),
+        "expiresAt": num(row, "expires_at"),
+    })
+}
+
+/// POST /v1/admin/broadcasts — owner-only announcement to signed-in users.
+pub async fn create_broadcast(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let text = parsed
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(280)
+        .collect::<String>();
+    if text.is_empty() {
+        return Err(ApiError::BadRequest("text is required".into()));
+    }
+    let hours = parsed
+        .get("expiresInHours")
+        .and_then(Value::as_i64)
+        .unwrap_or(24 * 7)
+        .clamp(1, 24 * 30);
+    let id = Uuid::new_v4().to_string();
+    let payload = json!({
+        "id": id,
+        "text": text,
+        "active": true,
+        "created_at": crate::db::now_text(),
+        "expires_at": Utc::now().timestamp() + hours * 3600,
+    });
+    store
+        .put(
+            &table_partition("admin_broadcasts"),
+            &DynamoStore::key_for_id(&id),
+            &payload,
+            None,
+        )
+        .await
+        .map_err(|_| internal_error())?;
+    audit(
+        store,
+        &auth_user.user_id,
+        "create_broadcast",
+        &id,
+        json!({ "text": text }),
+    )
+    .await;
+    Ok(Json(json!({ "broadcast": broadcast_row_json(&DynamoRow {
+        key: DynamoStore::key_for_id(&id),
+        payload,
+        raw_payload: String::new(),
+    }) })))
+}
+
+/// GET /v1/admin/broadcasts — owner-only recent broadcasts.
+pub async fn list_broadcasts(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let mut rows = state
+        .dynamo
+        .query(&table_partition("admin_broadcasts"))
+        .await
+        .map_err(|_| internal_error())?;
+    rows.sort_by(|a, b| field(b, "created_at").cmp(field(a, "created_at")));
+    let out: Vec<Value> = rows.iter().take(10).map(broadcast_row_json).collect();
+    Ok(Json(json!({ "broadcasts": out })))
+}
+
+/// POST /v1/admin/broadcasts/{id}/cancel — owner-only.
+pub async fn cancel_broadcast(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let store = &state.dynamo;
+    let pk = table_partition("admin_broadcasts");
+    let row = store
+        .get(&pk, &DynamoStore::key_for_id(&id))
+        .await
+        .map_err(|_| internal_error())?
+        .ok_or(ApiError::NotFound)?;
+    let mut updated = row.payload.clone();
+    updated["active"] = json!(false);
+    store
+        .put(&pk, &row.key, &updated, Some(&row.raw_payload))
+        .await
+        .map_err(|_| internal_error())?;
+    audit(
+        store,
+        &auth_user.user_id,
+        "cancel_broadcast",
+        &id,
+        json!({}),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// GET /v1/broadcasts/latest — newest active, unexpired broadcast (any user).
+pub async fn latest_broadcast(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let _auth_user = auth::require_user(&headers, &state.config)?;
+    let store = &state.dynamo;
+    let mut rows = store
+        .query(&table_partition("admin_broadcasts"))
+        .await
+        .map_err(|_| internal_error())?;
+    let now = Utc::now().timestamp();
+    rows.retain(|row| {
+        row.payload.get("active").and_then(Value::as_bool) == Some(true)
+            && num(row, "expires_at") > now
+    });
+    rows.sort_by(|a, b| field(b, "created_at").cmp(field(a, "created_at")));
+    let broadcast = rows.first().map(broadcast_row_json);
+    Ok(Json(json!({ "broadcast": broadcast })))
 }
 
 async fn delete_row(store: &DynamoStore, pk: &str, row: &DynamoRow) {
@@ -359,6 +1348,163 @@ async fn delete_key(store: &DynamoStore, pk: &str, sk: &str) {
     if let Ok(Some(row)) = store.get(pk, sk).await {
         delete_row(store, pk, &row).await;
     }
+}
+
+async fn purge_user_data(store: &DynamoStore, target: &AdminUser) {
+    let sub = target.sub.clone();
+    let internal = target.id.clone();
+
+    // Posts (top-level trees first, then any leftover replies).
+    if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
+        let tops: Vec<DynamoRow> = rows
+            .iter()
+            .filter(|r| r.payload.get("parent_id").is_none_or(Value::is_null))
+            .cloned()
+            .collect();
+        for row in &tops {
+            let _ = community_dynamo::delete_post_tree(store, row).await;
+        }
+    }
+    if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
+        for row in &rows {
+            let _ = community_dynamo::delete_post_tree(store, row).await;
+        }
+    }
+
+    // Votes + legacy likes (main rows and by-user mirrors).
+    for (by_user_table, main_table) in [
+        ("community_votes_by_user", "community_votes"),
+        ("community_likes_by_user", "community_likes"),
+    ] {
+        let pk = user_partition(by_user_table, &sub);
+        if let Ok(rows) = store.query(&pk).await {
+            for row in &rows {
+                let post_id = field(row, "post_id").to_string();
+                delete_row(store, &pk, row).await;
+                if !post_id.is_empty() {
+                    let main_pk = entity_partition(main_table, "POST", &post_id);
+                    delete_key(store, &main_pk, &DynamoStore::key_for_pair(&post_id, &sub)).await;
+                }
+            }
+        }
+    }
+
+    // Poll votes left on other people's posts.
+    if let Ok(feed) = store.query(&table_partition("community_posts")).await {
+        for post in &feed {
+            let post_id = field(post, "id").to_string();
+            if post_id.is_empty() {
+                continue;
+            }
+            let pk = entity_partition("community_poll_votes", "POST", &post_id);
+            if let Ok(rows) = store.query(&pk).await {
+                for row in &rows {
+                    if field(row, "user_id") == sub {
+                        delete_row(store, &pk, row).await;
+                    }
+                }
+            }
+        }
+    }
+
+    // Follows both directions.
+    let follows_pk = user_partition("community_follows", &sub);
+    if let Ok(rows) = store.query(&follows_pk).await {
+        for row in &rows {
+            let followee = field(row, "followee_id").to_string();
+            delete_row(store, &follows_pk, row).await;
+            if !followee.is_empty() {
+                delete_key(
+                    store,
+                    &user_partition("community_followers", &followee),
+                    &DynamoStore::key_for_pair(&sub, &followee),
+                )
+                .await;
+            }
+        }
+    }
+    let followers_pk = user_partition("community_followers", &sub);
+    if let Ok(rows) = store.query(&followers_pk).await {
+        for row in &rows {
+            let follower = field(row, "follower_id").to_string();
+            delete_row(store, &followers_pk, row).await;
+            if !follower.is_empty() {
+                delete_key(
+                    store,
+                    &user_partition("community_follows", &follower),
+                    &DynamoStore::key_for_pair(&follower, &sub),
+                )
+                .await;
+            }
+        }
+    }
+
+    // Blocks both directions.
+    let blocks_pk = user_partition("community_blocks", &sub);
+    if let Ok(rows) = store.query(&blocks_pk).await {
+        for row in &rows {
+            let blocked = field(row, "blocked_id").to_string();
+            delete_row(store, &blocks_pk, row).await;
+            if !blocked.is_empty() {
+                delete_key(
+                    store,
+                    &entity_partition("community_blocks", "TARGET", &blocked),
+                    &DynamoStore::key_for_pair(&sub, &blocked),
+                )
+                .await;
+            }
+        }
+    }
+    let blocks_target_pk = entity_partition("community_blocks", "TARGET", &sub);
+    if let Ok(rows) = store.query(&blocks_target_pk).await {
+        for row in &rows {
+            let blocker = field(row, "blocker_id").to_string();
+            delete_row(store, &blocks_target_pk, row).await;
+            if !blocker.is_empty() {
+                delete_key(
+                    store,
+                    &user_partition("community_blocks", &blocker),
+                    &DynamoStore::key_for_pair(&blocker, &sub),
+                )
+                .await;
+            }
+        }
+    }
+
+    // Notifications, quota counters, community memberships (both mirrors).
+    delete_all(store, &user_partition("community_notifications", &sub)).await;
+    delete_all(store, &user_partition("ai_quota_v2", &sub)).await;
+    let members_pk = user_partition("community_members", &sub);
+    if let Ok(rows) = store.query(&members_pk).await {
+        for row in &rows {
+            let slug = field(row, "community_id").to_string();
+            delete_row(store, &members_pk, row).await;
+            if !slug.is_empty() {
+                delete_key(
+                    store,
+                    &entity_partition("community_members", "COMMUNITY", &slug),
+                    &DynamoStore::key_for_pair(&sub, &slug),
+                )
+                .await;
+            }
+        }
+    }
+
+    // Subscriptions, logs, profile (keyed by internal id).
+    delete_all(store, &user_partition("subscriptions", &internal)).await;
+    delete_all(store, &user_partition("daily_logs", &internal)).await;
+    delete_all(store, &user_partition("profiles", &internal)).await;
+
+    // User row + identity lookups.
+    delete_key(
+        store,
+        &table_partition("users"),
+        &DynamoStore::key_for_id(&internal),
+    )
+    .await;
+    delete_key(store, &format!("IDENTITY#SUB#{sub}"), "LOOKUP").await;
+    let email = target.email.to_lowercase();
+    delete_key(store, &format!("IDENTITY#EMAIL#{email}"), "LOOKUP").await;
 }
 
 /// POST /v1/admin/cleanup-test-data — owner-only removal of synthetic
@@ -444,161 +1590,7 @@ pub async fn cleanup_test_data(
     }
 
     for target in &targets {
-        let sub = target.sub.clone();
-        let internal = target.id.clone();
-
-        // Posts (top-level trees first, then any leftover replies).
-        if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
-            let tops: Vec<DynamoRow> = rows
-                .iter()
-                .filter(|r| r.payload.get("parent_id").is_none_or(Value::is_null))
-                .cloned()
-                .collect();
-            for row in &tops {
-                let _ = community_dynamo::delete_post_tree(store, row).await;
-            }
-        }
-        if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
-            for row in &rows {
-                let _ = community_dynamo::delete_post_tree(store, row).await;
-            }
-        }
-
-        // Votes + legacy likes (main rows and by-user mirrors).
-        for (by_user_table, main_table) in [
-            ("community_votes_by_user", "community_votes"),
-            ("community_likes_by_user", "community_likes"),
-        ] {
-            let pk = user_partition(by_user_table, &sub);
-            if let Ok(rows) = store.query(&pk).await {
-                for row in &rows {
-                    let post_id = field(row, "post_id").to_string();
-                    delete_row(store, &pk, row).await;
-                    if !post_id.is_empty() {
-                        let main_pk = entity_partition(main_table, "POST", &post_id);
-                        delete_key(store, &main_pk, &DynamoStore::key_for_pair(&post_id, &sub))
-                            .await;
-                    }
-                }
-            }
-        }
-
-        // Poll votes left on other people's posts.
-        if let Ok(feed) = store.query(&table_partition("community_posts")).await {
-            for post in &feed {
-                let post_id = field(post, "id").to_string();
-                if post_id.is_empty() {
-                    continue;
-                }
-                let pk = entity_partition("community_poll_votes", "POST", &post_id);
-                if let Ok(rows) = store.query(&pk).await {
-                    for row in &rows {
-                        if field(row, "user_id") == sub {
-                            delete_row(store, &pk, row).await;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Follows both directions.
-        let follows_pk = user_partition("community_follows", &sub);
-        if let Ok(rows) = store.query(&follows_pk).await {
-            for row in &rows {
-                let followee = field(row, "followee_id").to_string();
-                delete_row(store, &follows_pk, row).await;
-                if !followee.is_empty() {
-                    delete_key(
-                        store,
-                        &user_partition("community_followers", &followee),
-                        &DynamoStore::key_for_pair(&sub, &followee),
-                    )
-                    .await;
-                }
-            }
-        }
-        let followers_pk = user_partition("community_followers", &sub);
-        if let Ok(rows) = store.query(&followers_pk).await {
-            for row in &rows {
-                let follower = field(row, "follower_id").to_string();
-                delete_row(store, &followers_pk, row).await;
-                if !follower.is_empty() {
-                    delete_key(
-                        store,
-                        &user_partition("community_follows", &follower),
-                        &DynamoStore::key_for_pair(&follower, &sub),
-                    )
-                    .await;
-                }
-            }
-        }
-
-        // Blocks both directions.
-        let blocks_pk = user_partition("community_blocks", &sub);
-        if let Ok(rows) = store.query(&blocks_pk).await {
-            for row in &rows {
-                let blocked = field(row, "blocked_id").to_string();
-                delete_row(store, &blocks_pk, row).await;
-                if !blocked.is_empty() {
-                    delete_key(
-                        store,
-                        &entity_partition("community_blocks", "TARGET", &blocked),
-                        &DynamoStore::key_for_pair(&sub, &blocked),
-                    )
-                    .await;
-                }
-            }
-        }
-        let blocks_target_pk = entity_partition("community_blocks", "TARGET", &sub);
-        if let Ok(rows) = store.query(&blocks_target_pk).await {
-            for row in &rows {
-                let blocker = field(row, "blocker_id").to_string();
-                delete_row(store, &blocks_target_pk, row).await;
-                if !blocker.is_empty() {
-                    delete_key(
-                        store,
-                        &user_partition("community_blocks", &blocker),
-                        &DynamoStore::key_for_pair(&blocker, &sub),
-                    )
-                    .await;
-                }
-            }
-        }
-
-        // Notifications, quota counters, community memberships (both mirrors).
-        delete_all(store, &user_partition("community_notifications", &sub)).await;
-        delete_all(store, &user_partition("ai_quota_v2", &sub)).await;
-        let members_pk = user_partition("community_members", &sub);
-        if let Ok(rows) = store.query(&members_pk).await {
-            for row in &rows {
-                let slug = field(row, "community_id").to_string();
-                delete_row(store, &members_pk, row).await;
-                if !slug.is_empty() {
-                    delete_key(
-                        store,
-                        &entity_partition("community_members", "COMMUNITY", &slug),
-                        &DynamoStore::key_for_pair(&sub, &slug),
-                    )
-                    .await;
-                }
-            }
-        }
-
-        // Subscriptions, logs, profile (keyed by internal id).
-        delete_all(store, &user_partition("subscriptions", &internal)).await;
-        delete_all(store, &user_partition("daily_logs", &internal)).await;
-        delete_all(store, &user_partition("profiles", &internal)).await;
-
-        // User row + identity lookups.
-        delete_key(
-            store,
-            &table_partition("users"),
-            &DynamoStore::key_for_id(&internal),
-        )
-        .await;
-        delete_key(store, &format!("IDENTITY#SUB#{sub}"), "LOOKUP").await;
-        let email = target.email.to_lowercase();
-        delete_key(store, &format!("IDENTITY#EMAIL#{email}"), "LOOKUP").await;
+        purge_user_data(store, target).await;
     }
 
     Ok(Json(report))

@@ -23,7 +23,7 @@ use crate::dynamo::DynamoStore;
 use crate::dynamo_coach;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
-use crate::handlers::{planner, quota, vision};
+use crate::handlers::{admin, planner, quota, vision};
 use crate::memory;
 use crate::models::ProfileRow;
 
@@ -398,9 +398,10 @@ pub async fn chat(
         .await
         .unwrap_or_default();
 
+    admin::ensure_not_banned(store, &auth_user.user_id).await?;
     let (user_id, tier) = quota::user_and_tier(store, &auth_user.user_id).await?;
 
-    let quota = quota::check_and_consume_dynamo(store, &auth_user.user_id, &tier)
+    let quota = quota::check_and_consume_dynamo(store, &auth_user.user_id, &tier, "chat")
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {

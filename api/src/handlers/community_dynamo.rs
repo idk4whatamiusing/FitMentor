@@ -2021,6 +2021,12 @@ pub async fn execute(
     operation: &str,
     vars: &Value,
 ) -> Result<Value, String> {
+    if crate::handlers::admin::ensure_not_banned(store, user_id)
+        .await
+        .is_err()
+    {
+        return Err("account_suspended".into());
+    }
     match operation {
         "feed" | "myPosts" | "myLikedPosts" | "myUpvotedPosts" | "search" => {
             let mut selected = if operation == "feed" {

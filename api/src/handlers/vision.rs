@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::app::AppState;
 use crate::auth;
 use crate::error::{ApiError, ApiResult};
-use crate::handlers::{planner, quota};
+use crate::handlers::{admin, planner, quota};
 use crate::media::{self, MediaStore};
 use crate::pdf_text;
 
@@ -581,8 +581,9 @@ async fn process_review(
     user_prompt: &str,
     attachments: &[AttachmentInput],
 ) -> ApiResult {
+    admin::ensure_not_banned(&state.dynamo, auth_user_id).await?;
     let tier = user_tier(state, auth_user_id).await?;
-    let quota = quota::check_and_consume_dynamo(&state.dynamo, auth_user_id, &tier)
+    let quota = quota::check_and_consume_dynamo(&state.dynamo, auth_user_id, &tier, purpose)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     if !quota.allowed {

@@ -46,18 +46,109 @@ export async function proxyUpdateProfile(opts: {
   return body?.data ?? {};
 }
 
-export async function proxyAdminOverview(): Promise<import("@/utils/admin").AdminOverview | null> {
-  return requestOrNull("/v1/admin/overview");
+export async function proxyAdminOverview(opts?: {
+  data: { days?: number };
+}): Promise<import("@/utils/admin").AdminOverview | null> {
+  const suffix = opts?.data?.days ? `?days=${opts.data.days}` : "";
+  return requestOrNull(`/v1/admin/overview${suffix}`);
 }
 
 export async function proxyAdminUsers(opts: {
-  data: { q?: string; limit?: number };
-}): Promise<{ users: import("@/utils/admin").AdminUserRow[] } | null> {
+  data: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+    sort?: string;
+    plan?: string;
+    kind?: string;
+  };
+}): Promise<{
+  users: import("@/utils/admin").AdminUserRow[];
+  total: number;
+} | null> {
   const params = new URLSearchParams();
   if (opts.data.q) params.set("q", opts.data.q);
   if (opts.data.limit) params.set("limit", String(opts.data.limit));
+  if (opts.data.offset) params.set("offset", String(opts.data.offset));
+  if (opts.data.sort) params.set("sort", opts.data.sort);
+  if (opts.data.plan) params.set("plan", opts.data.plan);
+  if (opts.data.kind) params.set("kind", opts.data.kind);
   const suffix = params.toString() ? `?${params.toString()}` : "";
   return requestOrNull(`/v1/admin/users${suffix}`);
+}
+
+export async function proxyAdminUserDetail(opts: {
+  data: { id: string };
+}): Promise<import("@/utils/admin").AdminUserDetail | null> {
+  return requestOrNull(`/v1/admin/users/${encodeURIComponent(opts.data.id)}`);
+}
+
+export async function proxyAdminUserAction(opts: {
+  data: {
+    id: string;
+    action: "ban" | "unban" | "reset-quota" | "grant-quota" | "comp-plan" | "preview";
+    reason?: string;
+    amount?: number;
+    tier?: string;
+    days?: number;
+  };
+}): Promise<Record<string, unknown> | null> {
+  const { id, action, ...body } = opts.data;
+  return requestOrNull(`/v1/admin/users/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function proxyAdminDeleteUser(opts: {
+  data: { id: string };
+}): Promise<Record<string, unknown> | null> {
+  return requestOrNull(`/v1/admin/users/${encodeURIComponent(opts.data.id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function proxyAdminExportUser(opts: {
+  data: { id: string };
+}): Promise<Record<string, unknown> | null> {
+  return requestOrNull(`/v1/admin/users/${encodeURIComponent(opts.data.id)}/export`);
+}
+
+export async function proxyAdminBroadcasts(): Promise<{
+  broadcasts: import("@/utils/admin").AdminBroadcast[];
+} | null> {
+  return requestOrNull("/v1/admin/broadcasts");
+}
+
+export async function proxyAdminCreateBroadcast(opts: {
+  data: { text: string; expiresInHours?: number };
+}): Promise<Record<string, unknown> | null> {
+  return requestOrNull("/v1/admin/broadcasts", {
+    method: "POST",
+    body: JSON.stringify(opts.data),
+  });
+}
+
+export async function proxyAdminCancelBroadcast(opts: {
+  data: { id: string };
+}): Promise<Record<string, unknown> | null> {
+  return requestOrNull(`/v1/admin/broadcasts/${encodeURIComponent(opts.data.id)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export async function proxyLatestBroadcast(): Promise<{
+  broadcast: import("@/utils/admin").AdminBroadcast | null;
+} | null> {
+  return requestOrNull("/v1/broadcasts/latest");
+}
+
+export async function proxyAdminAudit(opts: {
+  data: { limit?: number };
+}): Promise<{ audit: import("@/utils/admin").AdminAuditRow[] } | null> {
+  const suffix = opts.data.limit ? `?limit=${opts.data.limit}` : "";
+  return requestOrNull(`/v1/admin/audit${suffix}`);
 }
 
 export async function proxyAdminCleanup(opts: {
