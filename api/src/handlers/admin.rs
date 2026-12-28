@@ -579,14 +579,16 @@ struct UserSummary {
     last_active: Option<String>,
 }
 
-/// GET /v1/admin/users — owner-only user list (search/filter/sort/paginate).
+/// GET /v1/admin/users — user list for any signed-in user (search/filter/
+/// sort/paginate). Emails and subs are stripped for non-owners; actions in
+/// the UI are owner-only and enforced by their own endpoints.
 pub async fn users(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<AdminUsersQuery>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    let admin = is_admin(&state, &auth_user);
     let store = &state.dynamo;
     let needle = query.q.unwrap_or_default().to_lowercase();
     let limit = query.limit.unwrap_or(20).clamp(1, 200) as usize;
@@ -599,7 +601,7 @@ pub async fn users(
     users.retain(|u| {
         needle.is_empty()
             || u.name.to_lowercase().contains(&needle)
-            || u.email.to_lowercase().contains(&needle)
+            || (admin && u.email.to_lowercase().contains(&needle))
     });
 
     let mut summaries: Vec<UserSummary> = Vec::new();
@@ -656,8 +658,8 @@ pub async fn users(
         .map(|s| {
             json!({
                 "id": s.user.id,
-                "sub": s.user.sub,
-                "email": s.user.email,
+                "sub": if admin { s.user.sub.clone() } else { String::new() },
+                "email": if admin { s.user.email.clone() } else { String::new() },
                 "name": s.user.name,
                 "createdAt": s.user.created_at,
                 "accountKind": s.user.kind,

@@ -170,8 +170,8 @@ function AdminPage() {
       const data = await getOverview({ data: { days } });
       setOverview(data ?? null);
       setLastUpdated(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
+      void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
       if (data?.isAdmin) {
-        void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
         const [b, a] = await Promise.all([
           getBroadcasts().catch(() => null),
           getAudit({ data: { limit: 20 } }).catch(() => null),
@@ -192,7 +192,7 @@ function AdminPage() {
   }, [rangeDays]);
 
   useEffect(() => {
-    if (overview?.isAdmin) {
+    if (overview) {
       void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -690,16 +690,16 @@ function AdminPage() {
                   <Lock className="h-4 w-4 text-muted-foreground" />
                 </span>
                 <div>
-                  <p className="text-sm font-semibold">Full analytics are owner-only</p>
+                  <p className="text-sm font-semibold">Viewing as a regular user</p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Headline numbers above are visible to signed-in users. The user list, user
-                    actions, broadcasts and cleanup controls are restricted to the owner account.
+                    You can browse users below. Emails and all actions — ban, quota changes,
+                    broadcasts, cleanup — are owner-only.
                   </p>
                 </div>
               </div>
-            ) : (
-              <>
-                <section aria-label="Users" className="mt-4 rounded-[2rem] border border-border bg-card p-5">
+            ) : null}
+
+            <section aria-label="Users" className="mt-4 rounded-[2rem] border border-border bg-card p-5">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold">Users</p>
                     <span className="text-xs text-muted-foreground">{usersTotal} total</span>
@@ -717,7 +717,7 @@ function AdminPage() {
                         <input
                           value={searchInput}
                           onChange={(e) => setSearchInput(e.target.value)}
-                          placeholder="Search name or email…"
+                          placeholder={overview.isAdmin ? "Search name or email…" : "Search by name…"}
                           className="h-9 w-40 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
                         />
                       </div>
@@ -784,8 +784,13 @@ function AdminPage() {
                           <button
                             key={user.id}
                             type="button"
-                            onClick={() => setSelectedId(user.id)}
-                            className="flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-secondary/60"
+                            onClick={() => {
+                              if (overview.isAdmin) setSelectedId(user.id);
+                            }}
+                            className={cn(
+                              "flex w-full items-center gap-3 py-3 text-left transition-colors",
+                              overview.isAdmin && "hover:bg-secondary/60",
+                            )}
                           >
                             <Avatar name={user.name} className="h-9 w-9" textClassName="text-[10px]" />
                             <span className="min-w-0 flex-1">
@@ -797,7 +802,9 @@ function AdminPage() {
                                   </span>
                                 ) : null}
                               </span>
-                              <span className="block truncate text-xs text-muted-foreground">{user.email}</span>
+                              <span className="block truncate text-xs text-muted-foreground">
+                                {overview.isAdmin ? user.email : "Signed-in user"}
+                              </span>
                             </span>
                             <span className="hidden text-right text-xs text-muted-foreground md:block">
                               <span className="block">Joined {fmtDate(user.createdAt)}</span>
@@ -841,6 +848,8 @@ function AdminPage() {
                   )}
                 </section>
 
+                {overview.isAdmin ? (
+                  <>
                 <div className="mt-4 grid gap-4 lg:grid-cols-2">
                   <section aria-label="Broadcasts" className="rounded-[2rem] border border-border bg-card p-5">
                     <p className="flex items-center gap-2 text-sm font-semibold">
@@ -967,8 +976,8 @@ function AdminPage() {
                     </button>
                   </div>
                 </section>
-              </>
-            )}
+                  </>
+                ) : null}
           </>
         )}
       </div>
