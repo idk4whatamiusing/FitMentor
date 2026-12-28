@@ -81,6 +81,8 @@ export interface AdminUserRow {
   plan: string;
   postCount: number;
   lastActive: string | null;
+  banned: boolean;
+  blockedByMe: boolean;
 }
 
 export interface AdminUserDetail {

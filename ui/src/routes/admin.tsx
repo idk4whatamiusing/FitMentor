@@ -164,6 +164,35 @@ function AdminPage() {
     }
   };
 
+  const reloadUsers = () =>
+    void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
+
+  const toggleBanRow = async (user: AdminUserRow) => {
+    try {
+      const res: any = await userAction({
+        data: { id: user.id, action: user.banned ? "unban" : "ban" },
+      });
+      if (res?.error) throw new Error("action failed");
+      toast.success(user.banned ? `Unbanned ${user.name}` : `Banned ${user.name}`);
+      reloadUsers();
+    } catch {
+      toast.error("Action failed");
+    }
+  };
+
+  const togglePersonalBlock = async (user: AdminUserRow) => {
+    if (!user.sub) return;
+    try {
+      const { community } = await import("@/utils/community");
+      if (user.blockedByMe) await community.unblockUser(user.sub);
+      else await community.blockUser(user.sub);
+      toast.success(user.blockedByMe ? `Unblocked ${user.name}` : `Blocked ${user.name}`);
+      reloadUsers();
+    } catch {
+      toast.error("Could not update block");
+    }
+  };
+
   const loadOverview = async (days: number) => {
     setLoading(true);
     try {
@@ -692,8 +721,8 @@ function AdminPage() {
                 <div>
                   <p className="text-sm font-semibold">Viewing as a regular user</p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    You can browse users below. Emails and all actions — ban, quota changes,
-                    broadcasts, cleanup — are owner-only.
+                    You can browse users and Block/Unblock them for your own view below. Emails,
+                    Ban, quota changes, broadcasts and cleanup are owner-only.
                   </p>
                 </div>
               </div>
@@ -815,7 +844,40 @@ function AdminPage() {
                             <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
                               {getPlanName(user.plan as PlanTier)}
                             </span>
-                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            {overview.isAdmin ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void toggleBanRow(user);
+                                }}
+                                className={
+                                  user.banned
+                                    ? "shrink-0 rounded-full border border-border px-2.5 py-1 text-[10px] font-semibold text-muted-foreground"
+                                    : "shrink-0 rounded-full bg-destructive px-2.5 py-1 text-[10px] font-semibold text-white"
+                                }
+                              >
+                                {user.banned ? "Unban" : "Ban"}
+                              </button>
+                            ) : user.sub ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void togglePersonalBlock(user);
+                                }}
+                                className={
+                                  user.blockedByMe
+                                    ? "shrink-0 rounded-full border border-border px-2.5 py-1 text-[10px] font-semibold text-muted-foreground"
+                                    : "shrink-0 rounded-full border border-orange px-2.5 py-1 text-[10px] font-semibold text-orange"
+                                }
+                              >
+                                {user.blockedByMe ? "Unblock" : "Block"}
+                              </button>
+                            ) : null}
+                            {overview.isAdmin ? (
+                              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            ) : null}
                           </button>
                         ))}
                       </div>

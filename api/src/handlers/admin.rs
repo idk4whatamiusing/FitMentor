@@ -98,6 +98,7 @@ struct AdminUser {
     name: String,
     created_at: String,
     kind: String,
+    banned: bool,
 }
 
 impl AdminUser {
@@ -130,6 +131,7 @@ async fn all_users(store: &DynamoStore) -> Result<Vec<AdminUser>, ApiError> {
                     kind.to_string()
                 }
             },
+            banned: row.payload.get("banned").and_then(Value::as_bool) == Some(true),
         })
         .filter(|user| !user.id.is_empty())
         .collect())
@@ -590,6 +592,17 @@ pub async fn users(
     let auth_user = auth::require_user(&headers, &state.config)?;
     let admin = is_admin(&state, &auth_user);
     let store = &state.dynamo;
+    // Who the viewer has personally blocked (for Block/Unblock buttons).
+    let viewer_blocks: HashSet<String> = store
+        .query(&user_partition("community_blocks", &auth_user.user_id))
+        .await
+        .map(|rows| {
+            rows.iter()
+                .filter(|r| field(r, "blocker_id") == auth_user.user_id)
+                .map(|r| field(r, "blocked_id").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
     let needle = query.q.unwrap_or_default().to_lowercase();
     let limit = query.limit.unwrap_or(20).clamp(1, 200) as usize;
     let offset = query.offset.unwrap_or(0).max(0) as usize;
@@ -658,8 +671,10 @@ pub async fn users(
         .map(|s| {
             json!({
                 "id": s.user.id,
-                "sub": if admin { s.user.sub.clone() } else { String::new() },
+                "sub": s.user.sub,
                 "email": if admin { s.user.email.clone() } else { String::new() },
+                "banned": s.user.banned,
+                "blockedByMe": viewer_blocks.contains(&s.user.sub),
                 "name": s.user.name,
                 "createdAt": s.user.created_at,
                 "accountKind": s.user.kind,
