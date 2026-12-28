@@ -51,7 +51,7 @@ jobs:
         env:
           API_URL: ${{ inputs.api_url }}
           API_SHARED_SECRET: ${{ secrets.API_SHARED_SECRET }}
-          APP_URL: https://fitmentor-ey9.pages.dev
+          APP_URL: https://app.fitmentor.gt.tc
         run: |
           printf '%s' "$API_URL" | npx --yes wrangler@4.116.0 pages secret put API_URL --project-name "$PROJECT"
           printf '%s' "$API_SHARED_SECRET" | npx --yes wrangler@4.116.0 pages secret put API_SHARED_SECRET --project-name "$PROJECT"

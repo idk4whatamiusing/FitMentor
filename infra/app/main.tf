@@ -106,7 +106,7 @@ variable "polar_api_base" {
 
 variable "app_url" {
   type    = string
-  default = "https://fitmentor-ey9.pages.dev"
+  default = "https://app.fitmentor.gt.tc"
 }
 
 variable "jwt_secret" {
