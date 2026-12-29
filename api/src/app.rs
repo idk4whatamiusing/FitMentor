@@ -57,6 +57,24 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/google/callback", get(auth_api::google_callback))
         .route("/v1/auth/google/poll", post(auth_api::google_poll))
         .route("/v1/auth/me", get(auth_api::me))
+        // email + password auth
+        .route("/v1/auth/email/signup", post(auth_api::email_signup))
+        .route("/v1/auth/email/login", post(auth_api::email_login))
+        .route("/v1/auth/email/verify", post(auth_api::email_verify))
+        .route(
+            "/v1/auth/email/resend-verification",
+            post(auth_api::email_resend_verification),
+        )
+        .route(
+            "/v1/auth/email/request-reset",
+            post(auth_api::email_request_reset),
+        )
+        .route("/v1/auth/email/reset", post(auth_api::email_reset))
+        .route("/v1/user/password", put(auth_api::set_password))
+        .route("/v1/me/ban-status", get(auth_api::ban_status))
+        .route("/v1/me/appeal", post(auth_api::appeal))
+        .route("/v1/me/attribution", post(auth_api::attribution))
+        .route("/v1/analytics/landing-visit", post(auth_api::landing_visit))
         // user
         .route("/v1/user/me", get(user::get_me))
         .route("/v1/user/exists", get(user::exists))
@@ -122,6 +140,10 @@ pub fn router(state: AppState) -> Router {
             post(admin::cancel_broadcast),
         )
         .route("/v1/broadcasts/latest", get(admin::latest_broadcast))
+        .route(
+            "/v1/admin/flags",
+            get(admin::get_flags).put(admin::update_flags),
+        )
         .route(
             "/v1/admin/cleanup-test-data",
             post(admin::cleanup_test_data),

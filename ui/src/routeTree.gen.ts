@@ -26,6 +26,8 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
+import { Route as AuthResetRouteImport } from './routes/auth.reset'
+import { Route as AuthVerifyRouteImport } from './routes/auth.verify'
 import { Route as ExerciseNameRouteImport } from './routes/exercise.$name'
 import { Route as AuthGoogleCallbackRouteImport } from './routes/auth.google.callback'
 
@@ -114,6 +116,16 @@ const WorkoutsRoute = WorkoutsRouteImport.update({
   path: '/workouts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthResetRoute = AuthResetRouteImport.update({
+  id: '/auth/reset',
+  path: '/auth/reset',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthVerifyRoute = AuthVerifyRouteImport.update({
+  id: '/auth/verify',
+  path: '/auth/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ExerciseNameRoute = ExerciseNameRouteImport.update({
   id: '/exercise/$name',
   path: '/exercise/$name',
@@ -143,6 +155,8 @@ export interface FileRoutesByFullPath {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/auth/reset': typeof AuthResetRoute
+  '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
@@ -164,6 +178,8 @@ export interface FileRoutesByTo {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/auth/reset': typeof AuthResetRoute
+  '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
@@ -186,6 +202,8 @@ export interface FileRoutesById {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/auth/reset': typeof AuthResetRoute
+  '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
@@ -209,6 +227,8 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/auth/reset'
+    | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
   fileRoutesByTo: FileRoutesByTo
@@ -230,6 +250,8 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/auth/reset'
+    | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
   id:
@@ -251,6 +273,8 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/auth/reset'
+    | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
   fileRoutesById: FileRoutesById
@@ -273,6 +297,8 @@ export interface RootRouteChildren {
   ToolsRoute: typeof ToolsRoute
   TrainRoute: typeof TrainRoute
   WorkoutsRoute: typeof WorkoutsRoute
+  AuthResetRoute: typeof AuthResetRoute
+  AuthVerifyRoute: typeof AuthVerifyRoute
   ExerciseNameRoute: typeof ExerciseNameRoute
   AuthGoogleCallbackRoute: typeof AuthGoogleCallbackRoute
 }
@@ -398,6 +424,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkoutsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/auth/reset': {
+      id: '/auth/reset'
+      path: '/auth/reset'
+      fullPath: '/auth/reset'
+      preLoaderRoute: typeof AuthResetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/verify': {
+      id: '/auth/verify'
+      path: '/auth/verify'
+      fullPath: '/auth/verify'
+      preLoaderRoute: typeof AuthVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/exercise/$name': {
       id: '/exercise/$name'
       path: '/exercise/$name'
@@ -433,6 +473,8 @@ const rootRouteChildren: RootRouteChildren = {
   ToolsRoute: ToolsRoute,
   TrainRoute: TrainRoute,
   WorkoutsRoute: WorkoutsRoute,
+  AuthResetRoute: AuthResetRoute,
+  AuthVerifyRoute: AuthVerifyRoute,
   ExerciseNameRoute: ExerciseNameRoute,
   AuthGoogleCallbackRoute: AuthGoogleCallbackRoute,
 }

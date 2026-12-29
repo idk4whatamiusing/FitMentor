@@ -19,6 +19,7 @@ import { checkSession } from "@/utils/oauth";
 import { isPublicPage } from "@/utils/app-paths";
 import { NativeApp, NativeAuthGate } from "../components/NativeApp";
 import { BroadcastBanner } from "../components/BroadcastBanner";
+import { EmailVerifyBanner } from "../components/EmailVerifyBanner";
 import appCss from "../styles.css?url";
 
 function initTheme() {
@@ -165,6 +166,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <NativeApp />
+      <EmailVerifyBanner />
       <BroadcastBanner />
       <NativeAuthGate notFound={<NotFoundComponent />}>
         <Outlet />

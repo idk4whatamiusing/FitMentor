@@ -66,6 +66,7 @@ export interface SessionData {
   email: string;
   name: string;
   provider: string;
+  emailVerified?: boolean;
 }
 
 // --- Signed token helpers ---
@@ -147,7 +148,7 @@ async function verifySignedToken(token: string): Promise<SignedTokenPayload | nu
  * Extract session data from the signed token and look up in KV.
  * Verifies IP binding if present in token.
  */
-export async function resolveSessionFromToken(cookieValue: string, currentIp?: string): Promise<{ sub: string; email: string } | null> {
+export async function resolveSessionFromToken(cookieValue: string, currentIp?: string): Promise<{ sub: string; email: string; emailVerified?: boolean } | null> {
   if (!cookieValue) return null;
 
   let sid: string | null = null;
@@ -175,13 +176,13 @@ export async function resolveSessionFromToken(cookieValue: string, currentIp?: s
     const raw = await kv.get(key);
     if (raw) {
       const data = JSON.parse(raw);
-      return { sub: data.sub, email: data.email };
+      return { sub: data.sub, email: data.email, emailVerified: data.emailVerified };
     }
     // Fallback: try raw sid
     const rawFallback = await kv.get(sid);
     if (rawFallback) {
       const data = JSON.parse(rawFallback);
-      return { sub: data.sub, email: data.email };
+      return { sub: data.sub, email: data.email, emailVerified: data.emailVerified };
     }
   } catch {}
   return null;

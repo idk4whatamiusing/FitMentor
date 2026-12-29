@@ -1,4 +1,11 @@
-const publicPages = new Set(["/", "/signin", "/signup", "/auth/google/callback"]);
+const publicPages = new Set([
+  "/",
+  "/signin",
+  "/signup",
+  "/auth/google/callback",
+  "/auth/verify",
+  "/auth/reset",
+]);
 
 const privatePages = new Set([
   "/home",

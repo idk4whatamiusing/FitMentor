@@ -99,6 +99,27 @@ variable "admin_user_ids" {
   default = ""
 }
 
+variable "admin_mod_emails" {
+  type    = string
+  default = ""
+}
+
+variable "admin_mod_user_ids" {
+  type    = string
+  default = ""
+}
+
+variable "resend_api_key" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
+variable "email_from" {
+  type    = string
+  default = "FitMentor <noreply@app.fitmentor.gt.tc>"
+}
+
 variable "polar_api_base" {
   type    = string
   default = "https://api.polar.sh"
@@ -189,6 +210,10 @@ locals {
     POLAR_UNLIMITED_PRICE_ID   = var.polar_unlimited_price_id
     ADMIN_EMAILS               = var.admin_emails
     ADMIN_USER_IDS             = var.admin_user_ids
+    ADMIN_MOD_EMAILS           = var.admin_mod_emails
+    ADMIN_MOD_USER_IDS         = var.admin_mod_user_ids
+    RESEND_API_KEY             = var.resend_api_key
+    EMAIL_FROM                 = var.email_from
     POLAR_API_BASE           = var.polar_api_base
     APP_URL                  = var.app_url
     JWT_SECRET               = var.jwt_secret

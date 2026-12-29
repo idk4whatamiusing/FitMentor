@@ -90,6 +90,101 @@ fn require_admin(state: &AppState, auth_user: &auth::AuthUser) -> ApiResult<()> 
     }
 }
 
+fn is_moderator(state: &AppState, auth_user: &auth::AuthUser) -> bool {
+    if is_admin(state, auth_user) {
+        return true;
+    }
+    let email = auth_user.email.to_lowercase();
+    state.config.admin_mod_emails.iter().any(|e| e == &email)
+        || state
+            .config
+            .admin_mod_user_ids
+            .iter()
+            .any(|id| id == &auth_user.user_id)
+}
+
+/// Kill-switch defaults. Stored flags (admin_flags table, RECORD row) merge
+/// over these; anything absent means "on".
+pub(crate) fn default_flags() -> Value {
+    json!({
+        "signupsEnabled": true,
+        "coachEnabled": true,
+        "visionEnabled": true,
+        "communityEnabled": true,
+    })
+}
+
+pub(crate) async fn flags_value(store: &DynamoStore) -> Value {
+    let mut flags = default_flags();
+    if let Ok(Some(row)) = store.get(&table_partition("admin_flags"), "RECORD").await {
+        if let Some(stored) = row.payload.get("flags").and_then(Value::as_object) {
+            if let Some(target) = flags.as_object_mut() {
+                for (key, value) in stored {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    flags
+}
+
+/// GET /v1/admin/flags — owner-only kill switches.
+pub async fn get_flags(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    Ok(Json(json!({ "flags": flags_value(&state.dynamo).await })))
+}
+
+/// PUT /v1/admin/flags — owner-only; only known boolean switches are stored.
+pub async fn update_flags(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    require_admin(&state, &auth_user)?;
+    let parsed: Value = serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let incoming = parsed
+        .get("flags")
+        .and_then(Value::as_object)
+        .ok_or_else(|| ApiError::BadRequest("flags object required".into()))?;
+    const KNOWN: [&str; 4] = [
+        "signupsEnabled",
+        "coachEnabled",
+        "visionEnabled",
+        "communityEnabled",
+    ];
+    let mut merged = flags_value(&state.dynamo).await;
+    if let Some(target) = merged.as_object_mut() {
+        for key in KNOWN {
+            if let Some(value) = incoming.get(key).and_then(Value::as_bool) {
+                target.insert(key.to_string(), json!(value));
+            }
+        }
+    }
+    let pk = table_partition("admin_flags");
+    let old = state.dynamo.get(&pk, "RECORD").await.ok().flatten();
+    state
+        .dynamo
+        .put(
+            &pk,
+            "RECORD",
+            &json!({ "flags": merged, "updated_at": crate::db::now_text() }),
+            old.as_ref().map(|row| row.raw_payload.as_str()),
+        )
+        .await
+        .map_err(|_| internal_error())?;
+    audit(
+        &state.dynamo,
+        &auth_user.user_id,
+        "update_flags",
+        "flags",
+        parsed.get("flags").cloned().unwrap_or(json!({})),
+    )
+    .await;
+    Ok(Json(json!({ "flags": flags_value(&state.dynamo).await })))
+}
+
 #[derive(Clone)]
 struct AdminUser {
     id: String,

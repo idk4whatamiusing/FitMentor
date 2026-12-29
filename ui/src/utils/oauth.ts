@@ -246,6 +246,194 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
   } as const;
 }
 
+// ── Email + password auth ──────────────────────────────────────────────────
+// Server functions call the API with the shared API key (never exposed to
+// the browser) and translate a successful API login into the same KV-backed
+// web session Google sign-in creates.
+
+export type EmailUser = { sub: string; email: string; name: string; emailVerified: boolean };
+export type EmailAuthResult = { ok: true; user: EmailUser } | { ok: false; error: string };
+
+async function apiJson(
+  path: string,
+  init: { method?: string; body?: unknown; user?: { sub: string; email: string } } = {},
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const apiUrl = getEnv("API_URL");
+  const apiKey = getApiKey();
+  if (!apiUrl || !apiKey) return { ok: false, status: 0, data: null };
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}${path}`, {
+      method: init.method ?? "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": apiKey,
+        ...(init.user ? { "X-User-Id": init.user.sub, "X-User-Email": init.user.email } : {}),
+      },
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+function apiErrorMessage(data: any, fallback: string): string {
+  const message = data?.error?.message;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+async function startEmailSession(user: EmailUser): Promise<boolean> {
+  const sid = await createSession({
+    sub: user.sub,
+    email: user.email,
+    name: user.name || user.email,
+    provider: "email",
+    emailVerified: user.emailVerified,
+    ip: getClientIp(),
+  });
+  if (!sid) return false;
+  setSessionCookie(sid);
+  return true;
+}
+
+async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
+  const res = await apiJson(path, { body: payload });
+  const user = res.data?.user;
+  if (!res.ok || !user?.sub || !user?.email) {
+    return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
+  }
+  const emailUser: EmailUser = {
+    sub: String(user.sub),
+    email: String(user.email),
+    name: String(user.name ?? ""),
+    emailVerified: Boolean(user.emailVerified),
+  };
+  if (!(await startEmailSession(emailUser))) {
+    return { ok: false, error: "Could not start your session. Please try again." };
+  }
+  return { ok: true, user: emailUser };
+}
+
+const signInCodec = (d: { email: string; password: string }) => d;
+const signUpCodec = (d: { email: string; password: string; name?: string }) => d;
+const emailOnlyCodec = (d: { email: string }) => d;
+const tokenCodec = (d: { token: string }) => d;
+const resetCodec = (d: { token: string; newPassword: string }) => d;
+const setPasswordCodec = (d: { currentPassword?: string; newPassword: string }) => d;
+
+export const signInWithEmail = createServerFn({ method: "POST" })
+  .validator(signInCodec)
+  .handler(async (ctx) =>
+    emailLoginOrSignup("/v1/auth/email/login", {
+      email: String(ctx.data.email ?? ""),
+      password: String(ctx.data.password ?? ""),
+    }),
+  );
+
+export const signUpWithEmail = createServerFn({ method: "POST" })
+  .validator(signUpCodec)
+  .handler(async (ctx) =>
+    emailLoginOrSignup("/v1/auth/email/signup", {
+      email: String(ctx.data.email ?? ""),
+      password: String(ctx.data.password ?? ""),
+      name: String(ctx.data.name ?? ""),
+    }),
+  );
+
+export const verifyEmailToken = createServerFn({ method: "POST" })
+  .validator(tokenCodec)
+  .handler(async (ctx): Promise<EmailAuthResult> => {
+    const res = await apiJson("/v1/auth/email/verify", {
+      body: { token: String(ctx.data.token ?? "") },
+    });
+    if (!res.ok || !res.data?.sub || !res.data?.email) {
+      return { ok: false, error: apiErrorMessage(res.data, "This verification link is invalid or expired.") };
+    }
+    const user: EmailUser = {
+      sub: String(res.data.sub),
+      email: String(res.data.email),
+      name: String(res.data.name ?? ""),
+      emailVerified: true,
+    };
+    if (!(await startEmailSession(user))) {
+      return { ok: false, error: "Could not start your session. Please sign in." };
+    }
+    return { ok: true, user };
+  });
+
+export const requestPasswordReset = createServerFn({ method: "POST" })
+  .validator(emailOnlyCodec)
+  .handler(async (ctx) => {
+    const res = await apiJson("/v1/auth/email/request-reset", {
+      body: { email: String(ctx.data.email ?? "") },
+    });
+    // The API always answers 200 for privacy; only surface real outages.
+    if (!res.ok && res.status !== 200) {
+      return { ok: false as const, error: "Could not send the email right now. Please try again." };
+    }
+    return { ok: true as const };
+  });
+
+export const resetEmailPassword = createServerFn({ method: "POST" })
+  .validator(resetCodec)
+  .handler(async (ctx) => {
+    const res = await apiJson("/v1/auth/email/reset", {
+      body: {
+        token: String(ctx.data.token ?? ""),
+        newPassword: String(ctx.data.newPassword ?? ""),
+      },
+    });
+    if (!res.ok) {
+      return { ok: false as const, error: apiErrorMessage(res.data, "This reset link is invalid or expired.") };
+    }
+    return { ok: true as const };
+  });
+
+export const setUserPassword = createServerFn({ method: "POST" })
+  .validator(setPasswordCodec)
+  .handler(async (ctx) => {
+    const session = await currentSession();
+    if (!session) return { ok: false as const, error: "You need to sign in first." };
+    const res = await apiJson("/v1/user/password", {
+      method: "PUT",
+      user: { sub: session.sub, email: session.email },
+      body: {
+        currentPassword: ctx.data.currentPassword ? String(ctx.data.currentPassword) : undefined,
+        newPassword: String(ctx.data.newPassword ?? ""),
+      },
+    });
+    if (!res.ok) {
+      return { ok: false as const, error: apiErrorMessage(res.data, "Could not save the password.") };
+    }
+    return { ok: true as const };
+  });
+
+export const resendVerification = createServerFn({ method: "POST" }).handler(async () => {
+  const session = await currentSession();
+  if (!session) return { ok: false as const, error: "You need to sign in first." };
+  const res = await apiJson("/v1/auth/email/resend-verification", {
+    user: { sub: session.sub, email: session.email },
+    body: {},
+  });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "Could not resend the email.") };
+  }
+  return { ok: true as const };
+});
+
+export const fetchEmailStatus = createServerFn({ method: "GET" }).handler(async () => {
+  const session = await currentSession();
+  if (!session) return { ok: false as const, verified: true };
+  const res = await apiJson("/v1/auth/me", {
+    method: "GET",
+    user: { sub: session.sub, email: session.email },
+  });
+  if (!res.ok) return { ok: false as const, verified: true };
+  return { ok: true as const, verified: Boolean(res.data?.user?.emailVerified) };
+});
+
 function currentSession() {
   const raw = getCookie(SESSION_COOKIE);
   return raw ? resolveSessionFromToken(raw, getClientIp()) : Promise.resolve(null);

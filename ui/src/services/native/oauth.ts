@@ -6,6 +6,7 @@
 // and no extra OAuth client.
 import { useEffect, useState } from "react";
 import {
+  API_URL,
   decodeToken,
   getToken,
   markSessionVerified,
@@ -109,6 +110,135 @@ export async function getGoogleAuthUrl(_opts?: {
   const token = await pollForToken(start.state);
   await setToken(token);
   return "/home";
+}
+
+// ── Email + password auth (native) ─────────────────────────────────────────
+// Same server-function names/shapes as the web flow in `@/utils/oauth`
+// (aliased to this file in mobile builds); stores the API JWT directly.
+
+export type EmailUser = { sub: string; email: string; name: string; emailVerified: boolean };
+export type EmailAuthResult = { ok: true; user: EmailUser } | { ok: false; error: string };
+
+async function apiJson(
+  path: string,
+  init: { method?: string; body?: unknown; authed?: boolean } = {},
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (init.authed) {
+    const token = await getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  try {
+    const res = await fetch(`${API_URL}${path}`, {
+      method: init.method ?? "POST",
+      headers,
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+function apiErrorMessage(data: any, fallback: string): string {
+  const message = data?.error?.message;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+function toEmailUser(user: any): EmailUser {
+  return {
+    sub: String(user?.sub ?? ""),
+    email: String(user?.email ?? ""),
+    name: String(user?.name ?? ""),
+    emailVerified: Boolean(user?.emailVerified),
+  };
+}
+
+async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
+  const res = await apiJson(path, { body: payload });
+  const token = res.data?.token;
+  if (!res.ok || !token || !res.data?.user?.sub) {
+    return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
+  }
+  await setToken(String(token));
+  markSessionVerified(true);
+  return { ok: true, user: toEmailUser(res.data.user) };
+}
+
+export async function signInWithEmail(input: {
+  data: { email: string; password: string };
+}): Promise<EmailAuthResult> {
+  return emailLoginOrSignup("/v1/auth/email/login", input.data);
+}
+
+export async function signUpWithEmail(input: {
+  data: { email: string; password: string; name: string };
+}): Promise<EmailAuthResult> {
+  return emailLoginOrSignup("/v1/auth/email/signup", input.data);
+}
+
+export async function verifyEmailToken(input: { data: { token: string } }): Promise<EmailAuthResult> {
+  const res = await apiJson("/v1/auth/email/verify", { body: { token: input.data.token } });
+  if (!res.ok || !res.data?.sub) {
+    return { ok: false, error: apiErrorMessage(res.data, "This verification link is invalid or expired.") };
+  }
+  if (res.data.token) {
+    await setToken(String(res.data.token));
+    markSessionVerified(true);
+  }
+  return {
+    ok: true,
+    user: {
+      sub: String(res.data.sub),
+      email: String(res.data.email ?? ""),
+      name: String(res.data.name ?? ""),
+      emailVerified: true,
+    },
+  };
+}
+
+export async function requestPasswordReset(input: { data: { email: string } }) {
+  const res = await apiJson("/v1/auth/email/request-reset", { body: { email: input.data.email } });
+  if (!res.ok && res.status !== 200) {
+    return { ok: false as const, error: "Could not send the email right now. Please try again." };
+  }
+  return { ok: true as const };
+}
+
+export async function resetEmailPassword(input: {
+  data: { token: string; newPassword: string };
+}) {
+  const res = await apiJson("/v1/auth/email/reset", { body: input.data });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "This reset link is invalid or expired.") };
+  }
+  return { ok: true as const };
+}
+
+export async function setUserPassword(input: {
+  data: { currentPassword?: string; newPassword: string };
+}) {
+  const res = await apiJson("/v1/user/password", { method: "PUT", authed: true, body: input.data });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "Could not save the password.") };
+  }
+  return { ok: true as const };
+}
+
+export async function resendVerification() {
+  const res = await apiJson("/v1/auth/email/resend-verification", { authed: true, body: {} });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "Could not resend the email.") };
+  }
+  return { ok: true as const };
+}
+
+export async function fetchEmailStatus() {
+  const res = await apiJson("/v1/auth/me", { method: "GET", authed: true });
+  if (!res.ok) return { ok: false as const, verified: true };
+  return { ok: true as const, verified: Boolean(res.data?.user?.emailVerified) };
 }
 
 /** Verifies the token once per app run; used by route guards. */

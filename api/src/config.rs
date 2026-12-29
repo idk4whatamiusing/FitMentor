@@ -38,6 +38,11 @@ pub struct Config {
     pub admin_emails: Vec<String>,
     /// Owner allowlist by auth subject id.
     pub admin_user_ids: Vec<String>,
+    pub resend_api_key: String,
+    pub email_from: String,
+    /// Moderator allowlist (emails, lowercase) — staff below owner.
+    pub admin_mod_emails: Vec<String>,
+    pub admin_mod_user_ids: Vec<String>,
     /// Estimated AWS cost per AI action in INR, for admin cost reporting.
     pub ai_cost_per_action_inr: f64,
     /// Global monthly AI-action budget used for admin headroom reporting.
@@ -122,6 +127,24 @@ impl Config {
                 .filter(|v| !v.is_empty())
                 .collect(),
             admin_user_ids: env::var("ADMIN_USER_IDS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .collect(),
+            resend_api_key: env::var("RESEND_API_KEY").unwrap_or_default(),
+            email_from: env::var("EMAIL_FROM")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "FitMentor <noreply@app.fitmentor.gt.tc>".to_string()),
+            admin_mod_emails: env::var("ADMIN_MOD_EMAILS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|v| v.trim().to_ascii_lowercase())
+                .filter(|v| !v.is_empty())
+                .collect(),
+            admin_mod_user_ids: env::var("ADMIN_MOD_USER_IDS")
                 .unwrap_or_default()
                 .split(',')
                 .map(|v| v.trim().to_string())

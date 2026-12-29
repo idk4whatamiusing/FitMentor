@@ -582,6 +582,18 @@ async fn process_review(
     attachments: &[AttachmentInput],
 ) -> ApiResult {
     admin::ensure_not_banned(&state.dynamo, auth_user_id).await?;
+    if let Some(reason) =
+        crate::handlers::auth_api::email_verification_block(&state.dynamo, auth_user_id).await
+    {
+        return Err(ApiError::BadRequest(reason));
+    }
+    if admin::flags_value(&state.dynamo).await.get("visionEnabled").and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
+        return Err(ApiError::BadRequest(
+            "Photo review is temporarily unavailable".into(),
+        ));
+    }
     let tier = user_tier(state, auth_user_id).await?;
     let quota = quota::check_and_consume_dynamo(&state.dynamo, auth_user_id, &tier, purpose)
         .await

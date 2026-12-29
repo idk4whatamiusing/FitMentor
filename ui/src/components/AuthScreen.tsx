@@ -1,7 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
-import { checkSession, getGoogleAuthUrl } from "@/utils/oauth";
+import { ArrowUpRight, Eye, EyeOff } from "lucide-react";
+import {
+  checkSession,
+  getGoogleAuthUrl,
+  requestPasswordReset,
+  signInWithEmail,
+  signUpWithEmail,
+} from "@/utils/oauth";
 import { SectionLabel, Wordmark } from "@/components/editorial";
 import authImg from "@/assets/photos/auth-gym.jpg";
 
@@ -28,9 +34,20 @@ function GoogleIcon({ className }: { className?: string }) {
   );
 }
 
+const inputClass =
+  "h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-orange disabled:opacity-50";
+
 export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailError, setEmailError] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
   const isSignup = mode === "signup";
 
   useEffect(() => {
@@ -49,6 +66,57 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       window.location.href = url;
     } catch {
       setLoading(false);
+    }
+  };
+
+  const submitEmail = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setEmailError("");
+    if (isSignup && !name.trim()) {
+      setEmailError("Tell us your name so your coach can greet you properly.");
+      return;
+    }
+    if (!email.trim()) {
+      setEmailError("Enter your email address.");
+      return;
+    }
+    if (password.length < 10) {
+      setEmailError("Password must be at least 10 characters.");
+      return;
+    }
+    setEmailBusy(true);
+    try {
+      const result = isSignup
+        ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim() } })
+        : await signInWithEmail({ data: { email: email.trim(), password } });
+      if (result.ok) {
+        window.location.href = isSignup ? "/onboarding" : "/home";
+      } else {
+        setEmailError(result.error);
+        setEmailBusy(false);
+      }
+    } catch {
+      setEmailError("Could not reach FitMentor. Check your connection and try again.");
+      setEmailBusy(false);
+    }
+  };
+
+  const submitForgot = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setEmailError("");
+    if (!email.trim()) {
+      setEmailError("Enter the email you signed up with.");
+      return;
+    }
+    setEmailBusy(true);
+    try {
+      const result = await requestPasswordReset({ data: { email: email.trim() } });
+      setEmailBusy(false);
+      if (result.ok) setForgotSent(true);
+      else setEmailError(result.error);
+    } catch {
+      setEmailBusy(false);
+      setEmailError("Could not send the email right now. Please try again.");
     }
   };
 
@@ -127,6 +195,143 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 <ArrowUpRight className="h-4 w-4" />
               </span>
             </button>
+
+            <div className="mt-7 flex items-center gap-4" aria-hidden>
+              <span className="h-px flex-1 bg-border" />
+              <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                or continue with email
+              </span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+
+            {forgotOpen ? (
+              forgotSent ? (
+                <p className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">
+                  If an account exists for <span className="font-medium">{email.trim()}</span>, a
+                  password reset link is on its way. Check your inbox (and spam folder).
+                </p>
+              ) : (
+                <form onSubmit={submitForgot} className="mt-6 space-y-3">
+                  <label className="block">
+                    <span className="label-micro text-muted-foreground">Email</span>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className={`${inputClass} mt-1.5`}
+                    />
+                  </label>
+                  {emailError ? (
+                    <p role="alert" className="text-sm text-red-500">
+                      {emailError}
+                    </p>
+                  ) : null}
+                  <button
+                    type="submit"
+                    disabled={emailBusy}
+                    className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                  >
+                    {emailBusy ? "Sending…" : "Email me a reset link"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotOpen(false);
+                      setEmailError("");
+                    }}
+                    className="w-full text-center text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    Back to sign in
+                  </button>
+                </form>
+              )
+            ) : (
+              <form onSubmit={submitEmail} className="mt-6 space-y-3">
+                {isSignup ? (
+                  <label className="block">
+                    <span className="label-micro text-muted-foreground">Your name</span>
+                    <input
+                      type="text"
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Aarav Sharma"
+                      className={`${inputClass} mt-1.5`}
+                    />
+                  </label>
+                ) : null}
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Email</span>
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className={`${inputClass} mt-1.5`}
+                  />
+                </label>
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Password</span>
+                  <span className="relative mt-1.5 block">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      autoComplete={isSignup ? "new-password" : "current-password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={isSignup ? "At least 10 characters" : "Your password"}
+                      className={`${inputClass} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </span>
+                </label>
+                {emailError ? (
+                  <p role="alert" className="text-sm text-red-500">
+                    {emailError}
+                  </p>
+                ) : null}
+                <button
+                  type="submit"
+                  disabled={emailBusy}
+                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                >
+                  {emailBusy
+                    ? "One moment…"
+                    : isSignup
+                      ? "Create account with email"
+                      : "Sign in with email"}
+                </button>
+                {isSignup ? (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    We will email you a verification link. The AI coach and community unlock as
+                    soon as you tap it.
+                  </p>
+                ) : (
+                  <p className="text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotOpen(true);
+                        setEmailError("");
+                      }}
+                      className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </p>
+                )}
+              </form>
+            )}
 
             <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
               By continuing you agree to the{" "}

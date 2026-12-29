@@ -147,6 +147,9 @@ pub async fn upsert_user(
             "cf_access_sub": subject,
             "email": email,
             "name": name.filter(|value| !value.is_empty()).unwrap_or("Friend"),
+            // Google proved ownership of the email; email: accounts start
+            // unverified and flip after clicking the verification link.
+            "email_verified": subject.starts_with("google:"),
             "created_at": now,
             "updated_at": now,
         });
@@ -213,6 +216,48 @@ pub async fn ensure_profile(store: &DynamoStore, user_id: &str) -> Result<Profil
         .await?
         .map(|(profile, _)| profile)
         .ok_or_else(|| "profile create failed".into())
+}
+
+/// Set fields on the users-table row (CAS loop), e.g. password_hash,
+/// email_verified, banned, signup attribution.
+pub async fn set_user_fields(
+    store: &DynamoStore,
+    internal_id: &str,
+    changes: &[(String, Value)],
+) -> Result<UserRow, String> {
+    for _ in 0..4 {
+        let pk = table_partition("users");
+        let Some(row) = store.get(&pk, &DynamoStore::key_for_id(internal_id)).await? else {
+            return Err("user not found".into());
+        };
+        let mut payload = row.payload.clone();
+        for (key, value) in changes {
+            payload[key] = value.clone();
+        }
+        payload["updated_at"] = Value::String(now_text());
+        if store
+            .put(&pk, &row.key, &payload, Some(&row.raw_payload))
+            .await
+            .is_ok()
+        {
+            return serde_json::from_value(payload).map_err(|error| error.to_string());
+        }
+    }
+    Err("user update failed".into())
+}
+
+pub async fn set_password_hash(
+    store: &DynamoStore,
+    internal_id: &str,
+    hash: &str,
+) -> Result<(), String> {
+    set_user_fields(
+        store,
+        internal_id,
+        &[("password_hash".to_string(), Value::String(hash.to_string()))],
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn update_profile(

@@ -246,6 +246,39 @@ pub async fn peek_dynamo(
     Ok(result_from(windows, allowed))
 }
 
+/// Referral reward: shave `amount` off every current window's used count
+/// (floor 0). Best-effort — failures are swallowed by callers.
+pub(crate) async fn grant_quota_reduction(store: &DynamoStore, user_id: &str, amount: i64) {
+    if amount <= 0 {
+        return;
+    }
+    let partition = quota_partition(user_id);
+    for _ in 0..3 {
+        let Ok((_, existing)) = read_windows(store, user_id, "free", Utc::now()).await else {
+            return;
+        };
+        let mut all_ok = true;
+        for row in existing.iter().flatten() {
+            let used = used_of(&Some(row.clone()));
+            if used <= 0 {
+                continue;
+            }
+            let mut payload = row.payload.clone();
+            payload["used"] = json!((used - amount).max(0));
+            if store
+                .put(&partition, &row.key, &payload, Some(&row.raw_payload))
+                .await
+                .is_err()
+            {
+                all_ok = false;
+            }
+        }
+        if all_ok {
+            return;
+        }
+    }
+}
+
 /// GET /v1/coach/quota — window usage for display (no consumption).
 pub async fn peek(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
@@ -292,7 +325,17 @@ fn sanitize_feature(feature: &str) -> String {
 }
 
 async fn bump_day_counter(store: &DynamoStore, day: &str, key: &str, expires_at: i64) {
-    let pk = entity_partition("ai_stats_day", "DAY", day);
+    bump_counter(
+        store,
+        &entity_partition("ai_stats_day", "DAY", day),
+        key,
+        expires_at,
+    )
+    .await;
+}
+
+/// Increment a named counter row inside any partition (CAS loop).
+pub(crate) async fn bump_counter(store: &DynamoStore, pk: &str, key: &str, expires_at: i64) {
     let sk = DynamoStore::key_for_id(key);
     for _ in 0..3 {
         let old: Option<DynamoRow> = store.get(&pk, &sk).await.unwrap_or_default();
@@ -301,7 +344,7 @@ async fn bump_day_counter(store: &DynamoStore, day: &str, key: &str, expires_at:
             .and_then(|row| row.payload.get("used"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let payload = json!({ "key": key, "day": day, "used": used + 1, "expires_at": expires_at });
+        let payload = json!({ "key": key, "used": used + 1, "expires_at": expires_at });
         let result = store
             .put(
                 &pk,

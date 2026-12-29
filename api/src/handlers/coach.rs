@@ -399,6 +399,18 @@ pub async fn chat(
         .unwrap_or_default();
 
     admin::ensure_not_banned(store, &auth_user.user_id).await?;
+    if let Some(reason) =
+        crate::handlers::auth_api::email_verification_block(store, &auth_user.user_id).await
+    {
+        return Err(ApiError::BadRequest(reason));
+    }
+    if admin::flags_value(store).await.get("coachEnabled").and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
+        return Err(ApiError::BadRequest(
+            "The AI coach is temporarily unavailable".into(),
+        ));
+    }
     let (user_id, tier) = quota::user_and_tier(store, &auth_user.user_id).await?;
 
     let quota = quota::check_and_consume_dynamo(store, &auth_user.user_id, &tier, "chat")

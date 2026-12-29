@@ -86,6 +86,12 @@ jobs:
           TF_VAR_google_client_secret: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           TF_VAR_google_web_client_id: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           TF_VAR_google_web_client_secret: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+          TF_VAR_resend_api_key: ${{ secrets.RESEND_API_KEY }}
+          TF_VAR_email_from: ${{ secrets.EMAIL_FROM }}
+          TF_VAR_admin_emails: ${{ secrets.ADMIN_EMAILS }}
+          TF_VAR_admin_user_ids: ${{ secrets.ADMIN_USER_IDS }}
+          TF_VAR_admin_mod_emails: ${{ secrets.ADMIN_MOD_EMAILS }}
+          TF_VAR_admin_mod_user_ids: ${{ secrets.ADMIN_MOD_USER_IDS }}
         run: |
           terraform init -input=false
           terraform apply -auto-approve -input=false

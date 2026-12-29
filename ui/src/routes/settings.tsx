@@ -8,6 +8,9 @@ import {
   ChevronRight,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader,
   LogOut,
   Monitor,
@@ -31,7 +34,7 @@ import {
 } from "@/utils/theme";
 import { PLANS, PolarCheckout } from "@/components/ProfileSettings";
 import { cn } from "@/utils/cn";
-import { useAuth, logout, forgetDevice } from "@/utils/oauth";
+import { useAuth, logout, forgetDevice, setUserPassword } from "@/utils/oauth";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
 import type { Profile } from "@fitmentor/shared";
 import {
@@ -115,7 +118,7 @@ const SECTIONS: {
     label: "Session & sign-in",
     group: "Security & session",
     icon: LogOut,
-    keywords: "sign out logout forget device account security",
+    keywords: "sign out logout forget device account security password change reset email",
     blurb: "Sign-in state and this device.",
   },
 ];
@@ -215,6 +218,13 @@ function SettingsPage() {
   const [blocked, setBlocked] = useState<SuggestedUser[]>([]);
   const [blockedLoading, setBlockedLoading] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwShow, setPwShow] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState("");
+  const [pwDone, setPwDone] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   // Deep links: /settings#plan (coach badge), #privacy, etc.
@@ -1043,10 +1053,46 @@ function SettingsPage() {
     </>,
   );
 
+  const savePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPwError("");
+    setPwDone(false);
+    if (pwNew.length < 10) {
+      setPwError("New password must be at least 10 characters.");
+      return;
+    }
+    if (pwNew !== pwConfirm) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const result = await setUserPassword({
+        data: {
+          currentPassword: pwCurrent || undefined,
+          newPassword: pwNew,
+        },
+      });
+      setPwBusy(false);
+      if (result.ok) {
+        setPwDone(true);
+        setPwCurrent("");
+        setPwNew("");
+        setPwConfirm("");
+        toast.success("Password saved");
+      } else {
+        setPwError(result.error);
+      }
+    } catch {
+      setPwBusy(false);
+      setPwError("Could not save the password right now. Please try again.");
+    }
+  };
+
   const sessionPane = sectionShell(
     "session",
     "Session & sign-in",
-    "Your sign-in state on this device. Sign-in itself is handled by your provider account.",
+    "Your sign-in state, password, and this device.",
     <div className="divide-y divide-border rounded-[2rem] border border-border bg-card px-6">
       <Link to="/admin" className="flex items-center justify-between gap-4 py-4">
         <div>
@@ -1072,6 +1118,74 @@ function SettingsPage() {
           <LogOut className="h-3.5 w-3.5" /> Sign out
         </button>
       </div>
+      <form onSubmit={savePassword} className="py-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="h-4 w-4 text-muted-foreground" />
+          <p className="text-sm font-medium">Password</p>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Set or change the password you use to sign in with email. Google sign-in keeps working
+          either way. If you already have a password, your current one is required.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Current password (if any)">
+            <input
+              type={pwShow ? "text" : "password"}
+              autoComplete="current-password"
+              value={pwCurrent}
+              onChange={(e) => setPwCurrent(e.target.value)}
+              placeholder="Leave blank if you have none"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="New password">
+            <span className="relative block">
+              <input
+                type={pwShow ? "text" : "password"}
+                autoComplete="new-password"
+                value={pwNew}
+                onChange={(e) => setPwNew(e.target.value)}
+                placeholder="At least 10 characters"
+                className={`${inputClass} pr-11`}
+              />
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={pwShow ? "Hide password" : "Show password"}
+                onClick={() => setPwShow((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                {pwShow ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </span>
+          </Field>
+          <Field label="Confirm new password">
+            <input
+              type={pwShow ? "text" : "password"}
+              autoComplete="new-password"
+              value={pwConfirm}
+              onChange={(e) => setPwConfirm(e.target.value)}
+              placeholder="Same password again"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        {pwError ? (
+          <p role="alert" className="mt-2 text-sm text-red-500">
+            {pwError}
+          </p>
+        ) : null}
+        {pwDone ? (
+          <p className="mt-2 text-sm text-muted-foreground">Password saved.</p>
+        ) : null}
+        <button
+          type="submit"
+          disabled={pwBusy}
+          className="mt-3 rounded-full bg-foreground px-4 py-2 text-[11px] font-semibold text-background disabled:pointer-events-none disabled:opacity-60"
+        >
+          {pwBusy ? "Saving…" : "Save password"}
+        </button>
+      </form>
       <div className="py-4">
         {confirmForget ? (
           <div>

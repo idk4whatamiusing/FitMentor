@@ -13,6 +13,21 @@ pub struct UserRow {
     /// Excluded from user metrics. Absent on rows created before this field.
     #[serde(default)]
     pub account_kind: Option<String>,
+    /// Argon2id PHC string. Never serialized by `to_json`.
+    #[serde(default)]
+    pub password_hash: Option<String>,
+    #[serde(default)]
+    pub email_verified: Option<bool>,
+    #[serde(default)]
+    pub signup_source: Option<String>,
+    #[serde(default)]
+    pub signup_ref: Option<String>,
+    #[serde(default)]
+    pub verified: Option<bool>,
+    #[serde(default)]
+    pub admin_notes: Option<String>,
+    #[serde(default)]
+    pub admin_tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]

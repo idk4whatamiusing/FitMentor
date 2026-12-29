@@ -2027,6 +2027,26 @@ pub async fn execute(
     {
         return Err("account_suspended".into());
     }
+    // Posting surfaces require a verified email (email: accounts only —
+    // Google accounts are verified by definition).
+    if matches!(
+        operation,
+        "createPost" | "replyToPost" | "resharePost" | "createCommunity"
+    ) {
+        if let Some(reason) =
+            crate::handlers::auth_api::email_verification_block(store, user_id).await
+        {
+            return Err(reason);
+        }
+        if crate::handlers::admin::flags_value(store)
+            .await
+            .get("communityEnabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            return Err("Community posting is temporarily unavailable".into());
+        }
+    }
     match operation {
         "feed" | "myPosts" | "myLikedPosts" | "myUpvotedPosts" | "search" => {
             let mut selected = if operation == "feed" {
