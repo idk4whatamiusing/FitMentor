@@ -143,7 +143,8 @@ pub async fn update_flags(
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
     require_admin(&state, &auth_user)?;
-    let parsed: Value = serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let incoming = parsed
         .get("flags")
         .and_then(Value::as_object)

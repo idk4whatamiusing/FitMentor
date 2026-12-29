@@ -404,7 +404,10 @@ pub async fn chat(
     {
         return Err(ApiError::BadRequest(reason));
     }
-    if admin::flags_value(store).await.get("coachEnabled").and_then(serde_json::Value::as_bool)
+    if admin::flags_value(store)
+        .await
+        .get("coachEnabled")
+        .and_then(serde_json::Value::as_bool)
         == Some(false)
     {
         return Err(ApiError::BadRequest(

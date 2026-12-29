@@ -587,7 +587,10 @@ async fn process_review(
     {
         return Err(ApiError::BadRequest(reason));
     }
-    if admin::flags_value(&state.dynamo).await.get("visionEnabled").and_then(serde_json::Value::as_bool)
+    if admin::flags_value(&state.dynamo)
+        .await
+        .get("visionEnabled")
+        .and_then(serde_json::Value::as_bool)
         == Some(false)
     {
         return Err(ApiError::BadRequest(

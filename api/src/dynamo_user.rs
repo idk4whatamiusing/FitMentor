@@ -227,7 +227,10 @@ pub async fn set_user_fields(
 ) -> Result<UserRow, String> {
     for _ in 0..4 {
         let pk = table_partition("users");
-        let Some(row) = store.get(&pk, &DynamoStore::key_for_id(internal_id)).await? else {
+        let Some(row) = store
+            .get(&pk, &DynamoStore::key_for_id(internal_id))
+            .await?
+        else {
             return Err("user not found".into());
         };
         let mut payload = row.payload.clone();
