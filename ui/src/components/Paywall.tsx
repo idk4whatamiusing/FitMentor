@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, ChevronDown, Loader, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, Loader, Quote, ShieldCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
@@ -136,6 +136,25 @@ function friendlyCheckoutError(message: string): string {
   return message;
 }
 
+const INCLUDED = [
+  "AI coach chat",
+  "Meal & form photo checks",
+  "Workout + meal plans",
+  "Progress & streaks",
+  "Community",
+  "One shared AI pool",
+];
+
+/** Real member words from the live community — never invented testimonials. */
+const TESTIMONIALS: { quote: string; name: string; role: string; initials: string }[] = [
+  {
+    quote: "Extremely good monitoring app for everyone… use this to stay fit always.",
+    name: "Sudip K. Mukhopadhy",
+    role: "Community member",
+    initials: "S",
+  },
+];
+
 const FAQS: { q: string; a: string }[] = [
   {
     q: "What happens when I reach my limit?",
@@ -227,9 +246,7 @@ export function PaywallDialog({
         setOpeningPolar(true);
         void openExternal(data.checkout_url);
       } else {
-        setCheckoutError(
-          friendlyCheckoutError(String(data?.error || "payment_service_error")),
-        );
+        setCheckoutError(friendlyCheckoutError(String(data?.error || "payment_service_error")));
       }
     } catch {
       setCheckoutError("Payments are unavailable right now. Please try again in a moment.");
@@ -276,21 +293,28 @@ export function PaywallDialog({
       }}
     >
       <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-4xl flex-col overflow-hidden rounded-[2rem] p-0">
-        <div className="flex-1 overflow-y-auto p-6 sm:p-8">
-          <SectionLabel>Plans</SectionLabel>
-          <DialogTitle className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">
-            {source === "welcome"
-              ? "Your plan is ready — pick how you train."
-              : "Start free. Upgrade when it sticks."}
-          </DialogTitle>
-          <DialogDescription className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-            {source === "welcome"
-              ? "Change or cancel anytime. Free stays free forever — upgrade whenever you're ready."
-              : "Every plan includes workouts, meal plans, logging, and community. Paid plans raise your AI coach limits — windows reset every 5 hours, weekly, and monthly."}
-          </DialogDescription>
+        <div className="flex-1 overflow-y-auto">
+          {/* ── Header ─────────────────────────────────────────────── */}
+          <div className="px-6 pt-7 sm:px-10 sm:pt-9">
+            <SectionLabel>Plans</SectionLabel>
+            <DialogTitle className="mt-4 text-[28px] font-semibold leading-[1.1] tracking-tight sm:text-3xl">
+              {source === "welcome"
+                ? "Your plan is ready — pick how you train."
+                : "Start free. Upgrade when it sticks."}
+            </DialogTitle>
+            <DialogDescription className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
+              {source === "welcome"
+                ? "Change or cancel anytime. Free stays free forever — upgrade whenever you're ready."
+                : "Every plan includes workouts, meal plans, logging, and community. Paid plans raise your AI coach limits — windows reset every 5 hours, weekly, and monthly."}
+            </DialogDescription>
+            <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <ShieldCheck className="h-4 w-4 text-orange" />
+              Secure checkout by Polar · Cancel anytime · Built in India
+            </p>
+          </div>
 
           {checkoutTier && checkoutPlan ? (
-            <div className="mt-8">
+            <div className="px-6 pb-8 pt-8 sm:px-10">
               <button
                 type="button"
                 onClick={() => {
@@ -333,8 +357,9 @@ export function PaywallDialog({
               </div>
             </div>
           ) : (
-            <>
-              <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="px-6 pb-8 sm:px-10">
+              {/* ── Plans ──────────────────────────────────────────── */}
+              <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {PLANS.filter((p) => p.tier !== "free").map((plan) => {
                   const isSelected = selected === plan.tier;
                   const isCurrentPlan = currentTier === plan.tier;
@@ -345,7 +370,7 @@ export function PaywallDialog({
                       aria-pressed={isSelected}
                       onClick={() => setSelected(plan.tier)}
                       className={cn(
-                        "relative flex flex-col rounded-[1.5rem] border p-5 text-left transition-all",
+                        "relative flex flex-col rounded-[1.5rem] border p-6 text-left transition-all",
                         plan.accent
                           ? "border-ink bg-ink text-cream dark:border-cream/20"
                           : "border-border bg-card",
@@ -353,11 +378,11 @@ export function PaywallDialog({
                       )}
                     >
                       {plan.accent ? (
-                        <span className="absolute -top-3 left-5 rounded-full bg-orange px-3 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-ink">
+                        <span className="absolute -top-3 left-6 rounded-full bg-orange px-3 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-ink">
                           Most popular
                         </span>
                       ) : null}
-                      <span className="flex items-center justify-between">
+                      <span className="flex h-6 items-center justify-between">
                         <span className="font-wordmark text-xs uppercase tracking-[0.16em]">
                           {plan.name}
                         </span>
@@ -379,7 +404,7 @@ export function PaywallDialog({
                           </span>
                         )}
                       </span>
-                      <span className="mt-4 text-3xl font-medium tabular-nums">
+                      <span className="mt-5 text-[32px] font-medium leading-none tracking-tight tabular-nums">
                         ₹{plan.price}
                         <span
                           className={cn(
@@ -390,27 +415,22 @@ export function PaywallDialog({
                           /month
                         </span>
                       </span>
-                      <span
-                        className={cn(
-                          "mt-1 text-[11px] font-medium tabular-nums",
-                          plan.accent ? "text-orange" : "text-orange",
-                        )}
-                      >
+                      <span className="mt-2.5 text-[11px] font-medium tabular-nums text-orange">
                         {perDayLabel(plan.price)} · {perActionLabel(plan.price, plan.actions)} ·{" "}
                         {multiplierLabel(plan.actions)}
                       </span>
                       <span
                         className={cn(
-                          "mt-2 text-xs leading-relaxed",
-                          plan.accent ? "text-cream/60" : "text-muted-foreground",
+                          "mt-4 text-[13px] leading-relaxed",
+                          plan.accent ? "text-cream/70" : "text-muted-foreground",
                         )}
                       >
                         {plan.blurb}
                       </span>
-                      <span className="mt-4 flex-1 space-y-2">
+                      <span className="mt-5 flex-1 space-y-2.5">
                         {plan.features.map((feature) => (
-                          <span key={feature} className="flex items-start gap-2 text-xs">
-                            <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange" />
+                          <span key={feature} className="flex items-start gap-2 text-[13px]">
+                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
                             {feature}
                           </span>
                         ))}
@@ -425,15 +445,15 @@ export function PaywallDialog({
                 onClick={() => setSelected("free")}
                 aria-pressed={selected === "free"}
                 className={cn(
-                  "mt-3 flex w-full items-center justify-between rounded-2xl border px-5 py-3.5 text-left transition-all",
+                  "mt-3 flex w-full items-center justify-between rounded-2xl border px-6 py-4 text-left transition-all",
                   selected === "free"
                     ? "border-border bg-card ring-2 ring-orange ring-offset-2 ring-offset-background"
                     : "border-border bg-card hover:border-foreground/30",
                 )}
               >
-                <span>
+                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="font-wordmark text-xs uppercase tracking-[0.16em]">Free</span>
-                  <span className="ml-3 text-xs text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     ₹0 forever · 150 AI actions/month · no card
                   </span>
                 </span>
@@ -454,44 +474,84 @@ export function PaywallDialog({
                 )}
               </button>
 
-              <p className="mt-5 text-xs leading-relaxed text-muted-foreground">
-                Every paid plan includes AI coach chat · meal &amp; form photo checks · workout +
-                meal plans · progress &amp; streaks · community — one shared AI pool.
-              </p>
-
-              <div className="mt-4 space-y-1">
-                {FAQS.map((faq) => (
-                  <details key={faq.q} className="group rounded-2xl border border-border bg-card">
-                    <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden">
-                      {faq.q}
-                      <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-                    </summary>
-                    <p className="px-4 pb-4 text-sm leading-relaxed text-muted-foreground">
-                      {faq.a}
-                    </p>
-                  </details>
-                ))}
+              {/* ── What's included ─────────────────────────────────── */}
+              <div className="mt-12 border-t border-border pt-8">
+                <SectionLabel>What's included</SectionLabel>
+                <div className="mt-5 rounded-3xl bg-secondary/60 p-6">
+                  <p className="text-sm leading-relaxed text-foreground">
+                    In every paid plan, from one shared AI pool:
+                  </p>
+                  <ul className="mt-5 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                    {INCLUDED.map((item) => (
+                      <li key={item} className="flex items-start gap-2.5 text-sm">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
 
-              <p className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-[11px] text-muted-foreground">
-                <ShieldCheck className="h-3.5 w-3.5 text-orange" />
-                Secure checkout by Polar · Cancel anytime · Built in India
-              </p>
-            </>
+              {/* ── Members ─────────────────────────────────────────── */}
+              <div className="mt-12 border-t border-border pt-8">
+                <SectionLabel>Members</SectionLabel>
+                <div className="mt-5 grid gap-4">
+                  {TESTIMONIALS.map((t) => (
+                    <figure
+                      key={t.name}
+                      className="rounded-3xl border border-border bg-card p-6 sm:p-7"
+                    >
+                      <Quote className="h-5 w-5 text-orange" aria-hidden />
+                      <blockquote className="mt-4 text-lg leading-relaxed text-foreground">
+                        “{t.quote}”
+                      </blockquote>
+                      <figcaption className="mt-5 flex items-center gap-3">
+                        <span
+                          aria-hidden
+                          className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-sm font-semibold text-ink"
+                        >
+                          {t.initials}
+                        </span>
+                        <span>
+                          <span className="block text-sm font-semibold">{t.name}</span>
+                          <span className="block text-xs text-muted-foreground">{t.role}</span>
+                        </span>
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </div>
+
+              {/* ── Questions ───────────────────────────────────────── */}
+              <div className="mt-12 border-t border-border pt-8">
+                <SectionLabel>Questions</SectionLabel>
+                <div className="mt-5 divide-y divide-border rounded-3xl border border-border bg-card">
+                  {FAQS.map((faq) => (
+                    <details key={faq.q} className="group">
+                      <summary className="flex cursor-pointer list-none items-center justify-between px-6 py-4 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                        {faq.q}
+                        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                      </summary>
+                      <p className="px-6 pb-5 text-sm leading-relaxed text-muted-foreground">
+                        {faq.a}
+                      </p>
+                    </details>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
         {!checkoutTier ? (
-          <div className="border-t border-border bg-background p-4 sm:px-8 sm:py-5">
+          <div className="border-t border-border bg-background px-6 py-4 sm:px-10 sm:py-5">
             <button
               type="button"
               disabled={isCurrent || playLocked || starting}
               onClick={chooseSelected}
               className={cn(
                 "flex min-h-14 w-full items-center justify-center rounded-full bg-orange px-6 text-base font-semibold text-ink transition-transform",
-                isCurrent || playLocked
-                  ? "cursor-default opacity-40"
-                  : "hover:-translate-y-0.5",
+                isCurrent || playLocked ? "cursor-default opacity-40" : "hover:-translate-y-0.5",
               )}
             >
               {starting ? (
