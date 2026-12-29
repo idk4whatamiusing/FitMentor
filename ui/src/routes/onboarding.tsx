@@ -14,6 +14,7 @@ import { ArrowLeft, ArrowUpRight, Check } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { PrimaryButton, SectionLabel, Wordmark } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { WELCOME_PAYWALL_KEY } from "@/components/Paywall";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => ({ meta: [{ title: "Set up — FitMentor" }] }),
@@ -112,6 +113,12 @@ function Onboarding() {
       });
     } catch (e) {
       console.error("syncProfile failed:", e);
+    }
+    // First-run paywall push: Home sees this flag once and opens the popup.
+    try {
+      localStorage.setItem(WELCOME_PAYWALL_KEY, "1");
+    } catch {
+      // storage unavailable — welcome paywall just won't auto-open
     }
     navigate({ to: "/home" });
   };

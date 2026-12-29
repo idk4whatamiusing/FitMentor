@@ -70,9 +70,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       const url = await getGoogleAuthUrl({ data: { mode: isSignup ? "signup" : "signin" } });
       const intent = storedPlanIntent();
       // Web returns a Google URL (intent is resumed by the callback page);
-      // native returns an in-app path — send paid intent straight to the
-      // plan pane instead.
-      if (intent && !url.startsWith("http")) {
+      // native returns an in-app path — returning users with paid intent go
+      // straight to checkout; new users finish onboarding first (the welcome
+      // paywall there carries the intent).
+      if (intent && !isSignup && !url.startsWith("http")) {
         window.location.href = `/settings?plan=${intent}#plan`;
       } else {
         window.location.href = url;
@@ -104,11 +105,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         : await signInWithEmail({ data: { email: email.trim(), password } });
       if (result.ok) {
         const intent = storedPlanIntent();
-        window.location.href = intent
-          ? `/settings?plan=${intent}#plan`
-          : isSignup
-            ? "/onboarding"
-            : "/home";
+        // New users always finish onboarding first (welcome paywall there
+        // resumes the intent); returning users with intent go to checkout.
+        window.location.href =
+          intent && !isSignup ? `/settings?plan=${intent}#plan` : isSignup ? "/onboarding" : "/home";
       } else {
         setEmailError(result.error);
         setEmailBusy(false);

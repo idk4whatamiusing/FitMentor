@@ -434,7 +434,7 @@ function AdminPage() {
         {
           label: "Est. monthly revenue",
           value: `₹${overview.mrr.toLocaleString("en-IN")}`,
-          sub: `${overview.planCounts.pro} Basic · ${overview.planCounts.premium} Elite · ${overview.planCounts.unlimited} Unlimited`,
+          sub: `${overview.planCounts.pro} Plus · ${overview.planCounts.premium} Pro · ${overview.planCounts.unlimited} Max`,
           spark: [] as number[],
           delta: null as number | null,
         },
@@ -626,9 +626,9 @@ function AdminPage() {
                 </div>
                 <div className="mt-2 space-y-1 text-xs text-muted-foreground">
                   <p>Free — {overview.planCounts.free}</p>
-                  <p>Basic ₹99 — {overview.planCounts.pro}</p>
-                  <p>Elite ₹299 — {overview.planCounts.premium}</p>
-                  <p>Unlimited ₹999 — {overview.planCounts.unlimited}</p>
+                  <p>Plus ₹99 — {overview.planCounts.pro}</p>
+                  <p>Pro ₹299 — {overview.planCounts.premium}</p>
+                  <p>Max ₹999 — {overview.planCounts.unlimited}</p>
                 </div>
 
                 <p className="mt-5 border-t border-border pt-3 text-sm font-semibold">AI cost & health</p>
@@ -775,9 +775,9 @@ function AdminPage() {
                       >
                         <option value="all">All plans</option>
                         <option value="free">Free</option>
-                        <option value="pro">Basic</option>
-                        <option value="premium">Elite</option>
-                        <option value="unlimited">Unlimited</option>
+                        <option value="pro">Plus</option>
+                        <option value="premium">Pro</option>
+                        <option value="unlimited">Max</option>
                       </select>
                       <select
                         value={kindFilter}
@@ -1219,9 +1219,9 @@ function AdminPage() {
                         aria-label="Comp plan tier"
                         className="h-8 rounded-full border border-border bg-background px-2 text-[11px] outline-none"
                       >
-                        <option value="pro">Basic</option>
-                        <option value="premium">Elite</option>
-                        <option value="unlimited">Unlimited</option>
+                        <option value="pro">Plus</option>
+                        <option value="premium">Pro</option>
+                        <option value="unlimited">Max</option>
                       </select>
                       <button
                         type="button"

@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { ArrowRight, Check, Dumbbell, Flame, Sparkles } from "lucide-react";
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
-import { PLANS, PaywallDialog } from "@/components/Paywall";
+import { PaywallDialog } from "@/components/Paywall";
 import type { PlanTier } from "@/utils/subscription";
 import {
   MediaCard,
@@ -88,7 +88,6 @@ function Landing() {
               ["#train", "Train"],
               ["#fuel", "Fuel"],
               ["#coach", "Coach"],
-              ["#pricing", "Pricing"],
             ].map(([href, label]) => (
               <a
                 key={href}
@@ -98,6 +97,16 @@ function Landing() {
                 {label}
               </a>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setPaywallTier("premium");
+                setPaywallOpen(true);
+              }}
+              className="label-micro text-white/85 transition-colors hover:text-white"
+            >
+              Pricing
+            </button>
           </nav>
           <div className="flex items-center gap-2">
             <Link
@@ -471,105 +480,34 @@ function Landing() {
         </div>
       </section>
 
-      {/* Pricing */}
+      {/* Pricing — slim band; full paywall lives in the popup */}
       <section
         id="pricing"
-        className="scroll-mt-20 border-t border-border bg-background px-5 py-20 lg:px-8 lg:py-28"
+        className="scroll-mt-20 border-t border-border px-5 py-14 lg:px-8 lg:py-16"
       >
-        <div className="mx-auto max-w-7xl">
-          <div className="max-w-2xl">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
+          <div>
             <SectionLabel index="06">Plans</SectionLabel>
-            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-              Start free. Upgrade when it sticks.
+            <h2 className="mt-4 text-3xl font-semibold leading-[0.98] tracking-[-0.03em] sm:text-4xl">
+              Simple plans from ₹99/month.
             </h2>
-            <p className="mt-5 max-w-lg text-sm leading-relaxed text-muted-foreground">
-              No trial countdowns. The free plan is a real plan. Paid tiers unlock the full coach
-              and deeper feedback.
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
+              Start free. Upgrade when it sticks — cancel anytime.
             </p>
           </div>
-
-          <div className="mt-12 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {PLANS.map((plan) => (
-              <div
-                key={plan.name}
-                className={cn(
-                  "relative flex flex-col rounded-[1.75rem] border p-7",
-                  plan.accent
-                    ? "border-ink bg-ink text-cream dark:border-cream/20"
-                    : "border-border bg-card",
-                )}
-              >
-                {plan.accent ? (
-                  <span className="absolute -top-3 left-7 rounded-full bg-orange px-3 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-ink">
-                    Most popular
-                  </span>
-                ) : null}
-                <div className="flex items-baseline justify-between">
-                  <h3 className="font-wordmark text-sm uppercase tracking-[0.16em]">{plan.name}</h3>
-                  {plan.accent ? <Sparkles className="h-4 w-4 text-orange" /> : null}
-                </div>
-                <div className="mt-6 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-medium tracking-tight">₹{plan.price}</span>
-                  <span
-                    className={cn(
-                      "text-xs",
-                      plan.accent ? "text-cream/50" : "text-muted-foreground",
-                    )}
-                  >
-                    /{plan.period}
-                  </span>
-                </div>
-                <p
-                  className={cn(
-                    "mt-3 text-sm leading-relaxed",
-                    plan.accent ? "text-cream/60" : "text-muted-foreground",
-                  )}
-                >
-                  {plan.blurb}
-                </p>
-                <ul className="mt-6 flex-1 space-y-3">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex items-center gap-2.5 text-sm">
-                      <Check
-                        className={cn("h-4 w-4", plan.accent ? "text-orange" : "text-orange")}
-                      />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                {plan.tier === "free" ? (
-                  <Link
-                    to={startTo}
-                    className="mt-8 inline-flex items-center justify-between rounded-full border border-border bg-background py-2 pl-5 pr-2 text-sm font-semibold text-foreground transition-transform hover:-translate-y-0.5"
-                  >
-                    Start free
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
-                      <ArrowRight className="h-4 w-4" />
-                    </span>
-                  </Link>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaywallTier(plan.tier);
-                      setPaywallOpen(true);
-                    }}
-                    className={cn(
-                      "mt-8 inline-flex items-center justify-between rounded-full py-2 pl-5 pr-2 text-sm font-semibold transition-transform hover:-translate-y-0.5",
-                      plan.accent
-                        ? "bg-cream text-ink"
-                        : "border border-border bg-background text-foreground",
-                    )}
-                  >
-                    Choose {plan.name}
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
-                      <ArrowRight className="h-4 w-4" />
-                    </span>
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPaywallTier("premium");
+              setPaywallOpen(true);
+            }}
+            className="inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5"
+          >
+            View plans
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
+              <ArrowRight className="h-4 w-4" />
+            </span>
+          </button>
         </div>
       </section>
 
@@ -603,9 +541,16 @@ function Landing() {
                     </a>
                   </li>
                   <li>
-                    <a href="#pricing" className="hover:text-cream">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaywallTier("premium");
+                        setPaywallOpen(true);
+                      }}
+                      className="hover:text-cream"
+                    >
                       Pricing
-                    </a>
+                    </button>
                   </li>
                 </ul>
               </div>

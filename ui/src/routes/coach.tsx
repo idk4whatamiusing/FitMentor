@@ -42,7 +42,7 @@ import { uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
-import { getPlanName, type PlanTier } from "@/utils/subscription";
+import { getPlanName, loadSubscription, type PlanTier } from "@/utils/subscription";
 import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
 import { last7, computeStreak, loadLogs, mergeServerLogs, todayKey } from "@/utils/habits";
 import { fetchLogRange } from "@/services/sync";
@@ -224,6 +224,13 @@ function Coach() {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [paywallOpen, setPaywallOpen] = useState(false);
+  const [pillSub, setPillSub] = useState(() => loadSubscription());
+  useEffect(() => {
+    const onSub = () => setPillSub(loadSubscription());
+    onSub();
+    window.addEventListener("fitmentor:subscription", onSub);
+    return () => window.removeEventListener("fitmentor:subscription", onSub);
+  }, []);
   const { profile } = useProfile();
   const [logsVersion, setLogsVersion] = useState(0);
 
@@ -722,6 +729,18 @@ function Coach() {
                 {quotaPctRaw >= 100 ? "Limit reached — view plans" : "Running low — view plans"}
               </button>
             ) : null}
+            {(() => {
+              if (!pillSub || pillSub.tier === "free" || pillSub.tier !== quota?.tier) return null;
+              const ms = new Date(pillSub.expiryDate).getTime() - Date.now();
+              if (ms <= 0 || ms > 3 * 86_400_000) return null;
+              const days = Math.ceil(ms / 86_400_000);
+              return (
+                <p className="mt-2 text-[11px] font-medium text-orange">
+                  {getPlanName(pillSub.tier)} ends in {days} day{days > 1 ? "s" : ""} — renew
+                  anytime via your Polar receipt link
+                </p>
+              );
+            })()}
             {quota.windows?.length ? (
               <div className="mt-3 space-y-2 border-t border-border pt-3">
                 {quota.windows.map((w) => {

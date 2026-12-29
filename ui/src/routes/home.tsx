@@ -19,6 +19,9 @@ import {
 } from "@/components/home";
 import { computeReadiness } from "@/utils/readiness";
 import { SharePostDialog } from "@/components/SharePostDialog";
+import { PaywallDialog, WELCOME_PAYWALL_KEY, storedPlanIntent } from "@/components/Paywall";
+import { loadSubscription, type PlanTier } from "@/utils/subscription";
+import { isPlayBuild } from "@/utils/distribution";
 import type { ShareCard } from "@/utils/community";
 import { cn } from "@/utils/cn";
 
@@ -100,6 +103,8 @@ function TodayPanel() {
   const [week, setWeek] = useState<DailyLog[]>([]);
   const [apiPlan, setApiPlan] = useState<ReturnType<typeof generateWorkoutPlan>>([]);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
   const meFn = useServerFn(proxyMe);
   const workoutFn = useServerFn(proxyWorkoutPlan);
 
@@ -137,6 +142,22 @@ function TodayPanel() {
       setLog(ensureToday());
       setStreak(computeStreak());
       setWeek(last7());
+      // First-run paywall push: onboarding set this flag at finish(). Shown
+      // once, then cleared — skipped for paid users and the Play build.
+      try {
+        if (localStorage.getItem(WELCOME_PAYWALL_KEY) === "1") {
+          localStorage.removeItem(WELCOME_PAYWALL_KEY);
+          const sub = loadSubscription();
+          const paid =
+            sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date();
+          if (!paid && !isPlayBuild) {
+            setPaywallTier(storedPlanIntent() ?? "premium");
+            setPaywallOpen(true);
+          }
+        }
+      } catch {
+        // storage unavailable — welcome paywall just won't auto-open
+      }
     };
     init();
     const onChange = () => {
@@ -320,6 +341,16 @@ function TodayPanel() {
           caption={share.caption}
         />
       ) : null}
+
+      <PaywallDialog
+        open={paywallOpen}
+        source="welcome"
+        preselected={paywallTier}
+        onClose={() => {
+          setPaywallOpen(false);
+          setPaywallTier(null);
+        }}
+      />
     </>
   );
 }

@@ -30,10 +30,10 @@ export function isPremium(): boolean {
 
 export function getPlanName(tier: PlanTier): string {
   return tier === "pro"
-    ? "Basic"
+    ? "Plus"
     : tier === "premium"
-      ? "Elite"
+      ? "Pro"
       : tier === "unlimited"
-        ? "Unlimited"
+        ? "Max"
         : "Free";
 }

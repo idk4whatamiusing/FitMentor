@@ -87,7 +87,7 @@ const SECTIONS: {
     group: "Account",
     icon: CreditCard,
     keywords: "subscription premium pro elite price upgrade payment polar renew cancel",
-    blurb: "Free, Basic and Elite — upgrade or manage your plan.",
+    blurb: "Free, Plus, Pro and Max — upgrade or manage your plan.",
   },
   {
     id: "appearance",

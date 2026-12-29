@@ -31,7 +31,9 @@ function GoogleCallback() {
     exchangeGoogleCode({ data: { code, state } })
       .then((result) => {
         if (result.ok) {
-          // Paid-plan intent from the pricing popup wins: resume checkout.
+          // Paid-plan intent from the pricing popup: returning users resume
+          // checkout now; new users finish onboarding first (the welcome
+          // paywall there carries the intent).
           const intent = (() => {
             try {
               const value = localStorage.getItem("fitmentor.planIntent");
@@ -42,7 +44,7 @@ function GoogleCallback() {
               return null;
             }
           })();
-          if (intent) {
+          if (intent && result.userExists !== false) {
             window.location.replace(`/settings?plan=${intent}#plan`);
           } else if (result.userExists === false) {
             // New user → go to onboarding; existing user → go to dashboard
