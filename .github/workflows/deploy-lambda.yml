@@ -81,6 +81,12 @@ jobs:
           TF_VAR_api_shared_secret: ${{ secrets.API_SHARED_SECRET }}
           TF_VAR_polar_access_token: ${{ secrets.POLAR_ACCESS_TOKEN }}
           TF_VAR_polar_webhook_secret: ${{ secrets.POLAR_WEBHOOK_SECRET }}
+          TF_VAR_polar_pro_product_id: ${{ secrets.POLAR_PRO_PRODUCT_ID }}
+          TF_VAR_polar_pro_price_id: ${{ secrets.POLAR_PRO_PRICE_ID }}
+          TF_VAR_polar_premium_product_id: ${{ secrets.POLAR_PREMIUM_PRODUCT_ID }}
+          TF_VAR_polar_premium_price_id: ${{ secrets.POLAR_PREMIUM_PRICE_ID }}
+          TF_VAR_polar_unlimited_product_id: ${{ secrets.POLAR_UNLIMITED_PRODUCT_ID }}
+          TF_VAR_polar_unlimited_price_id: ${{ secrets.POLAR_UNLIMITED_PRICE_ID }}
           TF_VAR_jwt_secret: ${{ secrets.JWT_SECRET }}
           TF_VAR_google_client_ids: ${{ secrets.GOOGLE_CLIENT_IDS }}
           TF_VAR_google_client_secret: ${{ secrets.GOOGLE_CLIENT_SECRET }}
