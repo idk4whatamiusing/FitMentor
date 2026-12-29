@@ -26,6 +26,7 @@ import {
 import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import { SharePostDialog } from "@/components/SharePostDialog";
+import { PaywallDialog } from "@/components/Paywall";
 import type { ShareCard } from "@/utils/community";
 import {
   proxyCoachSessions,
@@ -222,6 +223,7 @@ function Coach() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [paywallOpen, setPaywallOpen] = useState(false);
   const { profile } = useProfile();
   const [logsVersion, setLogsVersion] = useState(0);
 
@@ -681,16 +683,15 @@ function Coach() {
         <div className="flex items-center justify-between">
           <p className="label-micro text-muted-foreground">AI usage today</p>
           {quota?.tier ? (
-            <Link
-              to="/settings"
-              hash="plan"
-              hashScrollIntoView={false}
+            <button
+              type="button"
+              onClick={() => setPaywallOpen(true)}
               title="View plans"
               aria-label="View plans"
               className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink transition-opacity hover:opacity-85"
             >
               {getPlanName(quota.tier as PlanTier)}
-            </Link>
+            </button>
           ) : null}
         </div>
         {quota ? (
@@ -712,6 +713,15 @@ function Coach() {
                   ? `${formatPct(100 - (tightestWindow.used / Math.max(1, tightestWindow.limit)) * 100)}% left · ${windowResetLabel(tightestWindow)}`
                   : `${formatPct(100 - quotaPctRaw)}% left · resets midnight UTC`}
             </p>
+            {quotaPctRaw >= 90 && quota?.tier !== "unlimited" ? (
+              <button
+                type="button"
+                onClick={() => setPaywallOpen(true)}
+                className="mt-3 inline-flex items-center rounded-full bg-orange px-4 py-1.5 text-[11px] font-semibold text-ink transition-transform hover:-translate-y-0.5"
+              >
+                {quotaPctRaw >= 100 ? "Limit reached — view plans" : "Running low — view plans"}
+              </button>
+            ) : null}
             {quota.windows?.length ? (
               <div className="mt-3 space-y-2 border-t border-border pt-3">
                 {quota.windows.map((w) => {
@@ -1246,6 +1256,8 @@ function Coach() {
           caption={share.caption}
         />
       ) : null}
+
+      <PaywallDialog open={paywallOpen} onClose={() => setPaywallOpen(false)} />
     </MobileShell>
   );
 }

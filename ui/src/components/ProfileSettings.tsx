@@ -22,51 +22,10 @@ import { toast } from "sonner";
 import { SectionLabel } from "@/components/editorial";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
-export const PLANS: {
-  tier: PlanTier;
-  name: string;
-  price: number;
-  period: string;
-  features: string[];
-  accent?: boolean;
-}[] = [
-  {
-    tier: "pro",
-    name: "Basic",
-    price: 99,
-    period: "month",
-    features: [
-      "200 AI actions/month",
-      "Custom meal plans",
-      "Advanced analytics",
-    ],
-    accent: false,
-  },
-  {
-    tier: "premium",
-    name: "Elite",
-    price: 299,
-    period: "month",
-    features: [
-      "Everything in Basic",
-      "500 AI actions/month",
-      "Progress reports",
-    ],
-    accent: true,
-  },
-  {
-    tier: "unlimited",
-    name: "Unlimited",
-    price: 999,
-    period: "month",
-    features: [
-      "Everything in Elite",
-      "Highest AI limits (fair use)",
-      "Priority processing",
-    ],
-    accent: false,
-  },
-];
+// Canonical plan list lives in Paywall.tsx (single source of truth for the
+// landing page, paywall popup, and settings). Re-exported for compatibility.
+import { PLANS } from "@/components/Paywall";
+export { PLANS };
 
 export function ProfileSettings() {
   const { profile: p } = useProfile();
@@ -238,7 +197,7 @@ export function ProfileSettings() {
 
                 {isPlayBuild ? null : (
                   <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                    {PLANS.map((plan) => (
+                    {PLANS.filter((plan) => plan.tier !== "free").map((plan) => (
                       <button
                         key={plan.tier}
                         onClick={() => {

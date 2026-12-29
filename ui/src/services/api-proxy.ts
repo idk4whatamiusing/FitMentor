@@ -337,15 +337,20 @@ export const proxyCheckout = createServerFn({ method: "POST" })
     if (!session) return { error: "not authenticated" };
 
     const tier = data.tier;
-    if (tier !== "premium" && tier !== "pro") return { error: "Invalid tier" };
+    if (tier !== "premium" && tier !== "pro" && tier !== "unlimited") {
+      return { error: "Invalid tier" };
+    }
 
     const res = await fetch(`${apiUrl()}/v1/subscriptions/checkout`, {
       method: "POST",
       headers: authHeaders(session.sub),
       body: JSON.stringify({ tier }),
     });
-    const body = await res.json();
-    if (!res.ok) return { error: "payment_service_error" };
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = body?.error?.message;
+      return { error: typeof message === "string" && message ? message : "payment_service_error" };
+    }
     return body;
   });
 

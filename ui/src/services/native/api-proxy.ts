@@ -214,14 +214,29 @@ export async function proxyCreateCoachSession(opts?: { data?: { title?: string }
 
 export async function proxyCheckout(opts: { data: { tier: string } }) {
   const tier = opts.data.tier;
-  if (tier !== "premium" && tier !== "pro") return { error: "Invalid tier" };
+  if (tier !== "premium" && tier !== "pro" && tier !== "unlimited") {
+    return { error: "Invalid tier" };
+  }
   try {
     const body = await request<Record<string, unknown>>("/v1/subscriptions/checkout", {
       method: "POST",
       body: JSON.stringify({ tier }),
     });
     return body;
-  } catch {
+  } catch (error) {
+    // request() embeds the API error envelope in its message — surface the
+    // server's own message instead of a generic failure when available.
+    const raw = error instanceof Error ? error.message : "";
+    const start = raw.indexOf("{");
+    if (start >= 0) {
+      try {
+        const parsed = JSON.parse(raw.slice(start));
+        const message = parsed?.error?.message;
+        if (typeof message === "string" && message) return { error: message };
+      } catch {
+        // fall through to the generic message
+      }
+    }
     return { error: "payment_service_error" };
   }
 }

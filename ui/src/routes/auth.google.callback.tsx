@@ -31,8 +31,21 @@ function GoogleCallback() {
     exchangeGoogleCode({ data: { code, state } })
       .then((result) => {
         if (result.ok) {
-          // New user → go to onboarding; existing user → go to dashboard
-          if (result.userExists === false) {
+          // Paid-plan intent from the pricing popup wins: resume checkout.
+          const intent = (() => {
+            try {
+              const value = localStorage.getItem("fitmentor.planIntent");
+              return value === "pro" || value === "premium" || value === "unlimited"
+                ? value
+                : null;
+            } catch {
+              return null;
+            }
+          })();
+          if (intent) {
+            window.location.replace(`/settings?plan=${intent}#plan`);
+          } else if (result.userExists === false) {
+            // New user → go to onboarding; existing user → go to dashboard
             window.location.replace("/onboarding");
           } else {
             window.location.replace("/home");

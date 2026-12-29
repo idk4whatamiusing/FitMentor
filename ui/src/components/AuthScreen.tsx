@@ -8,6 +8,7 @@ import {
   signInWithEmail,
   signUpWithEmail,
 } from "@/utils/oauth";
+import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
 import { SectionLabel, Wordmark } from "@/components/editorial";
 import authImg from "@/assets/photos/auth-gym.jpg";
 
@@ -51,6 +52,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const isSignup = mode === "signup";
 
   useEffect(() => {
+    // Pricing popup sends logged-out visitors here with ?plan=<tier> — remember
+    // the choice so checkout can resume for that exact tier after sign-up.
+    const planParam = validPaidTier(new URLSearchParams(window.location.search).get("plan"));
+    if (planParam) storePlanIntent(planParam);
     checkSession()
       .then((s) => {
         if (s.ok) window.location.href = "/home";
@@ -63,7 +68,15 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     setLoading(true);
     try {
       const url = await getGoogleAuthUrl({ data: { mode: isSignup ? "signup" : "signin" } });
-      window.location.href = url;
+      const intent = storedPlanIntent();
+      // Web returns a Google URL (intent is resumed by the callback page);
+      // native returns an in-app path — send paid intent straight to the
+      // plan pane instead.
+      if (intent && !url.startsWith("http")) {
+        window.location.href = `/settings?plan=${intent}#plan`;
+      } else {
+        window.location.href = url;
+      }
     } catch {
       setLoading(false);
     }
@@ -90,7 +103,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim() } })
         : await signInWithEmail({ data: { email: email.trim(), password } });
       if (result.ok) {
-        window.location.href = isSignup ? "/onboarding" : "/home";
+        const intent = storedPlanIntent();
+        window.location.href = intent
+          ? `/settings?plan=${intent}#plan`
+          : isSignup
+            ? "/onboarding"
+            : "/home";
       } else {
         setEmailError(result.error);
         setEmailBusy(false);

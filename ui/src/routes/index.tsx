@@ -5,6 +5,8 @@ import { motion } from "framer-motion";
 import { ArrowRight, Check, Dumbbell, Flame, Sparkles } from "lucide-react";
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
+import { PLANS, PaywallDialog } from "@/components/Paywall";
+import type { PlanTier } from "@/utils/subscription";
 import {
   MediaCard,
   Pill,
@@ -50,52 +52,10 @@ const fadeUp = {
 
 const MARQUEE = ["Train", "Fuel", "Recover", "Repeat", "Show up", "Get strong"];
 
-const PLANS = [
-  {
-    name: "Free",
-    price: "₹0",
-    period: "forever",
-    description: "Start today. No card, no trial timer.",
-    features: ["Daily home", "Workout plan", "Meal targets", "150 AI actions/month"],
-    cta: "Start free",
-    tier: "free" as const,
-  },
-  {
-    name: "Basic",
-    price: "₹99",
-    period: "month",
-    description: "For the regulars who want the full coach.",
-    features: ["200 AI actions/month", "Custom meal plans", "Advanced analytics", "Priority support"],
-    cta: "Choose Basic",
-    tier: "pro" as const,
-    accent: true,
-  },
-  {
-    name: "Elite",
-    price: "₹299",
-    period: "month",
-    description: "Everything, plus the deep feedback loop.",
-    features: ["Everything in Basic", "500 AI actions/month", "Progress reports"],
-    cta: "Choose Elite",
-    tier: "premium" as const,
-  },
-  {
-    name: "Unlimited",
-    price: "₹999",
-    period: "month",
-    description: "For power users who live in the coach.",
-    features: [
-      "Everything in Elite",
-      "2,000 AI actions/month (fair use)",
-      "Priority processing",
-    ],
-    cta: "Choose Unlimited",
-    tier: "unlimited" as const,
-  },
-];
-
 function Landing() {
   const [loggedIn, setLoggedIn] = useState(false);
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
 
   useEffect(() => {
     checkSession().then((s) => setLoggedIn(s.ok));
@@ -117,7 +77,6 @@ function Landing() {
   }, []);
 
   const startTo = loggedIn ? "/home" : "/signup";
-  const paidTo = loggedIn ? "/home" : "/signup";
 
   return (
     <div className="relative min-h-screen bg-background text-foreground">
@@ -390,7 +349,7 @@ function Landing() {
             </ul>
             <div className="mt-9">
               <Link
-                to={loggedIn ? "/coach" : "/signin"}
+                to={loggedIn ? "/coach" : "/signup"}
                 className="group inline-flex items-center gap-3 rounded-full bg-cream py-2 pl-6 pr-2 text-sm font-semibold text-ink"
               >
                 Ask the coach
@@ -550,7 +509,7 @@ function Landing() {
                   {plan.accent ? <Sparkles className="h-4 w-4 text-orange" /> : null}
                 </div>
                 <div className="mt-6 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-medium tracking-tight">{plan.price}</span>
+                  <span className="text-4xl font-medium tracking-tight">₹{plan.price}</span>
                   <span
                     className={cn(
                       "text-xs",
@@ -566,7 +525,7 @@ function Landing() {
                     plan.accent ? "text-cream/60" : "text-muted-foreground",
                   )}
                 >
-                  {plan.description}
+                  {plan.blurb}
                 </p>
                 <ul className="mt-6 flex-1 space-y-3">
                   {plan.features.map((feature) => (
@@ -578,20 +537,36 @@ function Landing() {
                     </li>
                   ))}
                 </ul>
-                <Link
-                  to={plan.tier === "free" ? startTo : paidTo}
-                  className={cn(
-                    "mt-8 inline-flex items-center justify-between rounded-full py-2 pl-5 pr-2 text-sm font-semibold transition-transform hover:-translate-y-0.5",
-                    plan.accent
-                      ? "bg-cream text-ink"
-                      : "border border-border bg-background text-foreground",
-                  )}
-                >
-                  {plan.cta}
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
-                    <ArrowRight className="h-4 w-4" />
-                  </span>
-                </Link>
+                {plan.tier === "free" ? (
+                  <Link
+                    to={startTo}
+                    className="mt-8 inline-flex items-center justify-between rounded-full border border-border bg-background py-2 pl-5 pr-2 text-sm font-semibold text-foreground transition-transform hover:-translate-y-0.5"
+                  >
+                    Start free
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
+                      <ArrowRight className="h-4 w-4" />
+                    </span>
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaywallTier(plan.tier);
+                      setPaywallOpen(true);
+                    }}
+                    className={cn(
+                      "mt-8 inline-flex items-center justify-between rounded-full py-2 pl-5 pr-2 text-sm font-semibold transition-transform hover:-translate-y-0.5",
+                      plan.accent
+                        ? "bg-cream text-ink"
+                        : "border border-border bg-background text-foreground",
+                    )}
+                  >
+                    Choose {plan.name}
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
+                      <ArrowRight className="h-4 w-4" />
+                    </span>
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -657,6 +632,15 @@ function Landing() {
           </div>
         </div>
       </footer>
+
+      <PaywallDialog
+        open={paywallOpen}
+        preselected={paywallTier}
+        onClose={() => {
+          setPaywallOpen(false);
+          setPaywallTier(null);
+        }}
+      />
     </div>
   );
 }

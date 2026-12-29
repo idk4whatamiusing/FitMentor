@@ -32,7 +32,7 @@ import {
   type Theme,
   type ThemeMode,
 } from "@/utils/theme";
-import { PLANS, PolarCheckout } from "@/components/ProfileSettings";
+import { PaywallDialog, clearPlanIntent, validPaidTier } from "@/components/Paywall";
 import { cn } from "@/utils/cn";
 import { useAuth, logout, forgetDevice, setUserPassword } from "@/utils/oauth";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
@@ -196,7 +196,8 @@ function SettingsPage() {
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [sub, setSub] = useState<Subscription | null>(() => loadSubscription());
-  const [checkoutTier, setCheckoutTier] = useState<PlanTier | null>(null);
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
   const [prefs, setPrefs] = useState<NotifPrefs>({ reply: true, reshare: true, follow: true });
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [resolvedTheme, setResolvedTheme] = useState<Theme>("dark");
@@ -299,6 +300,18 @@ function SettingsPage() {
     };
     poll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Pricing popup → sign-up resume: ?plan=<tier> opens the paywall here.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const plan = validPaidTier(params.get("plan"));
+    if (!plan) return;
+    clearPlanIntent();
+    setPaywallTier(plan);
+    setPaywallOpen(true);
+    setSection("plan");
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}#plan`);
   }, []);
 
   const loadBlocked = async () => {
@@ -859,49 +872,20 @@ function SettingsPage() {
           <p className="mt-1 max-w-md text-sm text-muted-foreground">
             {isPlayBuild
               ? "Paid plans arrive on Google Play soon. Training, logging and your daily coach stay free."
-              : "Upgrade for an unlimited coach, custom meal plans and deeper feedback. Cancel any time."}
+              : "Upgrade for higher AI coach limits. Cancel anytime via Polar."}
           </p>
           {!isPlayBuild ? (
-            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {PLANS.map((plan) => (
-                <button
-                  key={plan.tier}
-                  type="button"
-                  onClick={() => setCheckoutTier(plan.tier)}
-                  className={cn(
-                    "rounded-2xl border p-5 text-left transition-colors",
-                    plan.accent
-                      ? "border-orange bg-orange/5"
-                      : "border-border hover:border-foreground/25",
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="font-wordmark text-[11px] uppercase tracking-[0.14em]">
-                      {plan.name}
-                    </p>
-                    {plan.accent ? (
-                      <span className="rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-ink">
-                        Best
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-4 text-3xl font-medium tabular-nums">
-                    ₹{plan.price}
-                    <span className="ml-1 text-xs font-normal text-muted-foreground">
-                      /{plan.period}
-                    </span>
-                  </p>
-                  <ul className="mt-4 space-y-1.5">
-                    {plan.features.map((feature) => (
-                      <li key={feature} className="flex items-start gap-2 text-xs text-muted-foreground">
-                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange" />
-                        {feature}
-                      </li>
-                    ))}
-                  </ul>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPaywallTier(null);
+                setPaywallOpen(true);
+              }}
+              className="mt-5 inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-xs font-semibold text-background transition-transform hover:-translate-y-0.5"
+            >
+              View plans
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
           ) : null}
         </div>
       )}
@@ -1350,9 +1334,14 @@ function SettingsPage() {
         )}
       </div>
 
-      {checkoutTier ? (
-        <PolarCheckout tier={checkoutTier} onClose={() => setCheckoutTier(null)} />
-      ) : null}
+      <PaywallDialog
+        open={paywallOpen}
+        preselected={paywallTier}
+        onClose={() => {
+          setPaywallOpen(false);
+          setPaywallTier(null);
+        }}
+      />
     </MobileShell>
   );
 }
