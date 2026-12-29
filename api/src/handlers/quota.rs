@@ -338,7 +338,7 @@ async fn bump_day_counter(store: &DynamoStore, day: &str, key: &str, expires_at:
 pub(crate) async fn bump_counter(store: &DynamoStore, pk: &str, key: &str, expires_at: i64) {
     let sk = DynamoStore::key_for_id(key);
     for _ in 0..3 {
-        let old: Option<DynamoRow> = store.get(&pk, &sk).await.unwrap_or_default();
+        let old: Option<DynamoRow> = store.get(pk, &sk).await.unwrap_or_default();
         let used = old
             .as_ref()
             .and_then(|row| row.payload.get("used"))
@@ -347,7 +347,7 @@ pub(crate) async fn bump_counter(store: &DynamoStore, pk: &str, key: &str, expir
         let payload = json!({ "key": key, "used": used + 1, "expires_at": expires_at });
         let result = store
             .put(
-                &pk,
+                pk,
                 &sk,
                 &payload,
                 old.as_ref().map(|row| row.raw_payload.as_str()),

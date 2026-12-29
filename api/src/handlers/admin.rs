@@ -90,19 +90,6 @@ fn require_admin(state: &AppState, auth_user: &auth::AuthUser) -> ApiResult<()> 
     }
 }
 
-fn is_moderator(state: &AppState, auth_user: &auth::AuthUser) -> bool {
-    if is_admin(state, auth_user) {
-        return true;
-    }
-    let email = auth_user.email.to_lowercase();
-    state.config.admin_mod_emails.iter().any(|e| e == &email)
-        || state
-            .config
-            .admin_mod_user_ids
-            .iter()
-            .any(|id| id == &auth_user.user_id)
-}
-
 /// Kill-switch defaults. Stored flags (admin_flags table, RECORD row) merge
 /// over these; anything absent means "on".
 pub(crate) fn default_flags() -> Value {
