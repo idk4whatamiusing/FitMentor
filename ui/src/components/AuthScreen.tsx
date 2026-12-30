@@ -393,13 +393,13 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               ) : (
                 <form onSubmit={submitForgot} className="mt-6 space-y-3">
                   <label className="block">
-                    <span className="label-micro text-muted-foreground">Email or admin username</span>
+                    <span className="label-micro text-muted-foreground">Email</span>
                     <input
                       type="text" inputMode="email"
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Email or admin username"
+                      placeholder="you@example.com"
                       className={`${inputClass} mt-1.5`}
                     />
                   </label>
@@ -443,13 +443,13 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   </label>
                 ) : null}
                 <label className="block">
-                  <span className="label-micro text-muted-foreground">Email or admin username</span>
+                  <span className="label-micro text-muted-foreground">Email</span>
                   <input
                     type="text" inputMode="email"
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Email or admin username"
+                    placeholder="you@example.com"
                     className={`${inputClass} mt-1.5`}
                   />
                 </label>
