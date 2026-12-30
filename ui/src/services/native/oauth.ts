@@ -186,6 +186,21 @@ export async function verifyEmailTotp(input: {
   return { ok: true, user: toEmailUser(res.data.user) };
 }
 
+export async function checkAdminSession() {
+  let token: string | null = null;
+  try {
+    token = localStorage.getItem("fitmentor.adminToken");
+  } catch {
+    return { valid: false };
+  }
+  if (!token) return { valid: false };
+  const res = await apiJson("/v1/admin/unlock/status", {
+    authed: true,
+    body: {},
+  });
+  return { valid: Boolean(res.data?.valid) };
+}
+
 export async function fetchTotpStatus() {
   const res = await apiJson("/v1/user/me", { method: "GET", authed: true });
   if (!res.ok) return { enabled: false };

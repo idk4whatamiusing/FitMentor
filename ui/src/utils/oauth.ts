@@ -429,6 +429,30 @@ export const resendVerification = createServerFn({ method: "POST" }).handler(asy
   return { ok: true as const };
 });
 
+export const checkAdminSession = createServerFn({ method: "GET" }).handler(async () => {
+  const token = getCookie("fitmentor_admin");
+  if (!token) return { valid: false };
+  const apiUrl = getEnv("API_URL");
+  const apiKey = getApiKey();
+  if (!apiUrl || !apiKey) return { valid: false };
+  try {
+    const resp = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/admin/unlock/status`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": apiKey,
+        "X-Admin-Token": token,
+      },
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data: any = await resp.json().catch(() => null);
+    return { valid: Boolean(data?.valid) };
+  } catch {
+    return { valid: false };
+  }
+});
+
 export const fetchEmailStatus = createServerFn({ method: "GET" }).handler(async () => {
   const session = await currentSession();
   if (!session) return { ok: false as const, verified: true };

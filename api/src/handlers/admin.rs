@@ -1726,7 +1726,12 @@ pub async fn admin_unlock_verify(
 
 /// POST /v1/admin/unlock/status — is the presented admin token still valid?
 pub async fn admin_unlock_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    auth::require_user(&headers, &state.config)?;
+    // Pages proxy (API key) or any signed-in session may ask.
+    if auth::require_api_key(&headers, &state.config).is_err()
+        && auth::require_user(&headers, &state.config).is_err()
+    {
+        return Err(ApiError::Unauthorized);
+    }
     Ok(Json(
         json!({ "valid": admin_token_valid(&state, &headers) }),
     ))

@@ -241,12 +241,18 @@ export const proxyAdminLock = createServerFn({ method: "POST" }).handler(async (
 
 async function adminFetch(path: string, init?: RequestInit) {
   const session = await resolveSession();
-  if (!session) return null;
   const adminToken = getCookie(ADMIN_COOKIE);
+  if (!session && !adminToken) return null;
   const res = await fetch(`${apiUrl()}${path}`, {
     ...init,
     headers: {
-      ...authHeaders(session.sub, session.email),
+      ...(session
+        ? authHeaders(session.sub, session.email)
+        : {
+            "X-Api-Key": getEnv("API_SHARED_SECRET") ?? "",
+            "X-User-Id": "admin-console",
+            "Content-Type": "application/json",
+          }),
       ...(adminToken ? { "X-Admin-Token": adminToken } : {}),
       ...((init?.headers as Record<string, string> | undefined) ?? {}),
     },
