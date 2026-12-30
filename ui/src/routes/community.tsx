@@ -436,7 +436,7 @@ function CommunityPage() {
     return () => clearInterval(t);
   }, [dmPartner, loadDmThread]);
   const openDm = (partner: { userId: string; name: string; avatarUrl: string | null }) => {
-    selectTab("messages");
+    setMessagesOpen(false);
     setDmPartner(partner);
     setDmInput("");
   };
@@ -457,6 +457,8 @@ function CommunityPage() {
     }
   };
   const dmTotalUnread = dmConversations.reduce((n, c) => n + (c.unread ?? 0), 0);
+  const [lbDialogOpen, setLbDialogOpen] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [modSettingsOpen, setModSettingsOpen] = useState(false);
   const [rulesDraft, setRulesDraft] = useState("");
@@ -2125,8 +2127,11 @@ function CommunityPage() {
 
                 <button
                   type="button"
-                  onClick={() => selectTab("messages")}
-                  className={navClass(tab === "messages" && !isSearching)}
+                  onClick={() => {
+                    setMessagesOpen(true);
+                    void loadDmConversations();
+                  }}
+                  className={navClass(false)}
                 >
                   <MessageCircle className="h-4 w-4 shrink-0" /> Messages
                   {dmTotalUnread > 0 ? (
@@ -2424,7 +2429,17 @@ function CommunityPage() {
                   type="button"
                   role="tab"
                   aria-selected={tab === value && !authorView && !communityView}
-                  onClick={() => selectTab(value)}
+                  onClick={() => {
+                    if (value === "leaderboard") {
+                      setLbDialogOpen(true);
+                      void loadLeaderboard();
+                    } else if (value === "messages") {
+                      setMessagesOpen(true);
+                      void loadDmConversations();
+                    } else {
+                      selectTab(value);
+                    }
+                  }}
                   className={`shrink-0 flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                     tab === value
                       ? "bg-foreground text-background"
@@ -2706,7 +2721,7 @@ function CommunityPage() {
             </>
           ) : null}
 
-          <Dialog open={tab === "messages" && !!dmPartner} onOpenChange={(o) => { if (!o) setDmPartner(null); }}>
+          <Dialog open={!!dmPartner} onOpenChange={(o) => { if (!o) setDmPartner(null); }}>
           <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
             {tab === "messages" && dmPartner ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
@@ -3095,9 +3110,10 @@ function CommunityPage() {
           </DialogContent>
         </Dialog>
 
-          {tab === "leaderboard" && !authorView && !communityView && !isSearching ? (
+          <Dialog open={lbDialogOpen} onOpenChange={setLbDialogOpen}>
+            <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            <div className="p-4 sm:p-5">
             <section
-              className="mt-4 rounded-2xl border border-border bg-background p-4"
               aria-label="Streak leaderboard"
             >
               <p className="flex items-center gap-2 text-base font-semibold">
@@ -3175,11 +3191,14 @@ function CommunityPage() {
                 </p>
               ) : null}
             </section>
-          ) : null}
+            </div>
+            </DialogContent>
+          </Dialog>
 
-          {tab === "messages" && !dmPartner && !authorView && !isSearching ? (
+          <Dialog open={messagesOpen} onOpenChange={setMessagesOpen}>
+            <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            <div className="p-4 sm:p-5">
             <section
-              className="mt-4 rounded-2xl border border-border bg-background p-4"
               aria-label="Messages"
             >
               <p className="text-base font-semibold">Messages</p>
@@ -3218,13 +3237,14 @@ function CommunityPage() {
                     <button
                       key={conv.user_id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setMessagesOpen(false);
                         setDmPartner({
                           userId: conv.user_id,
                           name: conv.name,
                           avatarUrl: conv.avatar_url ?? null,
-                        })
-                      }
+                        });
+                      }}
                       className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-secondary"
                     >
                       <Avatar
@@ -3259,7 +3279,9 @@ function CommunityPage() {
                 )}
               </div>
             </section>
-          ) : null}
+            </div>
+            </DialogContent>
+          </Dialog>
 
           {tab === "explore" && !authorView && !communityView && !isSearching ? (
             <div className="mt-4 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
@@ -3868,7 +3890,7 @@ function CommunityPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    selectTab("leaderboard");
+                    setLbDialogOpen(true);
                     void loadLeaderboard();
                   }}
                   className="text-[11px] font-semibold text-orange hover:underline"
