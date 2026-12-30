@@ -245,3 +245,75 @@ export async function proxyMealPlan(): Promise<unknown> {
   const body = await requestOrNull<Record<string, unknown>>("/v1/meal/today");
   return body ?? { error: "meal plan not found" };
 }
+
+export async function proxyAdminUnlock(opts: {
+  data: { username: string; password: string };
+}): Promise<
+  | { ok: true; requiresTotp: false }
+  | { ok: true; requiresTotp: true; challenge: string }
+  | { ok: false; error: string }
+> {
+  try {
+    const body: any = await request("/v1/admin/unlock", {
+      method: "POST",
+      body: JSON.stringify(opts.data),
+    });
+    if (body?.token) {
+      try {
+        localStorage.setItem("fitmentor.adminToken", body.token);
+      } catch {
+        // storage unavailable
+      }
+      return { ok: true, requiresTotp: false };
+    }
+    if (body?.requiresTotp && body?.challenge) {
+      return { ok: true, requiresTotp: true, challenge: body.challenge };
+    }
+    return { ok: false, error: "Unexpected response from server" };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Could not unlock admin" };
+  }
+}
+
+export async function proxyAdminUnlockVerify(opts: {
+  data: { code: string; challenge: string };
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const body: any = await request("/v1/admin/unlock/verify", {
+      method: "POST",
+      body: JSON.stringify(opts.data),
+    });
+    if (body?.token) {
+      try {
+        localStorage.setItem("fitmentor.adminToken", body.token);
+      } catch {
+        // storage unavailable
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: "Invalid code" };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Invalid code" };
+  }
+}
+
+export async function proxyAdminUnlockStatus(): Promise<{ valid: boolean }> {
+  try {
+    const body: any = await request("/v1/admin/unlock/status", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return { valid: Boolean(body?.valid) };
+  } catch {
+    return { valid: false };
+  }
+}
+
+export async function proxyAdminLock(): Promise<{ ok: true }> {
+  try {
+    localStorage.removeItem("fitmentor.adminToken");
+  } catch {
+    // storage unavailable
+  }
+  return { ok: true };
+}

@@ -82,8 +82,23 @@ async fn audit(store: &DynamoStore, admin_sub: &str, action: &str, target: &str,
         .await;
 }
 
-fn require_admin(state: &AppState, auth_user: &auth::AuthUser) -> ApiResult<()> {
-    if is_admin(state, auth_user) {
+fn admin_token_valid(state: &AppState, headers: &HeaderMap) -> bool {
+    let Some(token) = headers
+        .get("x-admin-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+    else {
+        return false;
+    };
+    auth::verify_token_subject(&state.config, token).as_deref() == Some("admin-console")
+}
+
+fn require_admin(
+    state: &AppState,
+    auth_user: &auth::AuthUser,
+    headers: &HeaderMap,
+) -> ApiResult<()> {
+    if is_admin(state, auth_user) || admin_token_valid(state, headers) {
         Ok(())
     } else {
         Err(ApiError::Forbidden)
@@ -118,7 +133,7 @@ pub(crate) async fn flags_value(store: &DynamoStore) -> Value {
 /// GET /v1/admin/flags — owner-only kill switches.
 pub async fn get_flags(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     Ok(Json(json!({ "flags": flags_value(&state.dynamo).await })))
 }
 
@@ -129,7 +144,7 @@ pub async fn update_flags(
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let incoming = parsed
@@ -275,7 +290,10 @@ pub async fn overview(
 ) -> ApiResult {
     let range_days = query.days.unwrap_or(30).clamp(7, 90);
     let auth_user = auth::require_user(&headers, &state.config)?;
-    let admin = is_admin(&state, &auth_user);
+    let admin = is_admin(&state, &auth_user) || admin_token_valid(&state, &headers);
+    if !admin {
+        return Err(ApiError::Forbidden);
+    }
     let store = &state.dynamo;
     let users = all_users(store).await?;
     let real: Vec<&AdminUser> = users.iter().filter(|u| u.is_real()).collect();
@@ -673,7 +691,10 @@ pub async fn users(
     Query(query): Query<AdminUsersQuery>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    let admin = is_admin(&state, &auth_user);
+    let admin = is_admin(&state, &auth_user) || admin_token_valid(&state, &headers);
+    if !admin {
+        return Err(ApiError::Forbidden);
+    }
     let store = &state.dynamo;
     // Who the viewer has personally blocked (for Block/Unblock buttons).
     let viewer_blocks: HashSet<String> = store
@@ -796,7 +817,7 @@ pub async fn user_detail(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     let tier = quota::tier_for_user(store, &target.sub)
@@ -924,7 +945,7 @@ pub async fn ban_user(
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
@@ -955,7 +976,7 @@ pub async fn unban_user(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     set_banned(store, &target, false, "").await?;
@@ -977,7 +998,7 @@ pub async fn reset_quota(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     delete_all(store, &user_partition("ai_quota_v2", &target.sub)).await;
@@ -1008,7 +1029,7 @@ pub async fn grant_quota(
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     let parsed: Value =
@@ -1056,7 +1077,7 @@ pub async fn comp_plan(
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     let parsed: Value =
@@ -1154,7 +1175,7 @@ pub async fn export_user(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     let logs = payloads_of(store, &user_partition("daily_logs", &target.id)).await;
@@ -1213,7 +1234,7 @@ pub async fn delete_user(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
     if target.sub == auth_user.user_id {
@@ -1247,7 +1268,7 @@ pub async fn preview_user(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let target = load_target(&state.dynamo, &id).await?;
     audit(
         &state.dynamo,
@@ -1267,7 +1288,7 @@ pub async fn audit_list(
     Query(query): Query<AdminUsersQuery>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200) as usize;
     let mut rows = state
         .dynamo
@@ -1309,7 +1330,7 @@ pub async fn create_broadcast(
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
@@ -1364,7 +1385,7 @@ pub async fn create_broadcast(
 /// GET /v1/admin/broadcasts — owner-only recent broadcasts.
 pub async fn list_broadcasts(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let mut rows = state
         .dynamo
         .query(&table_partition("admin_broadcasts"))
@@ -1382,7 +1403,7 @@ pub async fn cancel_broadcast(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let pk = table_partition("admin_broadcasts");
     let row = store
@@ -1610,13 +1631,114 @@ async fn purge_user_data(store: &DynamoStore, target: &AdminUser) {
 /// POST /v1/admin/cleanup-test-data — owner-only removal of synthetic
 /// `@example.test` accounts and everything they created. Dry-run by
 /// default; pass `{ "dryRun": false, "confirm": "DELETE" }` to execute.
+
+// ── Admin username/password unlock (+ optional TOTP) ─────────────────────
+
+#[derive(Deserialize)]
+struct AdminUnlockRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct AdminUnlockVerifyRequest {
+    code: String,
+    challenge: String,
+}
+
+const ADMIN_TOKEN_TTL_SECS: i64 = 12 * 3600;
+const ADMIN_CHALLENGE_TTL_SECS: i64 = 300;
+
+/// POST /v1/admin/unlock — step 1: username + password (Pages server only,
+/// requires the shared API key). Issues a TOTP challenge when 2FA is set.
+pub async fn admin_unlock(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    auth::require_user(&headers, &state.config)?;
+    if state.config.admin_password_hash.is_empty() {
+        return Err(ApiError::ServiceUnavailable("admin_not_configured".into()));
+    }
+    let request: AdminUnlockRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let key = format!("admin:{}", request.username.trim().to_lowercase());
+    if crate::handlers::auth_api::attempt_count(&state.dynamo, &key).await >= 10 {
+        return Err(ApiError::BadRequest(
+            "Too many attempts. Try again in an hour.".into(),
+        ));
+    }
+    let username_ok = request.username.trim() == state.config.admin_username;
+    let password_ok = crate::handlers::auth_api::verify_password_value(
+        &request.password,
+        &state.config.admin_password_hash,
+    );
+    if !username_ok || !password_ok {
+        crate::handlers::auth_api::bump_attempts(&state.dynamo, &key).await;
+        return Err(ApiError::BadRequest("Invalid username or password".into()));
+    }
+    crate::handlers::auth_api::clear_attempts(&state.dynamo, &key).await;
+    if state.config.admin_totp_secret.is_empty() {
+        let token =
+            auth::issue_token_with_ttl(&state.config, "admin-console", "", ADMIN_TOKEN_TTL_SECS)?;
+        return Ok(Json(json!({ "token": token })));
+    }
+    let challenge = auth::issue_token_with_ttl(
+        &state.config,
+        "admin-challenge",
+        "",
+        ADMIN_CHALLENGE_TTL_SECS,
+    )?;
+    Ok(Json(
+        json!({ "requiresTotp": true, "challenge": challenge }),
+    ))
+}
+
+/// POST /v1/admin/unlock/verify — step 2: TOTP code for the challenge.
+pub async fn admin_unlock_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    auth::require_user(&headers, &state.config)?;
+    let request: AdminUnlockVerifyRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let subject = auth::verify_token_subject(&state.config, &request.challenge)
+        .ok_or(ApiError::Unauthorized)?;
+    if subject != "admin-challenge" {
+        return Err(ApiError::Unauthorized);
+    }
+    let counter = crate::handlers::auth_api::totp_verify(
+        &state.config.admin_totp_secret,
+        &request.code,
+        Utc::now().timestamp(),
+    )
+    .ok_or_else(|| ApiError::BadRequest("Invalid code".into()))?;
+    if !crate::handlers::auth_api::totp_consume(&state.dynamo, "admin-console", counter).await {
+        return Err(ApiError::BadRequest(
+            "Code already used — try a fresh one".into(),
+        ));
+    }
+    let token =
+        auth::issue_token_with_ttl(&state.config, "admin-console", "", ADMIN_TOKEN_TTL_SECS)?;
+    Ok(Json(json!({ "token": token })))
+}
+
+/// POST /v1/admin/unlock/status — is the presented admin token still valid?
+pub async fn admin_unlock_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    auth::require_user(&headers, &state.config)?;
+    Ok(Json(
+        json!({ "valid": admin_token_valid(&state, &headers) }),
+    ))
+}
+
 pub async fn cleanup_test_data(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
-    require_admin(&state, &auth_user)?;
+    require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;

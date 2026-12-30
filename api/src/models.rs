@@ -28,6 +28,12 @@ pub struct UserRow {
     pub admin_notes: Option<String>,
     #[serde(default)]
     pub admin_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub totp_secret_enc: Option<String>,
+    #[serde(default)]
+    pub totp_enabled: Option<bool>,
+    #[serde(default)]
+    pub recovery_code_hashes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
@@ -132,6 +138,7 @@ impl UserRow {
             "name": self.name,
             "created_at": self.created_at,
             "account_kind": self.account_kind.as_deref().unwrap_or("real"),
+            "totpEnabled": self.totp_enabled.unwrap_or(false),
         })
     }
 }

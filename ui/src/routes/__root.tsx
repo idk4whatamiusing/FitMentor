@@ -189,5 +189,5 @@ function ClientOnlyToaster() {
     return () => observer.disconnect();
   }, []);
   if (!mounted) return null;
-  return <Toaster theme={isDark ? "dark" : "light"} position="top-center" />;
+  return <Toaster theme={isDark ? "dark" : "light"} position="top-right" />;
 }

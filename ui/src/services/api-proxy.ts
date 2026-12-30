@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
+import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
 import { resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 
@@ -141,12 +141,115 @@ export const proxyCoachQuota = createServerFn({ method: "GET" }).handler(async (
   };
 });
 
+const ADMIN_COOKIE = "fitmentor_admin";
+
+function apiKeyHeaders(): Record<string, string> {
+  return {
+    "X-Api-Key": getEnv("API_SHARED_SECRET") ?? "",
+    "Content-Type": "application/json",
+  };
+}
+
+function setAdminCookie(token: string) {
+  setResponseHeader(
+    "Set-Cookie",
+    `${ADMIN_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200`,
+  );
+}
+
+export const proxyAdminUnlock = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { username: string; password: string })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    if (!session) return { ok: false as const, error: "Not signed in" };
+    try {
+      const res = await fetch(`${apiUrl()}/v1/admin/unlock`, {
+        method: "POST",
+        headers: authHeaders(session.sub, session.email),
+        body: JSON.stringify(data),
+      });
+      const body: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          ok: false as const,
+          error: body?.error?.message ?? "Could not unlock admin",
+        };
+      }
+      if (body?.token) {
+        setAdminCookie(body.token);
+        return { ok: true as const, requiresTotp: false as const };
+      }
+      if (body?.requiresTotp && body?.challenge) {
+        return { ok: true as const, requiresTotp: true as const, challenge: body.challenge as string };
+      }
+      return { ok: false as const, error: "Unexpected response from server" };
+    } catch {
+      return { ok: false as const, error: "Could not reach the server" };
+    }
+  });
+
+export const proxyAdminUnlockVerify = createServerFn({ method: "POST" })
+  .validator((d: unknown) => d as { code: string; challenge: string })
+  .handler(async ({ data }) => {
+    const session = await resolveSession();
+    if (!session) return { ok: false as const, error: "Not signed in" };
+    try {
+      const res = await fetch(`${apiUrl()}/v1/admin/unlock/verify`, {
+        method: "POST",
+        headers: authHeaders(session.sub, session.email),
+        body: JSON.stringify(data),
+      });
+      const body: any = await res.json().catch(() => null);
+      if (!res.ok || !body?.token) {
+        return {
+          ok: false as const,
+          error: body?.error?.message ?? "Invalid code",
+        };
+      }
+      setAdminCookie(body.token);
+      return { ok: true as const };
+    } catch {
+      return { ok: false as const, error: "Could not reach the server" };
+    }
+  });
+
+export const proxyAdminUnlockStatus = createServerFn({ method: "GET" }).handler(async () => {
+  const token = getCookie(ADMIN_COOKIE);
+  if (!token) return { valid: false };
+  const session = await resolveSession();
+  if (!session) return { valid: false };
+  try {
+    const res = await fetch(`${apiUrl()}/v1/admin/unlock/status`, {
+      method: "POST",
+      headers: { ...authHeaders(session.sub, session.email), "X-Admin-Token": token },
+      body: JSON.stringify({}),
+    });
+    const body: any = await res.json().catch(() => null);
+    return { valid: Boolean(body?.valid) };
+  } catch {
+    return { valid: false };
+  }
+});
+
+export const proxyAdminLock = createServerFn({ method: "POST" }).handler(async () => {
+  setResponseHeader(
+    "Set-Cookie",
+    `${ADMIN_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`,
+  );
+  return { ok: true as const };
+});
+
 async function adminFetch(path: string, init?: RequestInit) {
   const session = await resolveSession();
   if (!session) return null;
+  const adminToken = getCookie(ADMIN_COOKIE);
   const res = await fetch(`${apiUrl()}${path}`, {
     ...init,
-    headers: authHeaders(session.sub, session.email),
+    headers: {
+      ...authHeaders(session.sub, session.email),
+      ...(adminToken ? { "X-Admin-Token": adminToken } : {}),
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    },
   });
   if (!res.ok) return null;
   return res.json();

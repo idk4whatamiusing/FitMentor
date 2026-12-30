@@ -99,6 +99,23 @@ variable "admin_user_ids" {
   default = ""
 }
 
+variable "admin_username" {
+  type    = string
+  default = "admin"
+}
+
+variable "admin_password_hash" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
+variable "admin_totp_secret" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
 variable "admin_mod_emails" {
   type    = string
   default = ""
@@ -210,6 +227,9 @@ locals {
     POLAR_UNLIMITED_PRICE_ID   = var.polar_unlimited_price_id
     ADMIN_EMAILS               = var.admin_emails
     ADMIN_USER_IDS             = var.admin_user_ids
+    ADMIN_USERNAME             = var.admin_username
+    ADMIN_PASSWORD_HASH        = var.admin_password_hash
+    ADMIN_TOTP_SECRET          = var.admin_totp_secret
     ADMIN_MOD_EMAILS           = var.admin_mod_emails
     ADMIN_MOD_USER_IDS         = var.admin_mod_user_ids
     RESEND_API_KEY             = var.resend_api_key

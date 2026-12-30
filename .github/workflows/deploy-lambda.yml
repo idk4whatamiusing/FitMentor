@@ -96,6 +96,9 @@ jobs:
           TF_VAR_email_from: ${{ secrets.EMAIL_FROM }}
           TF_VAR_admin_emails: ${{ secrets.ADMIN_EMAILS }}
           TF_VAR_admin_user_ids: ${{ secrets.ADMIN_USER_IDS }}
+          TF_VAR_admin_username: ${{ secrets.ADMIN_USERNAME }}
+          TF_VAR_admin_password_hash: ${{ secrets.ADMIN_PASSWORD_HASH }}
+          TF_VAR_admin_totp_secret: ${{ secrets.ADMIN_TOTP_SECRET }}
           TF_VAR_admin_mod_emails: ${{ secrets.ADMIN_MOD_EMAILS }}
           TF_VAR_admin_mod_user_ids: ${{ secrets.ADMIN_MOD_USER_IDS }}
         run: |

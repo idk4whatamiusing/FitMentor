@@ -33,6 +33,10 @@ import {
   proxyAdminCancelBroadcast,
   proxyAdminAudit,
   proxyAdminCleanup,
+  proxyAdminUnlock,
+  proxyAdminUnlockVerify,
+  proxyAdminUnlockStatus,
+  proxyAdminLock,
 } from "@/services/api-proxy";
 import type {
   AdminBroadcast,
@@ -108,6 +112,60 @@ function AdminPage() {
   const cancelBroadcastFn = useServerFn(proxyAdminCancelBroadcast);
   const getAudit = useServerFn(proxyAdminAudit);
   const runCleanup = useServerFn(proxyAdminCleanup);
+  const unlockStatusFn = useServerFn(proxyAdminUnlockStatus);
+  const unlockFn = useServerFn(proxyAdminUnlock);
+  const unlockVerifyFn = useServerFn(proxyAdminUnlockVerify);
+  const lockFn = useServerFn(proxyAdminLock);
+  const [unlocked, setUnlocked] = useState<boolean | null>(null);
+  const [lockUser, setLockUser] = useState("");
+  const [lockPass, setLockPass] = useState("");
+  const [lockCode, setLockCode] = useState("");
+  const [lockChallenge, setLockChallenge] = useState<string | null>(null);
+  const [lockError, setLockError] = useState("");
+  const [lockBusy, setLockBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    unlockStatusFn()
+      .then((r) => {
+        if (active) setUnlocked(Boolean(r?.valid));
+      })
+      .catch(() => {
+        if (active) setUnlocked(false);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const submitUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLockError("");
+    setLockBusy(true);
+    try {
+      if (lockChallenge) {
+        const r: any = await unlockVerifyFn({ data: { code: lockCode.trim(), challenge: lockChallenge } });
+        if (r?.ok) {
+          setUnlocked(true);
+        } else {
+          setLockError(r?.error ?? "Invalid code");
+        }
+      } else {
+        const r: any = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
+        if (!r?.ok) {
+          setLockError(r?.error ?? "Invalid username or password");
+        } else if (r.requiresTotp) {
+          setLockChallenge(r.challenge);
+          setLockPass("");
+        } else {
+          setUnlocked(true);
+        }
+      }
+    } catch {
+      setLockError("Could not unlock admin");
+    } finally {
+      setLockBusy(false);
+    }
+  };
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -216,9 +274,10 @@ function AdminPage() {
   };
 
   useEffect(() => {
+    if (unlocked !== true) return;
     void loadOverview(rangeDays);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeDays]);
+  }, [rangeDays, unlocked]);
 
   useEffect(() => {
     if (overview) {
@@ -458,6 +517,89 @@ function AdminPage() {
       overview.planCounts.unlimited
     : 0;
 
+  if (unlocked === null) {
+    return (
+      <MobileShell wide>
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader className="h-4 w-4 animate-spin text-orange" /> Checking admin session…
+          </p>
+        </div>
+      </MobileShell>
+    );
+  }
+  if (!unlocked) {
+    return (
+      <MobileShell wide>
+        <div className="flex min-h-[70vh] items-center justify-center px-5">
+          <form
+            onSubmit={submitUnlock}
+            className="w-full max-w-sm rounded-[2rem] border border-border bg-card p-6 sm:p-8"
+          >
+            <span className="inline-flex rounded-full bg-orange/15 p-3">
+              <Lock className="h-5 w-5 text-orange" aria-hidden />
+            </span>
+            <h1 className="mt-4 text-xl font-semibold tracking-tight">Admin locked</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Enter the admin username and password to continue.
+            </p>
+            {lockChallenge ? (
+              <label className="mt-6 block">
+                <span className="label-micro text-muted-foreground">Authenticator code</span>
+                <input
+                  value={lockCode}
+                  onChange={(e) => setLockCode(e.target.value)}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  maxLength={6}
+                  placeholder="123456"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-center text-lg tracking-[0.3em] outline-none focus:border-orange"
+                />
+              </label>
+            ) : (
+              <div className="mt-6 space-y-3">
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Username</span>
+                  <input
+                    value={lockUser}
+                    onChange={(e) => setLockUser(e.target.value)}
+                    autoComplete="username"
+                    autoFocus
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                  />
+                </label>
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Password</span>
+                  <input
+                    type="password"
+                    value={lockPass}
+                    onChange={(e) => setLockPass(e.target.value)}
+                    autoComplete="current-password"
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                  />
+                </label>
+              </div>
+            )}
+            {lockError ? (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {lockError}
+              </p>
+            ) : null}
+            <button
+              type="submit"
+              disabled={lockBusy}
+              className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+            >
+              {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
+              {lockChallenge ? "Verify code" : "Unlock admin"}
+            </button>
+          </form>
+        </div>
+      </MobileShell>
+    );
+  }
+
   return (
     <MobileShell wide>
       <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-8 lg:px-8">
@@ -472,7 +614,7 @@ function AdminPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Admin</h1>
             <p className="text-xs text-muted-foreground">
-              Growth analytics — headline numbers for signed-in users, full details for the owner.
+              Growth analytics — full details for the owner.
               {lastUpdated ? ` Updated ${lastUpdated}.` : ""}
             </p>
           </div>
@@ -514,6 +656,21 @@ function AdminPage() {
               aria-label="Refresh analytics"
             >
               <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await lockFn().catch(() => undefined);
+                setUnlocked(false);
+                setOverview(null);
+                setDetail(null);
+                setSelectedId(null);
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground"
+              aria-label="Lock admin"
+              title="Lock admin"
+            >
+              <Lock className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

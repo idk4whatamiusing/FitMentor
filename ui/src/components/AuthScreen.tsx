@@ -7,6 +7,7 @@ import {
   requestPasswordReset,
   signInWithEmail,
   signUpWithEmail,
+  verifyEmailTotp,
 } from "@/utils/oauth";
 import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
 import { SectionLabel, Wordmark } from "@/components/editorial";
@@ -48,6 +49,9 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailError, setEmailError] = useState("");
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [totpChallenge, setTotpChallenge] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [totpUseRecovery, setTotpUseRecovery] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const isSignup = mode === "signup";
 
@@ -83,6 +87,38 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     }
   };
 
+  const postAuthDestination = () => {
+    const intent = storedPlanIntent();
+    return intent && !isSignup
+      ? `/settings?plan=${intent}#plan`
+      : isSignup
+        ? "/onboarding"
+        : "/home";
+  };
+
+  const submitTotp = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!totpChallenge) return;
+    setEmailError("");
+    setEmailBusy(true);
+    try {
+      const result = await verifyEmailTotp({
+        data: totpUseRecovery
+          ? { recoveryCode: totpCode.trim(), challenge: totpChallenge }
+          : { code: totpCode.trim(), challenge: totpChallenge },
+      });
+      if (result.ok && "user" in result) {
+        window.location.href = postAuthDestination();
+      } else {
+        setEmailError(result.ok ? "Invalid code" : result.error);
+        setEmailBusy(false);
+      }
+    } catch {
+      setEmailError("Could not verify the code. Please try again.");
+      setEmailBusy(false);
+    }
+  };
+
   const submitEmail = async (event: React.FormEvent) => {
     event.preventDefault();
     setEmailError("");
@@ -103,12 +139,13 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       const result = isSignup
         ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim() } })
         : await signInWithEmail({ data: { email: email.trim(), password } });
-      if (result.ok) {
-        const intent = storedPlanIntent();
+      if (result.ok && "requiresTotp" in result && result.requiresTotp) {
+        setTotpChallenge(result.challenge);
+        setEmailBusy(false);
+      } else if (result.ok) {
         // New users always finish onboarding first (welcome paywall there
         // resumes the intent); returning users with intent go to checkout.
-        window.location.href =
-          intent && !isSignup ? `/settings?plan=${intent}#plan` : isSignup ? "/onboarding" : "/home";
+        window.location.href = postAuthDestination();
       } else {
         setEmailError(result.error);
         setEmailBusy(false);
@@ -222,7 +259,54 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               <span className="h-px flex-1 bg-border" />
             </div>
 
-            {forgotOpen ? (
+            {totpChallenge ? (
+              <form onSubmit={submitTotp} className="mt-6 space-y-3">
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Two-factor check — enter the {totpUseRecovery ? "recovery code" : "6-digit code"}{" "}
+                  from your authenticator app.
+                </p>
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">
+                    {totpUseRecovery ? "Recovery code" : "Authenticator code"}
+                  </span>
+                  <input
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    inputMode={totpUseRecovery ? "text" : "numeric"}
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={totpUseRecovery ? 20 : 6}
+                    placeholder={totpUseRecovery ? "XXXX-XXXX" : "123456"}
+                    className={`${inputClass} mt-1.5 text-center tracking-[0.2em]`}
+                  />
+                </label>
+                {emailError ? (
+                  <p role="alert" className="text-sm text-red-500">
+                    {emailError}
+                  </p>
+                ) : null}
+                <button
+                  type="submit"
+                  disabled={emailBusy || totpCode.trim().length < (totpUseRecovery ? 4 : 6)}
+                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                >
+                  {emailBusy ? "Verifying…" : "Verify and sign in"}
+                </button>
+                <p className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTotpUseRecovery((v) => !v);
+                      setTotpCode("");
+                      setEmailError("");
+                    }}
+                    className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {totpUseRecovery ? "Use an authenticator code instead" : "Use a recovery code instead"}
+                  </button>
+                </p>
+              </form>
+            ) : forgotOpen ? (
               forgotSent ? (
                 <p className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">
                   If an account exists for <span className="font-medium">{email.trim()}</span>, a

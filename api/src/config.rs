@@ -40,6 +40,9 @@ pub struct Config {
     pub admin_user_ids: Vec<String>,
     pub resend_api_key: String,
     pub email_from: String,
+    pub admin_username: String,
+    pub admin_password_hash: String,
+    pub admin_totp_secret: String,
     /// Moderator allowlist (emails, lowercase) — staff below owner.
     pub admin_mod_emails: Vec<String>,
     pub admin_mod_user_ids: Vec<String>,
@@ -138,6 +141,13 @@ impl Config {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "FitMentor <noreply@app.fitmentor.gt.tc>".to_string()),
+            admin_username: env::var("ADMIN_USERNAME")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "admin".to_string()),
+            admin_password_hash: env::var("ADMIN_PASSWORD_HASH").unwrap_or_default(),
+            admin_totp_secret: env::var("ADMIN_TOTP_SECRET").unwrap_or_default(),
             admin_mod_emails: env::var("ADMIN_MOD_EMAILS")
                 .unwrap_or_default()
                 .split(',')

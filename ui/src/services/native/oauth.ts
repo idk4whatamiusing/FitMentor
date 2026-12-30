@@ -117,7 +117,10 @@ export async function getGoogleAuthUrl(_opts?: {
 // (aliased to this file in mobile builds); stores the API JWT directly.
 
 export type EmailUser = { sub: string; email: string; name: string; emailVerified: boolean };
-export type EmailAuthResult = { ok: true; user: EmailUser } | { ok: false; error: string };
+export type EmailAuthResult =
+  | { ok: true; user: EmailUser }
+  | { ok: true; requiresTotp: true; challenge: string }
+  | { ok: false; error: string };
 
 async function apiJson(
   path: string,
@@ -158,6 +161,9 @@ function toEmailUser(user: any): EmailUser {
 
 async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
   const res = await apiJson(path, { body: payload });
+  if (res.data?.requiresTotp && res.data?.challenge) {
+    return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+  }
   const token = res.data?.token;
   if (!res.ok || !token || !res.data?.user?.sub) {
     return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
@@ -165,6 +171,61 @@ async function emailLoginOrSignup(path: string, payload: unknown): Promise<Email
   await setToken(String(token));
   markSessionVerified(true);
   return { ok: true, user: toEmailUser(res.data.user) };
+}
+
+export async function verifyEmailTotp(input: {
+  data: { code?: string; recoveryCode?: string; challenge: string };
+}): Promise<EmailAuthResult> {
+  const res = await apiJson("/v1/auth/email/verify-totp", { body: input.data });
+  const token = res.data?.token;
+  if (!res.ok || !token || !res.data?.user?.sub) {
+    return { ok: false, error: apiErrorMessage(res.data, "Invalid code") };
+  }
+  await setToken(String(token));
+  markSessionVerified(true);
+  return { ok: true, user: toEmailUser(res.data.user) };
+}
+
+export async function fetchTotpStatus() {
+  const res = await apiJson("/v1/user/me", { method: "GET", authed: true });
+  if (!res.ok) return { enabled: false };
+  return { enabled: Boolean(res.data?.data?.user?.totpEnabled) };
+}
+
+export async function setupTotp() {
+  const res = await apiJson("/v1/user/2fa/setup", { authed: true, body: {} });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Could not start 2FA setup"),
+    };
+  }
+  return {
+    ok: true as const,
+    secret: String(res.data?.secret ?? ""),
+    otpauthUrl: String(res.data?.otpauthUrl ?? ""),
+  };
+}
+
+export async function enableTotp(input: { data: { code: string } }) {
+  const res = await apiJson("/v1/user/2fa/enable", {
+    authed: true,
+    body: { code: input.data.code },
+  });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "Invalid code") };
+  }
+  return { ok: true as const, recoveryCodes: (res.data?.recoveryCodes ?? []) as string[] };
+}
+
+export async function disableTotp(input: {
+  data: { code?: string; recoveryCode?: string };
+}) {
+  const res = await apiJson("/v1/user/2fa/disable", { authed: true, body: input.data });
+  if (!res.ok) {
+    return { ok: false as const, error: apiErrorMessage(res.data, "Invalid code") };
+  }
+  return { ok: true as const };
 }
 
 export async function signInWithEmail(input: {

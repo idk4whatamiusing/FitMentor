@@ -66,6 +66,15 @@ pub fn require_user(headers: &HeaderMap, config: &Config) -> Result<AuthUser, Ap
 }
 
 pub fn issue_token(config: &Config, sub: &str, email: &str) -> Result<String, ApiError> {
+    issue_token_with_ttl(config, sub, email, config.jwt_ttl_days * 86_400)
+}
+
+pub fn issue_token_with_ttl(
+    config: &Config,
+    sub: &str,
+    email: &str,
+    ttl_secs: i64,
+) -> Result<String, ApiError> {
     if config.jwt_secret.is_empty() {
         return Err(ApiError::Internal("JWT_SECRET is not configured".into()));
     }
@@ -75,7 +84,7 @@ pub fn issue_token(config: &Config, sub: &str, email: &str) -> Result<String, Ap
         sub: sub.to_string(),
         email: email.to_string(),
         iat: now,
-        exp: now + config.jwt_ttl_days * 86_400,
+        exp: now + ttl_secs,
     };
     let payload = B64.encode(
         serde_json::to_vec(&claims)
@@ -117,6 +126,11 @@ fn verify_token(config: &Config, token: &str) -> Option<AuthUser> {
         user_id: claims.sub,
         email: claims.email,
     })
+}
+
+/// Subject of a valid token (signature + expiry checked), if any.
+pub(crate) fn verify_token_subject(config: &Config, token: &str) -> Option<String> {
+    verify_token(config, token).map(|user| user.user_id)
 }
 
 fn sign(secret: &str, data: &[u8]) -> Result<String, ApiError> {

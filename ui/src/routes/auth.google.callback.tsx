@@ -1,5 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { toast } from "sonner";
 import { exchangeGoogleCode } from "@/utils/oauth";
 
 export const Route = createFileRoute("/auth/google/callback")({
@@ -7,27 +8,38 @@ export const Route = createFileRoute("/auth/google/callback")({
   component: GoogleCallback,
 });
 
+type Dest = "/signin" | "/signup";
+
 function GoogleCallback() {
-  const [error, setError] = useState("");
-  const [canSignUp, setCanSignUp] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const state = params.get("state") || "";
+    const modeDest: Dest = state === "signup" ? "/signup" : "/signin";
+
+    // No full-page error screens: toast (top-right) + SPA redirect back to
+    // the auth page the user started from.
+    const fail = (message: string, dest: Dest) => {
+      toast.error(message);
+      void navigate({ to: dest, replace: true });
+    };
+
     const errorParam = params.get("error");
     if (errorParam) {
-      setError(
+      fail(
         errorParam === "consent_required"
-          ? "Please authorize the app by signing in with the button below"
-          : "Google authorization was cancelled or denied",
+          ? "Please authorize the app to continue"
+          : "Google sign-in was cancelled",
+        modeDest,
       );
       return;
     }
     const code = params.get("code");
     if (!code) {
-      setError("No authorization code received from Google");
+      fail("No authorization code received from Google", modeDest);
       return;
     }
-    const state = params.get("state") || "";
     exchangeGoogleCode({ data: { code, state } })
       .then((result) => {
         if (result.ok) {
@@ -53,46 +65,25 @@ function GoogleCallback() {
             window.location.replace("/home");
           }
         } else if (result.error === "user_exists") {
-          setError("An account already exists with this Google account. Please sign in instead.");
+          fail("An account already exists with this Google account — sign in instead", "/signin");
         } else if (result.error === "user_not_found") {
-          setCanSignUp(true);
-          setError(
-            "FitMentor couldn’t find an account for the Google account you selected. If you already have a FitMentor account, try signing in with the original Google account.",
+          // Plan intent (if any) already lives in localStorage from the
+          // pricing popup, so plain /signup keeps the checkout resume intact.
+          fail(
+            "No account found for this Google account — create an account to continue",
+            "/signup",
           );
         } else if (result.error === "account_lookup_unavailable") {
-          setError("FitMentor couldn’t check your account right now. Please try signing in again.");
+          fail("Couldn’t check your account right now. Please try again", modeDest);
         } else if (result.error === "account_creation_unavailable") {
-          setError("FitMentor couldn’t create your account right now. Please try again.");
+          fail("Couldn’t create your account right now. Please try again", "/signup");
         } else {
-          setError("FitMentor couldn’t complete Google sign-in. Please try again.");
+          fail("Couldn’t complete Google sign-in. Please try again", modeDest);
         }
       })
-      .catch(() => setError("FitMentor couldn’t complete Google sign-in. Please try again."));
+      .catch(() => fail("Couldn’t complete Google sign-in. Please try again", modeDest));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  if (error) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <div className="max-w-sm text-center">
-          <h1 className="text-xl font-bold text-foreground">Sign in failed</h1>
-          <p role="alert" className="mt-2 text-sm text-muted-foreground">
-            {error}
-          </p>
-          <a
-            href="/signin"
-            className="mt-4 inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-          >
-            Try signing in again
-          </a>
-          {canSignUp && (
-            <a href="/signup" className="mt-4 block text-sm font-medium underline">
-              Create an account
-            </a>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background">

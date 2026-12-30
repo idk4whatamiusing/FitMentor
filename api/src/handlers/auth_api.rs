@@ -192,7 +192,7 @@ pub(crate) fn hash_password_value(password: &str) -> Result<String, ApiError> {
         .map_err(|_| ApiError::Internal("password hashing failed".into()))
 }
 
-fn verify_password_value(password: &str, stored: &str) -> bool {
+pub(crate) fn verify_password_value(password: &str, stored: &str) -> bool {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
     PasswordHash::new(stored)
         .map(|hash| {
@@ -212,7 +212,7 @@ fn hour_bucket(now: chrono::DateTime<Utc>) -> String {
     now.format("%Y%m%d%H").to_string()
 }
 
-async fn attempt_count(store: &crate::dynamo::DynamoStore, email: &str) -> i64 {
+pub(crate) async fn attempt_count(store: &crate::dynamo::DynamoStore, email: &str) -> i64 {
     let pk = entity_partition("auth_attempts", "HOUR", &hour_bucket(Utc::now()));
     match store
         .get(&pk, &crate::dynamo::DynamoStore::key_for_id(email))
@@ -227,7 +227,7 @@ async fn attempt_count(store: &crate::dynamo::DynamoStore, email: &str) -> i64 {
     }
 }
 
-async fn bump_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
+pub(crate) async fn bump_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
     let now = Utc::now();
     let pk = entity_partition("auth_attempts", "HOUR", &hour_bucket(now));
     let sk = crate::dynamo::DynamoStore::key_for_id(email);
@@ -255,7 +255,7 @@ async fn bump_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
     }
 }
 
-async fn clear_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
+pub(crate) async fn clear_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
     let pk = entity_partition("auth_attempts", "HOUR", &hour_bucket(Utc::now()));
     let sk = crate::dynamo::DynamoStore::key_for_id(email);
     if let Ok(Some(row)) = store.get(&pk, &sk).await {
@@ -523,6 +523,17 @@ pub async fn email_login(State(state): State<AppState>, body: Bytes) -> ApiResul
     }
     let user = found.expect("verified implies user exists");
     crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+    if user.totp_enabled == Some(true) && user.totp_secret_enc.is_some() {
+        let challenge = auth::issue_token_with_ttl(
+            &state.config,
+            &format!("totp:{}", user.cf_access_sub),
+            &email,
+            300,
+        )?;
+        return Ok(Json(
+            json!({ "requiresTotp": true, "challenge": challenge }),
+        ));
+    }
     clear_attempts(&state.dynamo, &email).await;
     let token = auth::issue_token(&state.config, &user.cf_access_sub, &email)?;
     Ok(Json(email_auth_response(&token, &user)))
@@ -801,6 +812,358 @@ pub async fn landing_visit(State(state): State<AppState>, headers: HeaderMap) ->
     )
     .await;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ── TOTP 2FA (shared by user login challenges and the admin unlock) ───────
+
+const B32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+pub(crate) fn base32_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(5) {
+        let mut buf = [0u8; 5];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        let n = u64::from_be_bytes([0, 0, 0, buf[0], buf[1], buf[2], buf[3], buf[4]]);
+        for i in (0..8).rev() {
+            out.push(B32_ALPHABET[((n >> (i * 5)) & 31) as usize] as char);
+        }
+        // trim padding chars beyond this chunk's real length
+        let keep = match chunk.len() {
+            1 => 2,
+            2 => 4,
+            3 => 5,
+            4 => 7,
+            _ => 8,
+        };
+        out.truncate(out.len() - (8 - keep));
+    }
+    out
+}
+
+pub(crate) fn base32_decode(text: &str) -> Option<Vec<u8>> {
+    let cleaned: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '=' && *c != '-')
+        .collect::<String>()
+        .to_uppercase();
+    let mut out = Vec::new();
+    for chunk in cleaned.as_bytes().chunks(8) {
+        let mut n: u64 = 0;
+        for (i, &b) in chunk.iter().enumerate() {
+            let v = B32_ALPHABET.iter().position(|&a| a == b)? as u64;
+            n |= v << (35 - i * 5);
+        }
+        let bytes = n.to_be_bytes();
+        let keep = match chunk.len() {
+            2 => 1,
+            4 => 2,
+            5 => 3,
+            7 => 4,
+            8 => 5,
+            _ => return None,
+        };
+        out.extend_from_slice(&bytes[3..3 + keep]);
+    }
+    Some(out)
+}
+
+fn totp_code(secret: &[u8], counter: i64) -> String {
+    use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+    let mut mac = Hmac::<Sha1>::new_from_slice(secret).expect("hmac accepts any key");
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let value = ((u32::from(digest[offset]) & 0x7f) << 24)
+        | ((u32::from(digest[offset + 1])) << 16)
+        | ((u32::from(digest[offset + 2])) << 8)
+        | u32::from(digest[offset + 3]);
+    format!("{:06}", value % 1_000_000)
+}
+
+/// Returns the matched timestep counter (window ±1) on success.
+pub(crate) fn totp_verify(secret_b32: &str, code: &str, now_secs: i64) -> Option<i64> {
+    let secret = base32_decode(secret_b32)?;
+    let code = code.trim().replace(' ', "");
+    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let base = now_secs.div_euclid(30);
+    for delta in [-1i64, 0, 1] {
+        let counter = base + delta;
+        if totp_code(&secret, counter) == code {
+            return Some(counter);
+        }
+    }
+    None
+}
+
+/// One-time use per (key, counter): first write wins, replays are rejected.
+pub(crate) async fn totp_consume(
+    store: &crate::dynamo::DynamoStore,
+    key_id: &str,
+    counter: i64,
+) -> bool {
+    let pk = entity_partition(
+        "totp_used",
+        "CODE",
+        &token_hash(&format!("{key_id}:{counter}")),
+    );
+    let expires = Utc::now().timestamp() + 180;
+    store
+        .put_with_ttl(
+            &pk,
+            "RECORD",
+            &json!({ "key": key_id, "counter": counter, "expires_at": expires }),
+            None,
+            Some(expires),
+        )
+        .await
+        .is_ok()
+}
+
+fn totp_encrypt(config: &crate::config::Config, plaintext: &str) -> Result<String, ApiError> {
+    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    if config.jwt_secret.is_empty() {
+        return Err(ApiError::Internal("JWT_SECRET is not configured".into()));
+    }
+    let key = Sha256::digest(config.jwt_secret.as_bytes());
+    let cipher = Aes256Gcm::new_from_slice(&key).expect("32-byte key");
+    let mut nonce_bytes = [0u8; 12];
+    nonce_bytes.copy_from_slice(&Uuid::new_v4().into_bytes()[..12]);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|_| ApiError::Internal("2fa encryption failed".into()))?;
+    let mut combined = nonce_bytes.to_vec();
+    combined.extend_from_slice(&ciphertext);
+    Ok(base64::engine::general_purpose::STANDARD.encode(combined))
+}
+
+fn totp_decrypt(config: &crate::config::Config, stored: &str) -> Option<String> {
+    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    if config.jwt_secret.is_empty() {
+        return None;
+    }
+    let combined = base64::engine::general_purpose::STANDARD
+        .decode(stored)
+        .ok()?;
+    if combined.len() < 13 {
+        return None;
+    }
+    let key = Sha256::digest(config.jwt_secret.as_bytes());
+    let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(&combined[..12]), &combined[12..])
+        .ok()?;
+    String::from_utf8(plaintext).ok()
+}
+
+#[derive(serde::Deserialize)]
+struct TotpCodeRequest {
+    code: Option<String>,
+    #[serde(rename = "recoveryCode")]
+    recovery_code: Option<String>,
+}
+
+fn random_recovery_code() -> String {
+    let hex = Uuid::new_v4().simple().to_string().to_uppercase();
+    format!("{}-{}", &hex[..4], &hex[4..8])
+}
+
+/// POST /v1/user/2fa/setup — generate a pending TOTP secret for the caller.
+pub async fn totp_setup(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    if user.totp_enabled == Some(true) {
+        return Err(ApiError::BadRequest("2FA is already enabled".into()));
+    }
+    let mut secret_bytes = Uuid::new_v4().into_bytes().to_vec();
+    secret_bytes.extend_from_slice(&Uuid::new_v4().into_bytes()[..4]);
+    let secret = base32_encode(&secret_bytes);
+    let encrypted = totp_encrypt(&state.config, &secret)?;
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[("totp_secret_enc".to_string(), json!(encrypted))],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    let otpauth = format!(
+        "otpauth://totp/FitMentor:{}?secret={}&issuer=FitMentor",
+        user.email, secret
+    );
+    Ok(Json(json!({ "secret": secret, "otpauthUrl": otpauth })))
+}
+
+/// POST /v1/user/2fa/enable — confirm with a code; returns recovery codes once.
+pub async fn totp_enable(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let request: TotpCodeRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let code = request.code.as_deref().unwrap_or("");
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let encrypted = user
+        .totp_secret_enc
+        .as_deref()
+        .ok_or_else(|| ApiError::BadRequest("Start 2FA setup first".into()))?;
+    let secret = totp_decrypt(&state.config, encrypted)
+        .ok_or_else(|| ApiError::Internal("2fa storage unreadable".into()))?;
+    let counter = totp_verify(&secret, code, Utc::now().timestamp())
+        .ok_or_else(|| ApiError::BadRequest("Invalid code".into()))?;
+    if !totp_consume(&state.dynamo, &user.cf_access_sub, counter).await {
+        return Err(ApiError::BadRequest(
+            "Code already used — try a fresh one".into(),
+        ));
+    }
+    let mut codes = Vec::new();
+    let mut hashes = Vec::new();
+    for _ in 0..10 {
+        let code = random_recovery_code();
+        hashes.push(hash_password_value(&code)?.to_string());
+        codes.push(code);
+    }
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[
+            ("totp_enabled".to_string(), json!(true)),
+            ("recovery_code_hashes".to_string(), json!(hashes)),
+        ],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    Ok(Json(json!({ "ok": true, "recoveryCodes": codes })))
+}
+
+/// POST /v1/user/2fa/disable — confirm with a TOTP or recovery code.
+pub async fn totp_disable(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let request: TotpCodeRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let encrypted = user
+        .totp_secret_enc
+        .as_deref()
+        .ok_or_else(|| ApiError::BadRequest("2FA is not enabled".into()))?;
+    let secret = totp_decrypt(&state.config, encrypted)
+        .ok_or_else(|| ApiError::Internal("2fa storage unreadable".into()))?;
+    let mut ok = false;
+    if let Some(code) = &request.code {
+        if let Some(counter) = totp_verify(&secret, code, Utc::now().timestamp()) {
+            ok = totp_consume(&state.dynamo, &user.cf_access_sub, counter).await;
+        }
+    }
+    if !ok {
+        if let Some(recovery) = &request.recovery_code {
+            if let Some(hashes) = &user.recovery_code_hashes {
+                if hashes
+                    .iter()
+                    .any(|h| verify_password_value(recovery.trim(), h))
+                {
+                    ok = true;
+                }
+            }
+        }
+    }
+    if !ok {
+        return Err(ApiError::BadRequest("Invalid code".into()));
+    }
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[
+            ("totp_enabled".to_string(), json!(false)),
+            ("totp_secret_enc".to_string(), Value::Null),
+            ("recovery_code_hashes".to_string(), Value::Null),
+        ],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(serde::Deserialize)]
+struct TotpLoginRequest {
+    code: Option<String>,
+    #[serde(rename = "recoveryCode")]
+    recovery_code: Option<String>,
+    challenge: String,
+}
+
+/// POST /v1/auth/email/verify-totp — second factor after email password.
+pub async fn totp_login_verify(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    let request: TotpLoginRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let invalid = || ApiError::BadRequest("Invalid code".into());
+    let subject =
+        auth::verify_token_subject(&state.config, &request.challenge).ok_or_else(invalid)?;
+    let sub = subject
+        .strip_prefix("totp:")
+        .ok_or_else(invalid)?
+        .to_string();
+    let (mut user, _) = dynamo_user::find_user(&state.dynamo, &sub)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or_else(invalid)?;
+    if user.totp_enabled != Some(true) {
+        return Err(invalid());
+    }
+    let mut ok = false;
+    if let Some(recovery) = &request.recovery_code {
+        if let Some(hashes) = &user.recovery_code_hashes {
+            if let Some(pos) = hashes
+                .iter()
+                .position(|h| verify_password_value(recovery.trim(), h))
+            {
+                let mut remaining = hashes.clone();
+                remaining.remove(pos);
+                dynamo_user::set_user_fields(
+                    &state.dynamo,
+                    &user.id,
+                    &[("recovery_code_hashes".to_string(), json!(remaining))],
+                )
+                .await
+                .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+                ok = true;
+            }
+        }
+    } else if let Some(code) = &request.code {
+        let encrypted = user.totp_secret_enc.as_deref().ok_or_else(invalid)?;
+        let secret = totp_decrypt(&state.config, encrypted).ok_or_else(invalid)?;
+        if let Some(counter) = totp_verify(&secret, code, Utc::now().timestamp()) {
+            ok = totp_consume(&state.dynamo, &sub, counter).await;
+        }
+    }
+    if !ok {
+        return Err(invalid());
+    }
+    crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+    clear_attempts(&state.dynamo, &normalize_email(&user.email)).await;
+    let token = auth::issue_token(&state.config, &user.cf_access_sub, &user.email)?;
+    user.totp_enabled = Some(true);
+    Ok(Json(email_auth_response(&token, &user)))
 }
 
 /// POST /v1/auth/google

@@ -70,6 +70,13 @@ pub fn router(state: AppState) -> Router {
             post(auth_api::email_request_reset),
         )
         .route("/v1/auth/email/reset", post(auth_api::email_reset))
+        .route(
+            "/v1/auth/email/verify-totp",
+            post(auth_api::totp_login_verify),
+        )
+        .route("/v1/user/2fa/setup", post(auth_api::totp_setup))
+        .route("/v1/user/2fa/enable", post(auth_api::totp_enable))
+        .route("/v1/user/2fa/disable", post(auth_api::totp_disable))
         .route("/v1/user/password", put(auth_api::set_password))
         .route("/v1/me/ban-status", get(auth_api::ban_status))
         .route("/v1/me/appeal", post(auth_api::appeal))
@@ -117,6 +124,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/coach/quota", get(quota::peek))
         // admin (overview: any signed-in user, aggregates only;
         // users/cleanup: owner allowlist only)
+        .route("/v1/admin/unlock", post(admin::admin_unlock))
+        .route("/v1/admin/unlock/verify", post(admin::admin_unlock_verify))
+        .route("/v1/admin/unlock/status", post(admin::admin_unlock_status))
         .route("/v1/admin/overview", get(admin::overview))
         .route("/v1/admin/users", get(admin::users))
         .route(

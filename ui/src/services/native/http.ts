@@ -101,6 +101,14 @@ export async function request<T>(path: string, init: RequestInitLite = {}): Prom
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...init.headers,
   };
+  if (path.startsWith("/v1/admin/")) {
+    try {
+      const adminToken = localStorage.getItem("fitmentor.adminToken");
+      if (adminToken) headers["X-Admin-Token"] = adminToken;
+    } catch {
+      // storage unavailable — admin calls will 403 until unlocked
+    }
+  }
 
   const res = await fetch(`${API_URL}${path}`, {
     method: init.method ?? "GET",

@@ -252,7 +252,10 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
 // web session Google sign-in creates.
 
 export type EmailUser = { sub: string; email: string; name: string; emailVerified: boolean };
-export type EmailAuthResult = { ok: true; user: EmailUser } | { ok: false; error: string };
+export type EmailAuthResult =
+  | { ok: true; user: EmailUser }
+  | { ok: true; requiresTotp: true; challenge: string }
+  | { ok: false; error: string };
 
 async function apiJson(
   path: string,
@@ -300,6 +303,9 @@ async function startEmailSession(user: EmailUser): Promise<boolean> {
 
 async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
   const res = await apiJson(path, { body: payload });
+  if (res.data?.requiresTotp && res.data?.challenge) {
+    return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+  }
   const user = res.data?.user;
   if (!res.ok || !user?.sub || !user?.email) {
     return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
@@ -433,6 +439,95 @@ export const fetchEmailStatus = createServerFn({ method: "GET" }).handler(async 
   if (!res.ok) return { ok: false as const, verified: true };
   return { ok: true as const, verified: Boolean(res.data?.user?.emailVerified) };
 });
+
+export const verifyEmailTotp = createServerFn({ method: "POST" })
+  .validator((d: { code?: string; recoveryCode?: string; challenge: string }) => d)
+  .handler(async (ctx): Promise<EmailAuthResult> => {
+    const res = await apiJson("/v1/auth/email/verify-totp", {
+      body: {
+        code: ctx.data.code ? String(ctx.data.code) : undefined,
+        recoveryCode: ctx.data.recoveryCode ? String(ctx.data.recoveryCode) : undefined,
+        challenge: String(ctx.data.challenge ?? ""),
+      },
+    });
+    const user = res.data?.user;
+    if (!res.ok || !user?.sub || !user?.email) {
+      return { ok: false, error: apiErrorMessage(res.data, "Invalid code") };
+    }
+    const emailUser: EmailUser = {
+      sub: String(user.sub),
+      email: String(user.email),
+      name: String(user.name ?? ""),
+      emailVerified: Boolean(user.emailVerified),
+    };
+    if (!(await startEmailSession(emailUser))) {
+      return { ok: false, error: "Could not start your session. Please sign in." };
+    }
+    return { ok: true, user: emailUser };
+  });
+
+async function authedApi(path: string, init: { method?: string; body?: unknown } = {}) {
+  const session = await currentSession();
+  if (!session) return { ok: false, status: 401, data: null, signedIn: false as const };
+  const res = await apiJson(path, {
+    method: init.method ?? "POST",
+    body: init.method === "GET" ? undefined : (init.body ?? {}),
+    user: { sub: session.sub, email: session.email },
+  });
+  return { ...res, signedIn: true as const };
+}
+
+export const fetchTotpStatus = createServerFn({ method: "GET" }).handler(async () => {
+  const res = await authedApi("/v1/user/me", { method: "GET", body: undefined });
+  if (!res.signedIn || !res.ok) return { enabled: false };
+  return { enabled: Boolean(res.data?.data?.user?.totpEnabled) };
+});
+
+export const setupTotp = createServerFn({ method: "POST" }).handler(async () => {
+  const res = await authedApi("/v1/user/2fa/setup");
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: res.signedIn ? apiErrorMessage(res.data, "Could not start 2FA setup") : "You need to sign in first",
+    };
+  }
+  return {
+    ok: true as const,
+    secret: String(res.data?.secret ?? ""),
+    otpauthUrl: String(res.data?.otpauthUrl ?? ""),
+  };
+});
+
+export const enableTotp = createServerFn({ method: "POST" })
+  .validator((d: { code: string }) => d)
+  .handler(async (ctx) => {
+    const res = await authedApi("/v1/user/2fa/enable", { body: { code: String(ctx.data.code ?? "") } });
+    if (!res.ok) {
+      return {
+        ok: false as const,
+        error: res.signedIn ? apiErrorMessage(res.data, "Invalid code") : "You need to sign in first",
+      };
+    }
+    return { ok: true as const, recoveryCodes: (res.data?.recoveryCodes ?? []) as string[] };
+  });
+
+export const disableTotp = createServerFn({ method: "POST" })
+  .validator((d: { code?: string; recoveryCode?: string }) => d)
+  .handler(async (ctx) => {
+    const res = await authedApi("/v1/user/2fa/disable", {
+      body: {
+        code: ctx.data.code ? String(ctx.data.code) : undefined,
+        recoveryCode: ctx.data.recoveryCode ? String(ctx.data.recoveryCode) : undefined,
+      },
+    });
+    if (!res.ok) {
+      return {
+        ok: false as const,
+        error: res.signedIn ? apiErrorMessage(res.data, "Invalid code") : "You need to sign in first",
+      };
+    }
+    return { ok: true as const };
+  });
 
 function currentSession() {
   const raw = getCookie(SESSION_COOKIE);

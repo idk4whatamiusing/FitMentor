@@ -39,7 +39,15 @@ import {
 } from "@/utils/theme";
 import { PaywallDialog, clearPlanIntent, validPaidTier } from "@/components/Paywall";
 import { cn } from "@/utils/cn";
-import { useAuth, logout, forgetDevice, setUserPassword } from "@/utils/oauth";
+import {
+  useAuth,
+  forgetDevice,
+  setUserPassword,
+  fetchTotpStatus,
+  setupTotp,
+  enableTotp,
+  disableTotp,
+} from "@/utils/oauth";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
 import type { Profile } from "@fitmentor/shared";
 import {
@@ -237,6 +245,27 @@ function SettingsPage() {
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState("");
   const [pwDone, setPwDone] = useState(false);
+  const [totpOn, setTotpOn] = useState<boolean | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [totpBusy, setTotpBusy] = useState(false);
+  const [totpError, setTotpError] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [disableCode, setDisableCode] = useState("");
+  const [disableUseRecovery, setDisableUseRecovery] = useState(false);
+  useEffect(() => {
+    let active = true;
+    fetchTotpStatus()
+      .then((r) => {
+        if (active) setTotpOn(r.enabled);
+      })
+      .catch(() => {
+        if (active) setTotpOn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [downloading, setDownloading] = useState(false);
 
   // Deep links: /settings#plan (coach badge), #privacy, etc.
@@ -1192,6 +1221,65 @@ function SettingsPage() {
     }
   };
 
+  const startTotpSetup = async () => {
+    setTotpError("");
+    setTotpBusy(true);
+    try {
+      const r = await setupTotp();
+      if (r.ok) {
+        setTotpSetup({ secret: r.secret, otpauthUrl: r.otpauthUrl });
+      } else {
+        setTotpError(r.error);
+      }
+    } catch {
+      setTotpError("Could not start 2FA setup");
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const confirmTotpEnable = async () => {
+    setTotpError("");
+    setTotpBusy(true);
+    try {
+      const r = await enableTotp({ data: { code: totpCode.trim() } });
+      if (r.ok) {
+        setTotpOn(true);
+        setTotpSetup(null);
+        setTotpCode("");
+        setRecoveryCodes(r.recoveryCodes);
+      } else {
+        setTotpError(r.error);
+      }
+    } catch {
+      setTotpError("Could not enable 2FA");
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const confirmTotpDisable = async () => {
+    setTotpError("");
+    setTotpBusy(true);
+    try {
+      const r = await disableTotp({
+        data: disableUseRecovery
+          ? { recoveryCode: disableCode.trim() }
+          : { code: disableCode.trim() },
+      });
+      if (r.ok) {
+        setTotpOn(false);
+        setDisableCode("");
+      } else {
+        setTotpError(r.error);
+      }
+    } catch {
+      setTotpError("Could not disable 2FA");
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
   const sessionPane = sectionShell(
     "session",
     "Session & sign-in",
@@ -1206,21 +1294,6 @@ function SettingsPage() {
         </div>
         <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
       </Link>
-      <div className="flex items-center justify-between gap-4 py-4">
-        <div>
-          <p className="text-sm font-medium">Signed in as</p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {authUser?.email ?? "This device"}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void logout()}
-          className="flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3.5 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-        >
-          <LogOut className="h-3.5 w-3.5" /> Sign out
-        </button>
-      </div>
       <form onSubmit={savePassword} className="py-4">
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-muted-foreground" />
@@ -1290,11 +1363,138 @@ function SettingsPage() {
         </button>
       </form>
       <div className="py-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-muted-foreground" />
+            <p className="text-sm font-medium">Two-factor authentication</p>
+          </div>
+          <span
+            className={cn(
+              "rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
+              totpOn ? "bg-orange text-ink" : "border border-border text-muted-foreground",
+            )}
+          >
+            {totpOn === null ? "…" : totpOn ? "On" : "Off"}
+          </span>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Extra code from your authenticator app after your password, on email sign-in. Google
+          sign-in keeps Google’s own protection.
+        </p>
+        {totpError ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {totpError}
+          </p>
+        ) : null}
+        {recoveryCodes ? (
+          <div className="mt-3 rounded-2xl border border-orange/40 bg-orange/5 p-4">
+            <p className="text-sm font-semibold">Save your recovery codes</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Shown once. Each code works one time if you lose your authenticator.
+            </p>
+            <ul className="mt-3 grid grid-cols-2 gap-1.5 font-mono text-sm">
+              {recoveryCodes.map((code) => (
+                <li key={code} className="rounded-lg bg-card px-2.5 py-1.5 text-center">
+                  {code}
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => setRecoveryCodes(null)}
+              className="mt-4 rounded-full bg-foreground px-4 py-1.5 text-[11px] font-semibold text-background"
+            >
+              I’ve saved them
+            </button>
+          </div>
+        ) : totpSetup ? (
+          <div className="mt-3">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Add this key to your authenticator app (name: FitMentor):
+            </p>
+            <p className="mt-1.5 break-all rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs">
+              {totpSetup.secret}
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                aria-label="Authenticator code"
+                className="h-10 w-32 rounded-xl border border-border bg-background px-3 text-center text-sm tracking-[0.2em] outline-none focus:border-orange"
+              />
+              <button
+                type="button"
+                disabled={totpBusy || totpCode.trim().length < 6}
+                onClick={() => void confirmTotpEnable()}
+                className="rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:pointer-events-none disabled:opacity-50"
+              >
+                {totpBusy ? "Checking…" : "Confirm and enable"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTotpSetup(null);
+                  setTotpCode("");
+                  setTotpError("");
+                }}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : totpOn ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              value={disableCode}
+              onChange={(e) => setDisableCode(e.target.value)}
+              inputMode={disableUseRecovery ? "text" : "numeric"}
+              maxLength={disableUseRecovery ? 20 : 6}
+              placeholder={disableUseRecovery ? "Recovery code" : "Authenticator code"}
+              aria-label={disableUseRecovery ? "Recovery code" : "Authenticator code to disable 2FA"}
+              className="h-10 w-44 rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-orange"
+            />
+            <button
+              type="button"
+              disabled={
+                totpBusy || disableCode.trim().length < (disableUseRecovery ? 4 : 6)
+              }
+              onClick={() => void confirmTotpDisable()}
+              className="rounded-full border border-destructive/60 px-4 py-2 text-xs font-semibold text-destructive disabled:pointer-events-none disabled:opacity-50"
+            >
+              {totpBusy ? "Checking…" : "Turn off 2FA"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDisableUseRecovery((v) => !v);
+                setDisableCode("");
+              }}
+              className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            >
+              {disableUseRecovery ? "Use authenticator code" : "Use recovery code"}
+            </button>
+          </div>
+        ) : totpOn === false ? (
+          <button
+            type="button"
+            disabled={totpBusy}
+            onClick={() => void startTotpSetup()}
+            className="mt-3 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:pointer-events-none disabled:opacity-50"
+          >
+            {totpBusy ? "Starting…" : "Enable 2FA"}
+          </button>
+        ) : null}
+      </div>
+      <div className="py-4">
         {confirmForget ? (
           <div>
-            <p className="text-sm font-medium text-destructive">Forget this device?</p>
+            <p className="text-sm font-medium text-destructive">Sign out of this device?</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              This clears your saved session on this device. You’ll need to sign in again.
+              You’ll be signed out on this device. You’ll need to sign in again.
             </p>
             <div className="mt-3 flex gap-2">
               <button
@@ -1306,7 +1506,7 @@ function SettingsPage() {
                 }}
                 className="rounded-full bg-destructive px-4 py-1.5 text-[11px] font-semibold text-white"
               >
-                Forget this device
+                Sign out
               </button>
               <button
                 type="button"
@@ -1320,9 +1520,9 @@ function SettingsPage() {
         ) : (
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-medium">Forget this device</p>
+              <p className="text-sm font-medium">Sign out</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Clear the saved session on this device only.
+                End your session on this device only.
               </p>
             </div>
             <button
