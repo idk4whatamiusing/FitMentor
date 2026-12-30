@@ -283,7 +283,12 @@ export async function beginPasskeyLogin(input: { data: { email?: string } }) {
       error: apiErrorMessage(res.data, "Passkey sign-in unavailable"),
     };
   }
-  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+  return {
+    ok: true as const,
+    pendingId: String(res.data?.pendingId ?? ""),
+    options: res.data?.options,
+    hasPasskeys: Boolean(res.data?.hasPasskeys),
+  };
 }
 
 export async function finishPasskeyLogin(input: {

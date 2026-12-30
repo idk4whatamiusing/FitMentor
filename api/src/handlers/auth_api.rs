@@ -1616,8 +1616,10 @@ pub async fn passkey_login_begin(State(state): State<AppState>, body: Bytes) -> 
     let challenge_b64 = b64url_encode(&challenge);
     let state_json = json!({ "challenge": challenge_b64 });
     let pending_id = store_webauthn_state(&state, "login", &expected_sub, state_json).await?;
+    let has_passkeys = !allow.is_empty();
     Ok(Json(json!({
         "pendingId": pending_id,
+        "hasPasskeys": has_passkeys,
         "options": {
             "publicKey": {
                 "challenge": challenge_b64,

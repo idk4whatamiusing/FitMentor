@@ -11,6 +11,24 @@ function b64urlToBytes(value: string): Uint8Array {
   return bytes;
 }
 
+export function friendlyPasskeyError(error: unknown): string {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError") {
+      return "Passkey prompt was cancelled, or no passkey is available on this device yet. Sign in with your password and add one in Settings → Passkeys & biometrics.";
+    }
+    if (error.name === "InvalidStateError") {
+      return "A passkey already exists on this device for this account.";
+    }
+    if (error.name === "SecurityError") {
+      return "Passkeys need a secure context (HTTPS) on this site’s domain.";
+    }
+    if (error.name === "AbortError") {
+      return "Passkey prompt timed out. Please try again.";
+    }
+  }
+  return error instanceof Error ? error.message : "Passkey action failed";
+}
+
 export function passkeysSupported(): boolean {
   return (
     typeof window !== "undefined" &&

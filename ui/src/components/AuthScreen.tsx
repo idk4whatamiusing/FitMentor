@@ -11,7 +11,11 @@ import {
   beginPasskeyLogin,
   finishPasskeyLogin,
 } from "@/utils/oauth";
-import { authenticatePasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
+import {
+  authenticatePasskeyFromOptions,
+  friendlyPasskeyError,
+  passkeysSupported,
+} from "@/utils/passkey";
 import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyAdminUnlock } from "@/services/api-proxy";
@@ -151,6 +155,13 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         data: { email: email.trim().includes("@") ? email.trim() : undefined },
       });
       if (!begin?.ok) throw new Error(begin?.error ?? "Passkey sign-in unavailable");
+      if (email.trim().includes("@") && begin.hasPasskeys === false) {
+        setEmailError(
+          "No passkey set up for this account yet — sign in with your password and add one in Settings.",
+        );
+        setEmailBusy(false);
+        return;
+      }
       const credential = await authenticatePasskeyFromOptions(begin.options);
       const result: any = await finishPasskeyLogin({
         data: { pendingId: begin.pendingId, credential, challenge },
@@ -161,7 +172,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       }
       setEmailError(result?.error ?? "Passkey sign-in failed");
     } catch (e) {
-      setEmailError(e instanceof Error ? e.message : "Passkey sign-in failed");
+      setEmailError(friendlyPasskeyError(e));
     }
     setEmailBusy(false);
   };
@@ -489,17 +500,6 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                       ? "Create account with email"
                       : "Sign in with email"}
                 </button>
-                {!isSignup && canPasskey ? (
-                  <button
-                    type="button"
-                    disabled={emailBusy}
-                    onClick={() => void signInWithPasskey()}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/40 disabled:pointer-events-none disabled:opacity-60"
-                  >
-                    <Fingerprint className="h-4 w-4 text-orange" />
-                    Use passkey
-                  </button>
-                ) : null}
                 {isSignup ? (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     We will email you a verification link. The AI coach and community unlock as

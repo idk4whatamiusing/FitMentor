@@ -54,7 +54,11 @@ import {
   deletePasskey,
   type PasskeyMeta,
 } from "@/utils/oauth";
-import { createPasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
+import {
+  createPasskeyFromOptions,
+  friendlyPasskeyError,
+  passkeysSupported,
+} from "@/utils/passkey";
 import { isNative } from "@/utils/platform";
 import { QRCode } from "react-qr-code";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
@@ -290,7 +294,7 @@ function SettingsPage() {
       setPasskeys(finish.passkeys);
       toast.success("Passkey added");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Passkey setup failed");
+      toast.error(friendlyPasskeyError(e));
     } finally {
       setPkBusy(false);
     }

@@ -591,7 +591,12 @@ export const beginPasskeyLogin = createServerFn({ method: "POST" })
     if (!res.ok) {
       return { ok: false as const, error: apiErrorMessage(res.data, "Passkey sign-in unavailable") };
     }
-    return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+    return {
+      ok: true as const,
+      pendingId: String(res.data?.pendingId ?? ""),
+      options: res.data?.options,
+      hasPasskeys: Boolean(res.data?.hasPasskeys),
+    };
   });
 
 export const finishPasskeyLogin = createServerFn({ method: "POST" })

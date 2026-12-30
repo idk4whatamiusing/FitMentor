@@ -10,7 +10,11 @@ import {
   finishPasskeyRegistration,
   setupTotp,
 } from "@/utils/oauth";
-import { createPasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
+import {
+  createPasskeyFromOptions,
+  friendlyPasskeyError,
+  passkeysSupported,
+} from "@/utils/passkey";
 
 /**
  * One-time post-onboarding security setup: passkey + authenticator 2FA.
@@ -65,7 +69,7 @@ export function SecuritySetupDialog({
       setPkState("done");
     } catch (e) {
       setPkState("error");
-      setPkError(e instanceof Error ? e.message : "Passkey setup failed");
+      setPkError(friendlyPasskeyError(e));
     }
   };
 
