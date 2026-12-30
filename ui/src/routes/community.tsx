@@ -2122,16 +2122,7 @@ function CommunityPage() {
                 <button type="button" onClick={() => selectTab("liked")} className={navClass(tab === "liked" && !isSearching)}>
                   <ArrowUp className="h-4 w-4 shrink-0" /> Upvoted
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    selectTab("leaderboard");
-                    void loadLeaderboard();
-                  }}
-                  className={navClass(tab === "leaderboard" && !isSearching)}
-                >
-                  <Flame className="h-4 w-4 shrink-0" /> Streaks
-                </button>
+
                 <button
                   type="button"
                   onClick={() => selectTab("messages")}
@@ -2933,6 +2924,10 @@ function CommunityPage() {
             </section>
           ) : null}
 
+          
+          </DialogContent>
+        </Dialog>
+
           <Dialog open={!!communityView} onOpenChange={(o) => { if (!o) closeOverlays(); }}>
           <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
             {communityView ? (
@@ -3265,9 +3260,6 @@ function CommunityPage() {
               </div>
             </section>
           ) : null}
-            {postsListNode}
-          </DialogContent>
-        </Dialog>
 
           {tab === "explore" && !authorView && !communityView && !isSearching ? (
             <div className="mt-4 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
