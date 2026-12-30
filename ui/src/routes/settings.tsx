@@ -1285,15 +1285,6 @@ function SettingsPage() {
     "Session & sign-in",
     "Your sign-in state, password, and this device.",
     <div className="divide-y divide-border rounded-[2rem] border border-border bg-card px-6">
-      <Link to="/admin" className="flex items-center justify-between gap-4 py-4">
-        <div>
-          <p className="text-sm font-medium">Admin analytics</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Growth numbers — full details are owner-only.
-          </p>
-        </div>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-      </Link>
       <form onSubmit={savePassword} className="py-4">
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-muted-foreground" />
@@ -1530,7 +1521,7 @@ function SettingsPage() {
               onClick={() => setConfirmForget(true)}
               className="shrink-0 rounded-full border border-border px-3.5 py-1.5 text-[11px] font-semibold text-destructive"
             >
-              Forget device
+              Sign out
             </button>
           </div>
         )}
