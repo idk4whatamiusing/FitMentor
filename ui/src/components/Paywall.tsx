@@ -150,7 +150,7 @@ const TESTIMONIALS: { quote: string; name: string; role: string; initials: strin
   {
     quote: "Extremely good monitoring app for everyone… use this to stay fit always.",
     name: "Sudip K. Mukhopadhy",
-    role: "Community member",
+    role: "Community member · posted in the FitMentor community",
     initials: "S",
   },
 ];
@@ -292,7 +292,7 @@ export function PaywallDialog({
         if (!next) close();
       }}
     >
-      <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-4xl flex-col overflow-hidden rounded-[2rem] p-0">
+      <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-5xl flex-col overflow-hidden rounded-[2rem] p-0">
         <div className="flex-1 overflow-y-auto">
           {/* ── Header ─────────────────────────────────────────────── */}
           <div className="px-6 pt-7 sm:px-10 sm:pt-9">
@@ -359,8 +359,8 @@ export function PaywallDialog({
           ) : (
             <div className="px-6 pb-8 sm:px-10">
               {/* ── Plans ──────────────────────────────────────────── */}
-              <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {PLANS.filter((p) => p.tier !== "free").map((plan) => {
+              <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {PLANS.map((plan) => {
                   const isSelected = selected === plan.tier;
                   const isCurrentPlan = currentTier === plan.tier;
                   return (
@@ -412,16 +412,17 @@ export function PaywallDialog({
                             plan.accent ? "text-cream/50" : "text-muted-foreground",
                           )}
                         >
-                          /month
+                          /{plan.period}
                         </span>
                       </span>
-                      <span className="mt-2.5 text-[11px] font-medium tabular-nums text-orange">
-                        {perDayLabel(plan.price)} · {perActionLabel(plan.price, plan.actions)} ·{" "}
-                        {multiplierLabel(plan.actions)}
+                      <span className="mt-2.5 min-h-[28px] text-[11px] font-medium tabular-nums text-orange">
+                        {plan.tier === "free"
+                          ? "Forever free · no card needed"
+                          : `${perDayLabel(plan.price)} · ${perActionLabel(plan.price, plan.actions)} · ${multiplierLabel(plan.actions)}`}
                       </span>
                       <span
                         className={cn(
-                          "mt-4 text-[13px] leading-relaxed",
+                          "mt-4 min-h-[60px] text-[13px] leading-relaxed",
                           plan.accent ? "text-cream/70" : "text-muted-foreground",
                         )}
                       >
@@ -440,42 +441,8 @@ export function PaywallDialog({
                 })}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelected("free")}
-                aria-pressed={selected === "free"}
-                className={cn(
-                  "mt-3 flex w-full items-center justify-between rounded-2xl border px-6 py-4 text-left transition-all",
-                  selected === "free"
-                    ? "border-border bg-card ring-2 ring-orange ring-offset-2 ring-offset-background"
-                    : "border-border bg-card hover:border-foreground/30",
-                )}
-              >
-                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="font-wordmark text-xs uppercase tracking-[0.16em]">Free</span>
-                  <span className="text-xs text-muted-foreground">
-                    ₹0 forever · 150 AI actions/month · no card
-                  </span>
-                </span>
-                {currentTier === "free" ? (
-                  <span className="rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-ink">
-                    Current
-                  </span>
-                ) : (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-current",
-                      selected === "free" ? "bg-orange text-ink" : "opacity-40",
-                    )}
-                  >
-                    {selected === "free" ? <Check className="h-3 w-3" /> : null}
-                  </span>
-                )}
-              </button>
-
               {/* ── What's included ─────────────────────────────────── */}
-              <div className="mt-12 border-t border-border pt-8">
+              <div className="mt-10 border-t border-border pt-8">
                 <SectionLabel>What's included</SectionLabel>
                 <div className="mt-5 rounded-3xl bg-secondary/60 p-6">
                   <p className="text-sm leading-relaxed text-foreground">
@@ -493,7 +460,7 @@ export function PaywallDialog({
               </div>
 
               {/* ── Members ─────────────────────────────────────────── */}
-              <div className="mt-12 border-t border-border pt-8">
+              <div className="mt-10 border-t border-border pt-8">
                 <SectionLabel>Members</SectionLabel>
                 <div className="mt-5 grid gap-4">
                   {TESTIMONIALS.map((t) => (
@@ -501,8 +468,10 @@ export function PaywallDialog({
                       key={t.name}
                       className="rounded-3xl border border-border bg-card p-6 sm:p-7"
                     >
-                      <Quote className="h-5 w-5 text-orange" aria-hidden />
-                      <blockquote className="mt-4 text-lg leading-relaxed text-foreground">
+                      <span className="inline-flex rounded-full bg-orange/15 p-2.5">
+                        <Quote className="h-5 w-5 text-orange" aria-hidden />
+                      </span>
+                      <blockquote className="mt-5 text-lg leading-relaxed text-foreground sm:text-xl">
                         “{t.quote}”
                       </blockquote>
                       <figcaption className="mt-5 flex items-center gap-3">
@@ -523,7 +492,7 @@ export function PaywallDialog({
               </div>
 
               {/* ── Questions ───────────────────────────────────────── */}
-              <div className="mt-12 border-t border-border pt-8">
+              <div className="mt-10 border-t border-border pt-8">
                 <SectionLabel>Questions</SectionLabel>
                 <div className="mt-5 divide-y divide-border rounded-3xl border border-border bg-card">
                   {FAQS.map((faq) => (
