@@ -66,9 +66,26 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
         ));
     }
 
+    // Return the user to the page they started checkout from (paywall popup
+    // lives on landing/settings/coach/home) — allowlisted paths only.
+    let return_to = body
+        .get("returnTo")
+        .and_then(Value::as_str)
+        .unwrap_or("/settings");
+    let return_to = match return_to {
+        "/" | "/settings" | "/coach" | "/home" => return_to,
+        _ => "/settings",
+    };
+    let anchor = match return_to {
+        "/settings" => "#plan",
+        "/" => "#pricing",
+        _ => "",
+    };
     let success_url = format!(
-        "{}/settings?checkout=success#plan",
-        state.config.app_url.trim_end_matches('/')
+        "{}{}?checkout=success{}",
+        state.config.app_url.trim_end_matches('/'),
+        return_to,
+        anchor
     );
     let mut payload = json!({
         "products": [product_id],

@@ -212,7 +212,7 @@ export async function proxyCreateCoachSession(opts?: { data?: { title?: string }
   });
 }
 
-export async function proxyCheckout(opts: { data: { tier: string } }) {
+export async function proxyCheckout(opts: { data: { tier: string; returnTo?: string } }) {
   const tier = opts.data.tier;
   if (tier !== "premium" && tier !== "pro" && tier !== "unlimited") {
     return { error: "Invalid tier" };
@@ -220,7 +220,7 @@ export async function proxyCheckout(opts: { data: { tier: string } }) {
   try {
     const body = await request<Record<string, unknown>>("/v1/subscriptions/checkout", {
       method: "POST",
-      body: JSON.stringify({ tier }),
+      body: JSON.stringify({ tier, returnTo: opts.data.returnTo ?? "/settings" }),
     });
     return body;
   } catch (error) {

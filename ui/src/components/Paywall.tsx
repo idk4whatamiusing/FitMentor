@@ -13,7 +13,7 @@ import {
 } from "@/utils/subscription";
 import { fetchSubscription } from "@/services/sync";
 import { proxyCheckout } from "@/services/api-proxy";
-import { openExternal } from "@/utils/platform";
+import { isNative, openExternal } from "@/utils/platform";
 import { isPlayBuild } from "@/utils/distribution";
 
 export const PLAN_INTENT_KEY = "fitmentor.planIntent";
@@ -187,18 +187,14 @@ export function PaywallDialog({
   const [currentTier, setCurrentTier] = useState<PlanTier>("free");
   const [currentExpiry, setCurrentExpiry] = useState<string | null>(null);
   const [selected, setSelected] = useState<PlanTier>("premium");
-  const [checkoutTier, setCheckoutTier] = useState<PlanTier | null>(null);
   const [starting, setStarting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [openingPolar, setOpeningPolar] = useState(false);
 
   // Refresh the active tier from the server whenever the popup opens.
   useEffect(() => {
     if (!open) return;
-    setCheckoutTier(null);
     setStarting(false);
     setCheckoutError(null);
-    setOpeningPolar(false);
     const local = loadSubscription();
     const localTier =
       local && local.tier !== "free" && new Date(local.expiryDate) > new Date()
@@ -229,22 +225,28 @@ export function PaywallDialog({
   }, [open, preselected]);
 
   const close = () => {
-    setCheckoutTier(null);
     setStarting(false);
     setCheckoutError(null);
-    setOpeningPolar(false);
     onClose();
   };
 
   const startCheckout = async (tier: PlanTier) => {
     setStarting(true);
     setCheckoutError(null);
-    setOpeningPolar(false);
     try {
-      const data: any = await checkout({ data: { tier } });
+      const data: any = await checkout({
+        data: { tier, returnTo: window.location.pathname },
+      });
       if (data?.checkout_url) {
-        setOpeningPolar(true);
-        void openExternal(data.checkout_url);
+        // Straight to Polar checkout in this tab (web). Native keeps the
+        // system-browser flow. Polar returns to this same page afterwards.
+        if (isNative()) {
+          void openExternal(data.checkout_url);
+          close();
+        } else {
+          window.location.href = data.checkout_url;
+        }
+        return;
       } else {
         setCheckoutError(friendlyCheckoutError(String(data?.error || "payment_service_error")));
       }
@@ -255,7 +257,6 @@ export function PaywallDialog({
   };
 
   const selectedPlan = PLANS.find((p) => p.tier === selected) ?? PLANS[2];
-  const checkoutPlan = PLANS.find((p) => p.tier === checkoutTier);
   const isCurrent = currentTier === selectedPlan.tier;
   const playLocked = isPlayBuild && selectedPlan.tier !== "free";
 
@@ -281,7 +282,6 @@ export function PaywallDialog({
       window.location.href = `/signup?plan=${selectedPlan.tier}`;
       return;
     }
-    setCheckoutTier(selectedPlan.tier);
     void startCheckout(selectedPlan.tier);
   };
 
@@ -313,51 +313,7 @@ export function PaywallDialog({
             </p>
           </div>
 
-          {checkoutTier && checkoutPlan ? (
-            <div className="px-6 pb-8 pt-8 sm:px-10">
-              <button
-                type="button"
-                onClick={() => {
-                  setCheckoutTier(null);
-                  setCheckoutError(null);
-                  setOpeningPolar(false);
-                }}
-                className="text-xs font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-              >
-                ← All plans
-              </button>
-              <div className="mt-4 rounded-[1.75rem] border border-border bg-card p-6 text-center">
-                <p className="font-wordmark text-[11px] uppercase tracking-[0.14em]">
-                  {checkoutPlan.name} · ₹{checkoutPlan.price}/{checkoutPlan.period}
-                </p>
-                {starting ? (
-                  <div className="flex flex-col items-center gap-4 py-8">
-                    <Loader className="h-8 w-8 animate-spin text-orange" />
-                    <p className="text-sm text-muted-foreground">
-                      Taking you to Polar checkout…
-                    </p>
-                  </div>
-                ) : openingPolar ? (
-                  <p className="py-8 text-sm leading-relaxed text-muted-foreground">
-                    Opening Polar checkout in a new tab. If nothing happens, check your pop-up
-                    blocker — after payment you’ll land back in Settings with your plan active.
-                  </p>
-                ) : checkoutError ? (
-                  <div className="py-4">
-                    <p className="text-sm text-destructive">{checkoutError}</p>
-                    <button
-                      type="button"
-                      onClick={() => void startCheckout(checkoutTier)}
-                      className="mt-4 rounded-full bg-foreground px-5 py-2 text-xs font-semibold text-background"
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <div className="px-6 pb-8 sm:px-10">
+          <div className="px-6 pb-8 sm:px-10">
               {/* ── Plans ──────────────────────────────────────────── */}
               <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {PLANS.map((plan) => {
@@ -509,11 +465,15 @@ export function PaywallDialog({
                 </div>
               </div>
             </div>
-          )}
         </div>
 
-        {!checkoutTier ? (
+        
           <div className="border-t border-border bg-background px-6 py-4 sm:px-10 sm:py-5">
+            {checkoutError ? (
+              <p role="alert" className="pb-3 text-center text-sm text-destructive">
+                {checkoutError}
+              </p>
+            ) : null}
             <button
               type="button"
               disabled={isCurrent || playLocked || starting}
@@ -543,7 +503,6 @@ export function PaywallDialog({
                       : "Billed today by Polar · Renews monthly · Cancel anytime"}
             </p>
           </div>
-        ) : null}
       </DialogContent>
     </Dialog>
   );

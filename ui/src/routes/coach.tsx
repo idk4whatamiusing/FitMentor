@@ -42,10 +42,15 @@ import { uploadAiBlob, type AiAttachment } from "@/services/ai-media";
 import { useServerFn } from "@tanstack/react-start";
 import { SectionLabel } from "@/components/editorial";
 import { cn } from "@/utils/cn";
-import { getPlanName, loadSubscription, type PlanTier } from "@/utils/subscription";
+import {
+  getPlanName,
+  loadSubscription,
+  saveSubscription,
+  type PlanTier,
+} from "@/utils/subscription";
 import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
 import { last7, computeStreak, loadLogs, mergeServerLogs, todayKey } from "@/utils/habits";
-import { fetchLogRange } from "@/services/sync";
+import { fetchLogRange, fetchSubscription } from "@/services/sync";
 
 export const Route = createFileRoute("/coach")({
   head: () => ({ meta: [{ title: "Coach — FitMentor" }] }),
@@ -300,6 +305,52 @@ function Coach() {
     return () => {
       active = false;
     };
+  }, []);
+
+  // Polar returns here after payment (?checkout=success) — poll until the
+  // webhook lands, toast, and refresh quota so the new tier shows at once.
+  const getSub = useServerFn(fetchSubscription);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "success") return;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    let attempts = 6;
+    const poll = () => {
+      getSub()
+        .then((json: any) => {
+          const srv = json?.data?.subscription;
+          if (srv?.tier && srv.tier !== "free") {
+            const now = new Date();
+            saveSubscription({
+              tier: srv.tier as PlanTier,
+              startDate: now.toISOString(),
+              expiryDate: srv.currentPeriodEnd || now.toISOString(),
+              paymentMethod: "polar",
+            });
+            toast.success(`${getPlanName(srv.tier as PlanTier)} plan activated`);
+            proxyCoachQuota()
+              .then((data) => {
+                if (data && typeof data.used === "number") setQuota(data);
+              })
+              .catch(() => undefined);
+          } else if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          } else {
+            toast.message(
+              "Payment received — refresh in a moment if your plan hasn't updated.",
+            );
+          }
+        })
+        .catch(() => {
+          if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          }
+        });
+    };
+    poll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

@@ -341,10 +341,11 @@ export const proxyCheckout = createServerFn({ method: "POST" })
       return { error: "Invalid tier" };
     }
 
+    const returnTo = typeof (data as any).returnTo === "string" ? (data as any).returnTo : "/settings";
     const res = await fetch(`${apiUrl()}/v1/subscriptions/checkout`, {
       method: "POST",
       headers: authHeaders(session.sub),
-      body: JSON.stringify({ tier }),
+      body: JSON.stringify({ tier, returnTo }),
     });
     const body = await res.json().catch(() => null);
     if (!res.ok) {

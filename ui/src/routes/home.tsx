@@ -20,7 +20,14 @@ import {
 import { computeReadiness } from "@/utils/readiness";
 import { SharePostDialog } from "@/components/SharePostDialog";
 import { PaywallDialog, WELCOME_PAYWALL_KEY, storedPlanIntent } from "@/components/Paywall";
-import { loadSubscription, type PlanTier } from "@/utils/subscription";
+import {
+  getPlanName,
+  loadSubscription,
+  saveSubscription,
+  type PlanTier,
+} from "@/utils/subscription";
+import { fetchSubscription } from "@/services/sync";
+import { toast } from "sonner";
 import { isPlayBuild } from "@/utils/distribution";
 import type { ShareCard } from "@/utils/community";
 import { cn } from "@/utils/cn";
@@ -172,6 +179,47 @@ function TodayPanel() {
       window.removeEventListener("fitmentor:logs", onChange);
       window.removeEventListener("fitmentor:profile", onChange);
     };
+  }, []);
+
+  // Polar returns here after payment (?checkout=success) — poll until the
+  // webhook lands and toast the activation (e.g. from the welcome paywall).
+  const getSub = useServerFn(fetchSubscription);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "success") return;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    let attempts = 6;
+    const poll = () => {
+      getSub()
+        .then((json: any) => {
+          const srv = json?.data?.subscription;
+          if (srv?.tier && srv.tier !== "free") {
+            const now = new Date();
+            saveSubscription({
+              tier: srv.tier as PlanTier,
+              startDate: now.toISOString(),
+              expiryDate: srv.currentPeriodEnd || now.toISOString(),
+              paymentMethod: "polar",
+            });
+            toast.success(`${getPlanName(srv.tier as PlanTier)} plan activated`);
+          } else if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          } else {
+            toast.message(
+              "Payment received — refresh in a moment if your plan hasn't updated.",
+            );
+          }
+        })
+        .catch(() => {
+          if (attempts > 0) {
+            attempts -= 1;
+            setTimeout(poll, 2000);
+          }
+        });
+    };
+    poll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!profile || !log || week.length === 0) {
