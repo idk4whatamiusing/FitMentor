@@ -1260,11 +1260,6 @@ function CommunityPage() {
     posts
       .filter((p) => !p.parentId && p.timestamp >= nowMs - 7 * 86_400_000)
       .sort((a, b) => scoreOf(b) - scoreOf(a))[0] ?? null;
-  const communityStats = {
-    posts: posts.filter((p) => !p.parentId).length,
-    likes: posts.reduce((n, p) => n + p.likes, 0),
-    replies: posts.reduce((n, p) => n + p.replyCount, 0),
-  };
   const topics = (() => {
     const counts = new Map<string, number>();
     for (const p of posts) {
@@ -3294,24 +3289,6 @@ function CommunityPage() {
                   You're following everyone active, or no one's posted yet.
                 </p>
               )}
-            </section>
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Community stats">
-              <p className="label-micro text-muted-foreground">Community</p>
-              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <p className="text-base font-semibold">{communityStats.posts}</p>
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Recent posts</p>
-                </div>
-                <div>
-                  <p className="text-base font-semibold">{communityStats.likes}</p>
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Score</p>
-                </div>
-                <div>
-                  <p className="text-base font-semibold">{communityStats.replies}</p>
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Replies</p>
-                </div>
-              </div>
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-4" aria-label="Exercise cue of the day">
