@@ -20,8 +20,9 @@ type SessionUser = { sub: string; email: string };
 type StartResponse = { state: string; auth_url: string };
 
 type PollResponse = {
-  status: "pending" | "ok" | "error" | "expired";
+  status: "pending" | "ok" | "error" | "expired" | "totp_required";
   token?: string;
+  challenge?: string;
   user?: { name?: string };
   message?: string;
 };
@@ -83,6 +84,9 @@ async function pollForToken(state: string): Promise<string> {
     } catch {
       continue; // transient network failure — keep polling
     }
+    if (res.status === "totp_required" && res.challenge) {
+      throw Object.assign(new Error("totp_required"), { challenge: res.challenge as string });
+    }
     if (res.status === "ok" && res.token) return res.token;
     if (res.status === "error") throw new Error(res.message || "Sign-in failed");
     if (res.status === "expired") throw new Error("Sign-in link expired. Try again.");
@@ -107,7 +111,21 @@ export async function getGoogleAuthUrl(_opts?: {
   const { Browser } = await import("@capacitor/browser");
   await Browser.open({ url: start.auth_url, presentationStyle: "popover" });
 
-  const token = await pollForToken(start.state);
+  let token: string;
+  try {
+    token = await pollForToken(start.state);
+  } catch (e) {
+    const challenge = (e as any)?.challenge as string | undefined;
+    if ((e as Error)?.message === "totp_required" && challenge) {
+      try {
+        localStorage.setItem("fitmentor.totpChallenge", challenge);
+      } catch {
+        // storage unavailable — code step will be unavailable
+      }
+      return "/signin?totp=google";
+    }
+    throw e;
+  }
   await setToken(token);
   return "/home";
 }
@@ -199,6 +217,105 @@ export async function checkAdminSession() {
     body: {},
   });
   return { valid: Boolean(res.data?.valid) };
+}
+
+export interface PasskeyMeta {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export async function fetchPasskeys() {
+  const res = await apiJson("/v1/user/passkeys", { method: "GET", authed: true });
+  if (!res.ok) return { passkeys: [] as PasskeyMeta[] };
+  return { passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+}
+
+export async function beginPasskeyRegistration() {
+  const res = await apiJson("/v1/user/passkeys/register/begin", { authed: true, body: {} });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Could not start passkey setup"),
+    };
+  }
+  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+}
+
+export async function finishPasskeyRegistration(input: {
+  data: { pendingId: string; credential: unknown };
+}) {
+  const res = await apiJson("/v1/user/passkeys/register/finish", {
+    authed: true,
+    body: input.data,
+  });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Passkey could not be saved"),
+    };
+  }
+  return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+}
+
+export async function deletePasskey(input: { data: { id: string } }) {
+  const res = await apiJson(`/v1/user/passkeys/${encodeURIComponent(input.data.id)}`, {
+    method: "DELETE",
+    authed: true,
+  });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Could not remove passkey"),
+    };
+  }
+  return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+}
+
+export async function beginPasskeyLogin(input: { data: { email?: string } }) {
+  const res = await apiJson("/v1/auth/passkey/begin", {
+    body: { email: input.data.email },
+  });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Passkey sign-in unavailable"),
+    };
+  }
+  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+}
+
+export async function finishPasskeyLogin(input: {
+  data: { pendingId: string; credential: unknown; challenge?: string };
+}): Promise<EmailAuthResult> {
+  const res = await apiJson("/v1/auth/passkey/finish", { body: input.data });
+  const token = res.data?.token;
+  if (!res.ok || !token || !res.data?.user?.sub) {
+    return { ok: false, error: apiErrorMessage(res.data, "Passkey could not be verified") };
+  }
+  await setToken(String(token));
+  markSessionVerified(true);
+  return { ok: true, user: toEmailUser(res.data.user) };
+}
+
+export async function recordAttribution(input: {
+  data: { source?: string; refCode?: string };
+}) {
+  const res = await apiJson("/v1/me/attribution", { authed: true, body: input.data });
+  return { ok: res.ok };
+}
+
+// Web-only Google second-factor pending flow (native uses the poll-based
+// totp_required hand-off instead) — stubs so shared routes bundle natively.
+export async function getSecondFactorContext(_input: { data: { pendingId: string } }) {
+  return null;
+}
+
+export async function verifySecondFactorCode(_input: {
+  data: { pendingId: string; code?: string; recoveryCode?: string };
+}) {
+  return { ok: false as const, error: "Not available in the app" };
 }
 
 export async function fetchTotpStatus() {

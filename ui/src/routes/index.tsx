@@ -62,6 +62,12 @@ function Landing() {
 
   useEffect(() => {
     checkSession().then((s) => setLoggedIn(s.ok));
+    try {
+      const utm = new URLSearchParams(window.location.search).get("utm_source");
+      if (utm) localStorage.setItem("fitmentor.utmSource", utm.slice(0, 60));
+    } catch {
+      // storage unavailable — attribution just stays blank
+    }
   }, []);
 
   // Polar returns here after payment (?checkout=success) — poll until the

@@ -5,6 +5,7 @@ const publicPages = new Set([
   "/auth/google/callback",
   "/auth/verify",
   "/auth/reset",
+  "/auth/second-factor",
 ]);
 
 const privatePages = new Set([

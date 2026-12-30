@@ -1,0 +1,68 @@
+// Browser WebAuthn helpers: convert the server's base64url JSON options
+// into BufferSource parameters and back. Guarded — callers check
+// `passkeysSupported()` before offering passkey flows.
+
+function b64urlToBytes(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export function passkeysSupported(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "PublicKeyCredential" in window &&
+    !!navigator.credentials?.create &&
+    !!navigator.credentials?.get
+  );
+}
+
+type OptionsJson = {
+  publicKey: Record<string, any>;
+};
+
+function credentialJson(credential: PublicKeyCredential): Record<string, unknown> {
+  return credential.toJSON() as unknown as Record<string, unknown>;
+}
+
+/** options = CreationChallengeResponse JSON from the API ({ publicKey }). */
+export async function createPasskeyFromOptions(
+  options: OptionsJson,
+): Promise<Record<string, unknown>> {
+  const pk = structuredClone(options.publicKey) as Record<string, any>;
+  pk.challenge = b64urlToBytes(String(pk.challenge));
+  if (pk.user?.id) pk.user.id = b64urlToBytes(String(pk.user.id));
+  if (Array.isArray(pk.excludeCredentials)) {
+    pk.excludeCredentials = pk.excludeCredentials.map((c: any) => ({
+      ...c,
+      id: b64urlToBytes(String(c.id)),
+    }));
+  }
+  const credential = (await navigator.credentials.create({
+    publicKey: pk as PublicKeyCredentialCreationOptions,
+  })) as PublicKeyCredential;
+  if (!credential) throw new Error("Passkey creation was cancelled");
+  return credentialJson(credential);
+}
+
+/** options = RequestChallengeResponse JSON from the API ({ publicKey }). */
+export async function authenticatePasskeyFromOptions(
+  options: OptionsJson,
+): Promise<Record<string, unknown>> {
+  const pk = structuredClone(options.publicKey) as Record<string, any>;
+  pk.challenge = b64urlToBytes(String(pk.challenge));
+  if (Array.isArray(pk.allowCredentials)) {
+    pk.allowCredentials = pk.allowCredentials.map((c: any) => ({
+      ...c,
+      id: b64urlToBytes(String(c.id)),
+    }));
+  }
+  const credential = (await navigator.credentials.get({
+    publicKey: pk as PublicKeyCredentialRequestOptions,
+  })) as PublicKeyCredential;
+  if (!credential) throw new Error("Passkey sign-in was cancelled");
+  return credentialJson(credential);
+}

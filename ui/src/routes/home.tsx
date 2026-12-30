@@ -1,5 +1,5 @@
 import { createFileRoute, Link, redirect, useLocation, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { loadProfile, saveProfile, calcTargets, type Profile } from "@/utils/profile";
 import { ensureToday, computeStreak, last7, saveLog, type DailyLog } from "@/utils/habits";
 import { generateWorkoutPlan } from "@/utils/workouts";
@@ -20,6 +20,8 @@ import {
 import { computeReadiness } from "@/utils/readiness";
 import { SharePostDialog } from "@/components/SharePostDialog";
 import { PaywallDialog, WELCOME_PAYWALL_KEY, storedPlanIntent } from "@/components/Paywall";
+import { SecuritySetupDialog } from "@/components/SecuritySetup";
+import { fetchPasskeys, fetchTotpStatus, useAuth } from "@/utils/oauth";
 import {
   getPlanName,
   loadSubscription,
@@ -111,6 +113,9 @@ function TodayPanel() {
   const [apiPlan, setApiPlan] = useState<ReturnType<typeof generateWorkoutPlan>>([]);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const [paywallOpen, setPaywallOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const welcomePendingRef = useRef(false);
+  const authUser = useAuth();
   const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
   const meFn = useServerFn(proxyMe);
   const workoutFn = useServerFn(proxyWorkoutPlan);
@@ -149,21 +154,38 @@ function TodayPanel() {
       setLog(ensureToday());
       setStreak(computeStreak());
       setWeek(last7());
-      // First-run paywall push: onboarding set this flag at finish(). Shown
-      // once, then cleared — skipped for paid users and the Play build.
+      // First-run sequence: security setup prompt (once) → welcome paywall.
+      let welcomePending = false;
       try {
         if (localStorage.getItem(WELCOME_PAYWALL_KEY) === "1") {
           localStorage.removeItem(WELCOME_PAYWALL_KEY);
           const sub = loadSubscription();
           const paid =
             sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date();
-          if (!paid && !isPlayBuild) {
-            setPaywallTier(storedPlanIntent() ?? "premium");
-            setPaywallOpen(true);
-          }
+          welcomePending = !paid && !isPlayBuild;
         }
       } catch {
-        // storage unavailable — welcome paywall just won't auto-open
+        // storage unavailable — prompts just won't auto-open
+      }
+      let needsSecurity = false;
+      const subKey = authUser?.sub ?? "anon";
+      try {
+        if (localStorage.getItem(`fitmentor.securityPromptSeen.${subKey}`) !== "1") {
+          const [ts, pk] = await Promise.all([
+            fetchTotpStatus().catch(() => ({ enabled: false })),
+            fetchPasskeys().catch(() => ({ passkeys: [] })),
+          ]);
+          needsSecurity = !ts.enabled && pk.passkeys.length === 0;
+        }
+      } catch {
+        needsSecurity = false;
+      }
+      if (needsSecurity) {
+        welcomePendingRef.current = welcomePending;
+        setSecurityOpen(true);
+      } else if (welcomePending) {
+        setPaywallTier(storedPlanIntent() ?? "premium");
+        setPaywallOpen(true);
       }
     };
     init();
@@ -390,6 +412,25 @@ function TodayPanel() {
         />
       ) : null}
 
+      <SecuritySetupDialog
+        open={securityOpen}
+        onClose={() => {
+          setSecurityOpen(false);
+          try {
+            localStorage.setItem(
+              `fitmentor.securityPromptSeen.${authUser?.sub ?? "anon"}`,
+              "1",
+            );
+          } catch {
+            // storage unavailable — prompt may show again next launch
+          }
+          if (welcomePendingRef.current) {
+            welcomePendingRef.current = false;
+            setPaywallTier(storedPlanIntent() ?? "premium");
+            setPaywallOpen(true);
+          }
+        }}
+      />
       <PaywallDialog
         open={paywallOpen}
         source="welcome"

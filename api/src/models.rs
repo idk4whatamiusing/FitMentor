@@ -2,6 +2,16 @@
 
 use serde::Deserialize;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StoredPasskey {
+    pub id: String,
+    pub name: String,
+    pub credential: webauthn_rs::prelude::Passkey,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UserRow {
     pub id: String,
@@ -34,6 +44,8 @@ pub struct UserRow {
     pub totp_enabled: Option<bool>,
     #[serde(default)]
     pub recovery_code_hashes: Option<Vec<String>>,
+    #[serde(default)]
+    pub passkeys: Option<Vec<StoredPasskey>>,
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]

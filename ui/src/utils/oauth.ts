@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
-import { getSession, createSession, deleteSession, deleteRememberToken, extractSessionId, resolveSessionFromToken } from "@/utils/session";
+import { getSession, createSession, deleteSession, deleteRememberToken, extractSessionId, resolveSessionFromToken, putPendingSecondFactor, getPendingSecondFactor, deletePendingSecondFactor } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { useState, useEffect } from "react";
 
@@ -227,6 +227,32 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
     return { ok: false, error: "account_creation_unavailable" } as const;
   }
 
+  // Enrolled second factor (TOTP) also gates Google sign-in: hold the
+  // identity as a short-lived pending record until the code is verified.
+  try {
+    const sf = await apiJson("/v1/auth/second-factor/status", { body: { sub } });
+    if (sf.data?.required) {
+      const pendingId = await putPendingSecondFactor({
+        sub,
+        email,
+        name,
+        provider,
+        userExists: userExists ?? false,
+      });
+      if (pendingId) {
+        return {
+          ok: true,
+          secondFactor: true,
+          pendingId,
+          user: { sub, email, name, provider },
+          userExists,
+        } as const;
+      }
+    }
+  } catch {
+    // fall through to normal session on lookup failure
+  }
+
   const ip = getClientIp();
   const sid = await createSession({
     sub,
@@ -287,12 +313,12 @@ function apiErrorMessage(data: any, fallback: string): string {
   return typeof message === "string" && message ? message : fallback;
 }
 
-async function startEmailSession(user: EmailUser): Promise<boolean> {
+async function startEmailSession(user: EmailUser, provider = "email"): Promise<boolean> {
   const sid = await createSession({
     sub: user.sub,
     email: user.email,
     name: user.name || user.email,
-    provider: "email",
+    provider,
     emailVerified: user.emailVerified,
     ip: getClientIp(),
   });
@@ -500,6 +526,170 @@ async function authedApi(path: string, init: { method?: string; body?: unknown }
   });
   return { ...res, signedIn: true as const };
 }
+
+export interface PasskeyMeta {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export const fetchPasskeys = createServerFn({ method: "GET" }).handler(async () => {
+  const res = await authedApi("/v1/user/passkeys", { method: "GET", body: undefined });
+  if (!res.signedIn || !res.ok) return { passkeys: [] as PasskeyMeta[] };
+  return { passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+});
+
+export const beginPasskeyRegistration = createServerFn({ method: "POST" }).handler(async () => {
+  const res = await authedApi("/v1/user/passkeys/register/begin");
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: res.signedIn ? apiErrorMessage(res.data, "Could not start passkey setup") : "You need to sign in first",
+    };
+  }
+  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+});
+
+export const finishPasskeyRegistration = createServerFn({ method: "POST" })
+  .validator((d: { pendingId: string; credential: unknown }) => d)
+  .handler(async (ctx) => {
+    const res = await authedApi("/v1/user/passkeys/register/finish", {
+      body: { pendingId: String(ctx.data.pendingId), credential: ctx.data.credential },
+    });
+    if (!res.ok) {
+      return {
+        ok: false as const,
+        error: res.signedIn ? apiErrorMessage(res.data, "Passkey could not be saved") : "You need to sign in first",
+      };
+    }
+    return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+  });
+
+export const deletePasskey = createServerFn({ method: "POST" })
+  .validator((d: { id: string }) => d)
+  .handler(async (ctx) => {
+    const res = await authedApi(`/v1/user/passkeys/${encodeURIComponent(String(ctx.data.id))}`, {
+      method: "DELETE",
+      body: undefined,
+    });
+    if (!res.ok) {
+      return {
+        ok: false as const,
+        error: res.signedIn ? apiErrorMessage(res.data, "Could not remove passkey") : "You need to sign in first",
+      };
+    }
+    return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
+  });
+
+export const beginPasskeyLogin = createServerFn({ method: "POST" })
+  .validator((d: { email?: string }) => d)
+  .handler(async (ctx) => {
+    const res = await apiJson("/v1/auth/passkey/begin", {
+      body: { email: ctx.data.email ? String(ctx.data.email) : undefined },
+    });
+    if (!res.ok) {
+      return { ok: false as const, error: apiErrorMessage(res.data, "Passkey sign-in unavailable") };
+    }
+    return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+  });
+
+export const finishPasskeyLogin = createServerFn({ method: "POST" })
+  .validator(
+    (d: { pendingId: string; credential: unknown; challenge?: string }) => d,
+  )
+  .handler(async (ctx): Promise<EmailAuthResult> => {
+    const res = await apiJson("/v1/auth/passkey/finish", {
+      body: {
+        pendingId: String(ctx.data.pendingId),
+        credential: ctx.data.credential,
+        challenge: ctx.data.challenge ? String(ctx.data.challenge) : undefined,
+      },
+    });
+    const user = res.data?.user;
+    if (!res.ok || !user?.sub || !user?.email) {
+      return { ok: false, error: apiErrorMessage(res.data, "Passkey could not be verified") };
+    }
+    const emailUser: EmailUser = {
+      sub: String(user.sub),
+      email: String(user.email),
+      name: String(user.name ?? ""),
+      emailVerified: Boolean(user.emailVerified),
+    };
+    if (!(await startEmailSession(emailUser))) {
+      return { ok: false, error: "Could not start your session. Please sign in." };
+    }
+    return { ok: true, user: emailUser };
+  });
+
+export const getSecondFactorContext = createServerFn({ method: "POST" })
+  .validator((d: { pendingId: string }) => d)
+  .handler(async (ctx) => {
+    const pending = await getPendingSecondFactor(String(ctx.data.pendingId ?? ""));
+    if (!pending) return null;
+    const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
+    return {
+      email: String(pending.email ?? ""),
+      name: String(pending.name ?? ""),
+      userExists: Boolean(pending.userExists),
+      challenge:
+        ch.data?.required && ch.data?.challenge ? String(ch.data.challenge) : null,
+    };
+  });
+
+export const verifySecondFactorCode = createServerFn({ method: "POST" })
+  .validator(
+    (d: { pendingId: string; code?: string; recoveryCode?: string }) => d,
+  )
+  .handler(async (ctx) => {
+    const pendingId = String(ctx.data.pendingId ?? "");
+    const pending = await getPendingSecondFactor(pendingId);
+    if (!pending) {
+      return { ok: false as const, error: "Session expired — sign in again" };
+    }
+    const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
+    const challenge = ch.data?.challenge;
+    if (!challenge) {
+      return { ok: false as const, error: "Second factor no longer required" };
+    }
+    const res = await apiJson("/v1/auth/email/verify-totp", {
+      body: {
+        code: ctx.data.code ? String(ctx.data.code) : undefined,
+        recoveryCode: ctx.data.recoveryCode ? String(ctx.data.recoveryCode) : undefined,
+        challenge: String(challenge),
+      },
+    });
+    const user = res.data?.user;
+    if (!res.ok || !user?.sub || !user?.email) {
+      return { ok: false as const, error: apiErrorMessage(res.data, "Invalid code") };
+    }
+    await deletePendingSecondFactor(pendingId);
+    const emailUser: EmailUser = {
+      sub: String(user.sub),
+      email: String(user.email),
+      name: String(user.name ?? ""),
+      emailVerified: Boolean(user.emailVerified),
+    };
+    if (!(await startEmailSession(emailUser, "google"))) {
+      return { ok: false as const, error: "Could not start your session. Please sign in." };
+    }
+    return {
+      ok: true as const,
+      destination: pending.userExists ? "/home" : "/onboarding",
+    };
+  });
+
+export const recordAttribution = createServerFn({ method: "POST" })
+  .validator((d: { source?: string; refCode?: string }) => d)
+  .handler(async (ctx) => {
+    const res = await authedApi("/v1/me/attribution", {
+      body: {
+        source: ctx.data.source ? String(ctx.data.source) : undefined,
+        refCode: ctx.data.refCode ? String(ctx.data.refCode) : undefined,
+      },
+    });
+    return { ok: res.ok };
+  });
 
 export const fetchTotpStatus = createServerFn({ method: "GET" }).handler(async () => {
   const res = await authedApi("/v1/user/me", { method: "GET", body: undefined });

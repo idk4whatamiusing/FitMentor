@@ -77,6 +77,29 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/user/2fa/setup", post(auth_api::totp_setup))
         .route("/v1/user/2fa/enable", post(auth_api::totp_enable))
         .route("/v1/user/2fa/disable", post(auth_api::totp_disable))
+        .route("/v1/user/passkeys", get(auth_api::passkey_list))
+        .route("/v1/user/passkeys/{id}", delete(auth_api::passkey_delete))
+        .route(
+            "/v1/user/passkeys/register/begin",
+            post(auth_api::passkey_register_begin),
+        )
+        .route(
+            "/v1/user/passkeys/register/finish",
+            post(auth_api::passkey_register_finish),
+        )
+        .route(
+            "/v1/auth/passkey/begin",
+            post(auth_api::passkey_login_begin),
+        )
+        .route(
+            "/v1/auth/passkey/finish",
+            post(auth_api::passkey_login_finish),
+        )
+        .route(
+            "/v1/auth/second-factor/status",
+            post(auth_api::second_factor_status),
+        )
+        .route("/v1/auth/totp/challenge", post(auth_api::totp_challenge))
         .route("/v1/user/password", put(auth_api::set_password))
         .route("/v1/me/ban-status", get(auth_api::ban_status))
         .route("/v1/me/appeal", post(auth_api::appeal))

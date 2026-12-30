@@ -32,6 +32,7 @@ sha2 = "0.10"
 argon2 = "0.5"
 sha1 = "0.10"
 aes-gcm = "0.10"
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 hex = "0.4"
 base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
@@ -51,3 +52,4 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+

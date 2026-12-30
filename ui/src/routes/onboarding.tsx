@@ -15,13 +15,14 @@ import { cn } from "@/utils/cn";
 import { PrimaryButton, SectionLabel, Wordmark } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WELCOME_PAYWALL_KEY } from "@/components/Paywall";
+import { recordAttribution } from "@/utils/oauth";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => ({ meta: [{ title: "Set up — FitMentor" }] }),
   component: Onboarding,
 });
 
-type Step = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+type Step = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 const STEP_LABELS = [
   "Welcome",
@@ -33,6 +34,7 @@ const STEP_LABELS = [
   "Days",
   "Health",
   "Food",
+  "Referral",
 ];
 
 const HEALTH_OPTIONS = [
@@ -49,6 +51,14 @@ const HEALTH_OPTIONS = [
 function Onboarding() {
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(0);
+  const [heardFrom, setHeardFrom] = useState<string>(() => {
+    try {
+      return localStorage.getItem("fitmentor.utmSource") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [refCode, setRefCode] = useState("");
   const [draft, setDraft] = useState<Partial<Profile>>({
     daysPerWeek: 4,
     budgetPerDay: 150,
@@ -113,6 +123,17 @@ function Onboarding() {
       });
     } catch (e) {
       console.error("syncProfile failed:", e);
+    }
+    // Referral attribution (best-effort — never blocks finishing).
+    try {
+      await recordAttribution({
+        data: {
+          source: heardFrom || undefined,
+          refCode: refCode.trim() || undefined,
+        },
+      });
+    } catch {
+      // attribution is fire-and-forget
     }
     // First-run paywall push: Home sees this flag once and opens the popup.
     try {
@@ -373,6 +394,37 @@ function Onboarding() {
                 </div>
               </Field>
             )}
+            {step === 9 && (
+              <Field index="10" title="How did you hear about us?" sub="One tap helps us grow — no wrong answers.">
+                <Choices
+                  value={heardFrom}
+                  onChange={setHeardFrom}
+                  options={[
+                    { v: "Instagram", l: "Instagram" },
+                    { v: "YouTube", l: "YouTube" },
+                    { v: "Friend or family", l: "Friend or family" },
+                    { v: "Google search", l: "Google search" },
+                    { v: "App store", l: "App store" },
+                    { v: "Other", l: "Other" },
+                  ]}
+                />
+                <label className="mt-6 block">
+                  <span className="label-micro text-muted-foreground">
+                    Friend’s referral code (optional)
+                  </span>
+                  <input
+                    value={refCode}
+                    onChange={(e) => setRefCode(e.target.value)}
+                    maxLength={40}
+                    placeholder="Ask a friend for theirs — you both win"
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm outline-none focus:border-orange"
+                  />
+                </label>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Invited by a friend? Their code gives them a little extra AI usage bonus.
+                </p>
+              </Field>
+            )}
           </div>
 
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-border pt-6">
@@ -389,7 +441,7 @@ function Onboarding() {
 
             {step === 0 ? (
               <span className="text-xs text-muted-foreground">Takes under a minute</span>
-            ) : step < 8 ? (
+            ) : step < 9 ? (
               <PrimaryButton onClick={next}>Continue</PrimaryButton>
             ) : (
               <PrimaryButton onClick={finish}>Start my first week</PrimaryButton>

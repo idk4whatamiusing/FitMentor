@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Eye, EyeOff } from "lucide-react";
+import { ArrowUpRight, Eye, EyeOff, Fingerprint } from "lucide-react";
 import {
   checkSession,
   getGoogleAuthUrl,
@@ -8,7 +8,10 @@ import {
   signInWithEmail,
   signUpWithEmail,
   verifyEmailTotp,
+  beginPasskeyLogin,
+  finishPasskeyLogin,
 } from "@/utils/oauth";
+import { authenticatePasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
 import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyAdminUnlock } from "@/services/api-proxy";
@@ -55,6 +58,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const adminUnlock = useServerFn(proxyAdminUnlock);
   const [totpCode, setTotpCode] = useState("");
   const [totpUseRecovery, setTotpUseRecovery] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const isSignup = mode === "signup";
 
@@ -63,6 +67,19 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     // the choice so checkout can resume for that exact tier after sign-up.
     const planParam = validPaidTier(new URLSearchParams(window.location.search).get("plan"));
     if (planParam) storePlanIntent(planParam);
+    setCanPasskey(passkeysSupported());
+    const search = new URLSearchParams(window.location.search);
+    if (search.get("totp") === "google") {
+      try {
+        const challenge = localStorage.getItem("fitmentor.totpChallenge");
+        if (challenge) {
+          setTotpChallenge(challenge);
+          localStorage.removeItem("fitmentor.totpChallenge");
+        }
+      } catch {
+        // storage unavailable — code step just won't prefill
+      }
+    }
     checkSession()
       .then((s) => {
         if (s.ok) window.location.href = "/home";
@@ -120,6 +137,33 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       setEmailError("Could not verify the code. Please try again.");
       setEmailBusy(false);
     }
+  };
+
+  const signInWithPasskey = async (challenge?: string) => {
+    setEmailError("");
+    if (!passkeysSupported()) {
+      setEmailError("Passkeys aren’t supported on this device");
+      return;
+    }
+    setEmailBusy(true);
+    try {
+      const begin: any = await beginPasskeyLogin({
+        data: { email: email.trim().includes("@") ? email.trim() : undefined },
+      });
+      if (!begin?.ok) throw new Error(begin?.error ?? "Passkey sign-in unavailable");
+      const credential = await authenticatePasskeyFromOptions(begin.options);
+      const result: any = await finishPasskeyLogin({
+        data: { pendingId: begin.pendingId, credential, challenge },
+      });
+      if (result?.ok && "user" in result) {
+        window.location.href = postAuthDestination();
+        return;
+      }
+      setEmailError(result?.error ?? "Passkey sign-in failed");
+    } catch (e) {
+      setEmailError(e instanceof Error ? e.message : "Passkey sign-in failed");
+    }
+    setEmailBusy(false);
   };
 
   const submitEmail = async (event: React.FormEvent) => {
@@ -313,6 +357,17 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 >
                   {emailBusy ? "Verifying…" : "Verify and sign in"}
                 </button>
+                {canPasskey ? (
+                  <button
+                    type="button"
+                    disabled={emailBusy}
+                    onClick={() => void signInWithPasskey(totpChallenge ?? undefined)}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/40 disabled:pointer-events-none disabled:opacity-60"
+                  >
+                    <Fingerprint className="h-4 w-4 text-orange" />
+                    Use passkey instead
+                  </button>
+                ) : null}
                 <p className="text-center">
                   <button
                     type="button"
@@ -434,6 +489,17 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                       ? "Create account with email"
                       : "Sign in with email"}
                 </button>
+                {!isSignup && canPasskey ? (
+                  <button
+                    type="button"
+                    disabled={emailBusy}
+                    onClick={() => void signInWithPasskey()}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/40 disabled:pointer-events-none disabled:opacity-60"
+                  >
+                    <Fingerprint className="h-4 w-4 text-orange" />
+                    Use passkey
+                  </button>
+                ) : null}
                 {isSignup ? (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     We will email you a verification link. The AI coach and community unlock as

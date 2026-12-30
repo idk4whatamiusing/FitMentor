@@ -1166,6 +1166,424 @@ pub async fn totp_login_verify(State(state): State<AppState>, body: Bytes) -> Ap
     Ok(Json(email_auth_response(&token, &user)))
 }
 
+// ── Passkeys (WebAuthn) ────────────────────────────────────────────────────
+
+fn webauthn_instance(state: &AppState) -> Result<webauthn_rs::Webauthn, ApiError> {
+    use webauthn_rs::prelude::*;
+    let origin = Url::parse(state.config.app_url.trim_end_matches('/'))
+        .map_err(|_| ApiError::Internal("invalid APP_URL".into()))?;
+    let rp_id = origin
+        .host_str()
+        .unwrap_or("app.fitmentor.gt.tc")
+        .to_string();
+    WebauthnBuilder::new(&rp_id, &origin)
+        .map_err(|_| ApiError::Internal("webauthn not configured".into()))?
+        .build()
+        .map_err(|_| ApiError::Internal("webauthn not configured".into()))
+}
+
+fn passkey_user_uuid(user: &UserRow) -> Uuid {
+    Uuid::parse_str(&user.id).unwrap_or_else(|_| Uuid::new_v4())
+}
+
+fn stored_passkeys(user: &UserRow) -> Vec<crate::models::StoredPasskey> {
+    user.passkeys.clone().unwrap_or_default()
+}
+
+fn passkey_meta(list: &[crate::models::StoredPasskey]) -> Vec<Value> {
+    list.iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "created_at": p.created_at,
+                "last_used_at": p.last_used_at,
+            })
+        })
+        .collect()
+}
+
+async fn store_webauthn_state(
+    state: &AppState,
+    purpose: &str,
+    user_sub: &str,
+    state_json: Value,
+) -> Result<String, ApiError> {
+    let pending_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let expires = Utc::now().timestamp() + 300;
+    state
+        .dynamo
+        .put_with_ttl(
+            &entity_partition("webauthn_challenges", "STATE", &token_hash(&pending_id)),
+            "RECORD",
+            &json!({
+                "purpose": purpose,
+                "user_sub": user_sub,
+                "state": state_json,
+                "expires_at": expires,
+            }),
+            None,
+            Some(expires),
+        )
+        .await
+        .map_err(|_| ApiError::Internal("challenge storage failed".into()))?;
+    Ok(pending_id)
+}
+
+async fn take_webauthn_state(
+    state: &AppState,
+    pending_id: &str,
+    purpose: &str,
+) -> Option<(String, Value)> {
+    let pk = entity_partition("webauthn_challenges", "STATE", &token_hash(pending_id));
+    let row = state.dynamo.get(&pk, "RECORD").await.ok()??;
+    let expires = row
+        .payload
+        .get("expires_at")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let stored_purpose = row
+        .payload
+        .get("purpose")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let _ = state
+        .dynamo
+        .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
+        .await;
+    if expires <= Utc::now().timestamp() || stored_purpose != purpose {
+        return None;
+    }
+    let user_sub = row
+        .payload
+        .get("user_sub")
+        .and_then(Value::as_str)?
+        .to_string();
+    let state_json = row.payload.get("state")?.clone();
+    Some((user_sub, state_json))
+}
+
+/// POST /v1/user/passkeys/register/begin — signed-in passkey enrollment.
+pub async fn passkey_register_begin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let webauthn = webauthn_instance(&state)?;
+    let existing = stored_passkeys(&user);
+    let exclude = if existing.is_empty() {
+        None
+    } else {
+        Some(
+            existing
+                .iter()
+                .map(|p| p.credential.cred_id().clone())
+                .collect(),
+        )
+    };
+    let display = user.name.clone().unwrap_or_else(|| "User".into());
+    let (ccr, reg_state) = webauthn
+        .start_passkey_registration(passkey_user_uuid(&user), &user.email, &display, exclude)
+        .map_err(|_| ApiError::Internal("passkey registration failed".into()))?;
+    let state_json =
+        serde_json::to_value(&reg_state).map_err(|_| ApiError::Internal("state failed".into()))?;
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let _ = parsed;
+    let pending_id =
+        store_webauthn_state(&state, "register", &user.cf_access_sub, state_json).await?;
+    Ok(Json(json!({
+        "pendingId": pending_id,
+        "options": serde_json::to_value(&ccr).unwrap_or(Value::Null),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct PasskeyFinishRequest {
+    #[serde(rename = "pendingId")]
+    pending_id: String,
+    credential: Value,
+}
+
+/// POST /v1/user/passkeys/register/finish — complete enrollment.
+pub async fn passkey_register_finish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let request: PasskeyFinishRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let (user_sub, state_json) = take_webauthn_state(&state, &request.pending_id, "register")
+        .await
+        .ok_or_else(|| ApiError::BadRequest("Passkey setup expired — try again".into()))?;
+    if user_sub != auth_user.user_id {
+        return Err(ApiError::Unauthorized);
+    }
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let webauthn = webauthn_instance(&state)?;
+    let reg_state: webauthn_rs::prelude::PasskeyRegistration =
+        serde_json::from_value(state_json)
+            .map_err(|_| ApiError::BadRequest("invalid state".into()))?;
+    let credential: webauthn_rs::prelude::RegisterPublicKeyCredential =
+        serde_json::from_value(request.credential)
+            .map_err(|_| ApiError::BadRequest("invalid credential".into()))?;
+    let passkey = webauthn
+        .finish_passkey_registration(&credential, &reg_state)
+        .map_err(|_| ApiError::BadRequest("Passkey could not be verified".into()))?;
+    let mut list = stored_passkeys(&user);
+    let cred_id_str = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(passkey.cred_id().as_slice())
+    };
+    if list.iter().any(|p| p.id == cred_id_str) {
+        return Err(ApiError::BadRequest(
+            "This passkey is already registered".into(),
+        ));
+    }
+    list.push(crate::models::StoredPasskey {
+        id: cred_id_str,
+        name: format!("Passkey {}", crate::db::now_text().get(..10).unwrap_or("")),
+        credential: passkey.clone(),
+        created_at: crate::db::now_text(),
+        last_used_at: None,
+    });
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[("passkeys".to_string(), json!(list))],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    Ok(Json(json!({ "ok": true, "passkeys": passkey_meta(&list) })))
+}
+
+/// GET /v1/user/passkeys — list enrolled passkeys (metadata only).
+pub async fn passkey_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    Ok(Json(
+        json!({ "passkeys": passkey_meta(&stored_passkeys(&user)) }),
+    ))
+}
+
+/// DELETE /v1/user/passkeys/{id} — remove one enrolled passkey.
+pub async fn passkey_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let auth_user = auth::require_user(&headers, &state.config)?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let mut list = stored_passkeys(&user);
+    let before = list.len();
+    list.retain(|p| p.id != id);
+    if list.len() == before {
+        return Err(ApiError::NotFound);
+    }
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[("passkeys".to_string(), json!(list))],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    Ok(Json(json!({ "ok": true, "passkeys": passkey_meta(&list) })))
+}
+
+/// POST /v1/auth/passkey/begin — start passkey sign-in (discoverable or by email).
+pub async fn passkey_login_begin(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let email = normalize_email(parsed.get("email").and_then(Value::as_str).unwrap_or(""));
+    let (expected_sub, credentials) = if !email.is_empty() {
+        match dynamo_user::find_user_by_email(&state.dynamo, &email).await {
+            Ok(Some(user)) => {
+                let creds: Vec<webauthn_rs::prelude::Passkey> = stored_passkeys(&user)
+                    .into_iter()
+                    .map(|p| p.credential)
+                    .collect();
+                (user.cf_access_sub.clone(), creds)
+            }
+            _ => (String::new(), Vec::new()),
+        }
+    } else {
+        (String::new(), Vec::new())
+    };
+    let webauthn = webauthn_instance(&state)?;
+    let (rcr, auth_state) = webauthn
+        .start_passkey_authentication(&credentials)
+        .map_err(|_| ApiError::Internal("passkey sign-in failed".into()))?;
+    let state_json =
+        serde_json::to_value(&auth_state).map_err(|_| ApiError::Internal("state failed".into()))?;
+    let pending_id = store_webauthn_state(&state, "login", &expected_sub, state_json).await?;
+    Ok(Json(json!({
+        "pendingId": pending_id,
+        "options": serde_json::to_value(&rcr).unwrap_or(Value::Null),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct PasskeyLoginFinishRequest {
+    #[serde(rename = "pendingId")]
+    pending_id: String,
+    credential: Value,
+    challenge: Option<String>,
+}
+
+/// POST /v1/auth/passkey/finish — complete passkey sign-in (or second factor
+/// when a totp:{sub} challenge is supplied).
+pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    let request: PasskeyLoginFinishRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let (expected_sub, state_json) = take_webauthn_state(&state, &request.pending_id, "login")
+        .await
+        .ok_or_else(|| ApiError::BadRequest("Passkey sign-in expired — try again".into()))?;
+    let webauthn = webauthn_instance(&state)?;
+    let auth_state: webauthn_rs::prelude::PasskeyAuthentication =
+        serde_json::from_value(state_json)
+            .map_err(|_| ApiError::BadRequest("invalid state".into()))?;
+    let credential: webauthn_rs::prelude::PublicKeyCredential =
+        serde_json::from_value(request.credential)
+            .map_err(|_| ApiError::BadRequest("invalid credential".into()))?;
+    let result = webauthn
+        .finish_passkey_authentication(&credential, &auth_state)
+        .map_err(|_| ApiError::BadRequest("Passkey could not be verified".into()))?;
+    let cred_id_str = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(result.cred_id().as_slice())
+    };
+
+    // Resolve the owning user: expected sub if the ceremony was email-scoped,
+    // otherwise scan stored passkeys for this credential id.
+    let mut owner: Option<UserRow> = None;
+    if !expected_sub.is_empty() {
+        if let Ok(Some((user, _))) = dynamo_user::find_user(&state.dynamo, &expected_sub).await {
+            if stored_passkeys(&user).iter().any(|p| p.id == cred_id_str) {
+                owner = Some(user);
+            }
+        }
+    }
+    if owner.is_none() {
+        let users = state
+            .dynamo
+            .query(&crate::dynamo::table_partition("users"))
+            .await
+            .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
+        for row in &users {
+            let sub = row
+                .payload
+                .get("cf_access_sub")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if sub.is_empty() {
+                continue;
+            }
+            if let Ok(Some((user, _))) = dynamo_user::find_user(&state.dynamo, sub).await {
+                if stored_passkeys(&user).iter().any(|p| p.id == cred_id_str) {
+                    owner = Some(user);
+                    break;
+                }
+            }
+        }
+    }
+    let mut user = owner.ok_or_else(|| ApiError::BadRequest("Passkey not recognized".into()))?;
+
+    // Second-factor mode: the assertion must belong to the challenged user.
+    if let Some(challenge) = &request.challenge {
+        let subject = auth::verify_token_subject(&state.config, challenge)
+            .ok_or_else(|| ApiError::BadRequest("Session expired — sign in again".into()))?;
+        let challenged_sub = subject
+            .strip_prefix("totp:")
+            .ok_or_else(|| ApiError::BadRequest("Session expired — sign in again".into()))?;
+        if challenged_sub != user.cf_access_sub {
+            return Err(ApiError::BadRequest(
+                "Passkey does not match this account".into(),
+            ));
+        }
+    }
+
+    crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+
+    // Persist counter + last-used.
+    let mut list = stored_passkeys(&user);
+    for entry in list.iter_mut() {
+        if entry.id == cred_id_str {
+            entry.credential.update_credential(&result);
+            entry.last_used_at = Some(crate::db::now_text());
+        }
+    }
+    let _ = dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[("passkeys".to_string(), json!(list))],
+    )
+    .await;
+    user.passkeys = Some(list);
+
+    let token = auth::issue_token(&state.config, &user.cf_access_sub, &user.email)?;
+    Ok(Json(email_auth_response(&token, &user)))
+}
+
+#[derive(serde::Deserialize)]
+struct SecondFactorStatusRequest {
+    sub: String,
+}
+
+/// POST /v1/auth/second-factor/status — does this account require a second
+/// factor after primary sign-in? (API-key callers only, e.g. web OAuth flow.)
+pub async fn second_factor_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    auth::require_api_key(&headers, &state.config)?;
+    let request: SecondFactorStatusRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let enabled = match dynamo_user::find_user(&state.dynamo, &request.sub).await {
+        Ok(Some((user, _))) => user.totp_enabled == Some(true),
+        _ => false,
+    };
+    Ok(Json(json!({ "required": enabled })))
+}
+
+/// POST /v1/auth/totp/challenge — issue a second-factor challenge for a sub.
+pub async fn totp_challenge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    auth::require_api_key(&headers, &state.config)?;
+    let request: SecondFactorStatusRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let (user, _) = dynamo_user::find_user(&state.dynamo, &request.sub)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::BadRequest("unknown account".into()))?;
+    if user.totp_enabled != Some(true) {
+        return Ok(Json(json!({ "required": false })));
+    }
+    let challenge = auth::issue_token_with_ttl(
+        &state.config,
+        &format!("totp:{}", user.cf_access_sub),
+        &user.email,
+        300,
+    )?;
+    Ok(Json(json!({ "required": true, "challenge": challenge })))
+}
+
 /// POST /v1/auth/google
 pub async fn google(State(state): State<AppState>, body: Bytes) -> ApiResult {
     let request: GoogleLoginRequest =
@@ -1639,11 +2057,12 @@ pub async fn google_callback(
         "name": identity.name,
     });
 
+    let totp_required = user.totp_enabled == Some(true) && user.totp_secret_enc.is_some();
     if update_auth_state(
         &state,
         &state_id,
-        "ok",
-        Some(&token),
+        if totp_required { "totp_required" } else { "ok" },
+        if totp_required { None } else { Some(&token) },
         Some(&user_json.to_string()),
         None,
     )
@@ -1695,6 +2114,32 @@ pub async fn google_poll(State(state): State<AppState>, body: Bytes) -> ApiResul
                 "token": token,
                 "user": user,
             })))
+        }
+        "totp_required" => {
+            let user: Value = row
+                .user_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            let sub = user
+                .get("sub")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let email = user
+                .get("email")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            match auth::issue_token_with_ttl(&state.config, &format!("totp:{sub}"), &email, 300) {
+                Ok(challenge) => {
+                    let _ = delete_auth_state(&state, &request.state).await;
+                    Ok(Json(
+                        json!({ "status": "totp_required", "challenge": challenge }),
+                    ))
+                }
+                Err(e) => Err(e),
+            }
         }
         "error" => Ok(Json(json!({
             "status": "error",

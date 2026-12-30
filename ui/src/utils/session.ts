@@ -280,3 +280,38 @@ export async function deleteRememberToken(rememberToken: string): Promise<void> 
   } catch {
   }
 }
+
+export async function putPendingSecondFactor(
+  data: Record<string, unknown>,
+): Promise<string | null> {
+  const kv = getKV();
+  if (!kv) return null;
+  const id = `pending2fa_${crypto.randomUUID()}`;
+  try {
+    await kv.put(id, JSON.stringify(data), { expirationTtl: 300 });
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+export async function getPendingSecondFactor(id: string): Promise<any | null> {
+  const kv = getKV();
+  if (!kv || !id.startsWith("pending2fa_")) return null;
+  try {
+    const raw = await kv.get(id);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePendingSecondFactor(id: string): Promise<void> {
+  const kv = getKV();
+  if (!kv) return;
+  try {
+    await kv.delete(id);
+  } catch {
+    // ignore
+  }
+}

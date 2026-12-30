@@ -42,7 +42,11 @@ function GoogleCallback() {
     }
     exchangeGoogleCode({ data: { code, state } })
       .then((result) => {
-        if (result.ok) {
+        if (result.ok && (result as any).secondFactor) {
+          window.location.replace(
+            `/auth/second-factor?pending=${encodeURIComponent((result as any).pendingId)}`,
+          );
+        } else if (result.ok) {
           // Paid-plan intent from the pricing popup: returning users resume
           // checkout now; new users finish onboarding first (the welcome
           // paywall there carries the intent).

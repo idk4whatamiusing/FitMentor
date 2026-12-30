@@ -14,6 +14,7 @@ import {
   Loader,
   LogOut,
   Check,
+  Fingerprint,
   Monitor,
   Moon,
   Pencil,
@@ -47,7 +48,14 @@ import {
   setupTotp,
   enableTotp,
   disableTotp,
+  fetchPasskeys,
+  beginPasskeyRegistration,
+  finishPasskeyRegistration,
+  deletePasskey,
+  type PasskeyMeta,
 } from "@/utils/oauth";
+import { createPasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
+import { isNative } from "@/utils/platform";
 import { QRCode } from "react-qr-code";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
 import type { Profile } from "@fitmentor/shared";
@@ -254,6 +262,81 @@ function SettingsPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disableCode, setDisableCode] = useState("");
   const [disableUseRecovery, setDisableUseRecovery] = useState(false);
+  const [passkeys, setPasskeys] = useState<PasskeyMeta[] | null>(null);
+  const [pkBusy, setPkBusy] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
+  const [bioOn, setBioOn] = useState(false);
+  useEffect(() => {
+    setCanPasskey(passkeysSupported());
+    try {
+      setBioOn(localStorage.getItem("fitmentor.biometricUnlock") === "1");
+    } catch {
+      // storage unavailable
+    }
+    fetchPasskeys()
+      .then((r) => setPasskeys(r.passkeys))
+      .catch(() => setPasskeys([]));
+  }, []);
+  const addPasskey = async () => {
+    setPkBusy(true);
+    try {
+      const begin: any = await beginPasskeyRegistration();
+      if (!begin?.ok) throw new Error(begin?.error ?? "Could not start passkey setup");
+      const credential = await createPasskeyFromOptions(begin.options);
+      const finish: any = await finishPasskeyRegistration({
+        data: { pendingId: begin.pendingId, credential },
+      });
+      if (!finish?.ok) throw new Error(finish?.error ?? "Passkey could not be saved");
+      setPasskeys(finish.passkeys);
+      toast.success("Passkey added");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Passkey setup failed");
+    } finally {
+      setPkBusy(false);
+    }
+  };
+  const removePasskey = async (id: string) => {
+    setPkBusy(true);
+    try {
+      const r: any = await deletePasskey({ data: { id } });
+      if (r?.ok) {
+        setPasskeys(r.passkeys);
+        toast.success("Passkey removed");
+      } else {
+        toast.error(r?.error ?? "Could not remove passkey");
+      }
+    } catch {
+      toast.error("Could not remove passkey");
+    } finally {
+      setPkBusy(false);
+    }
+  };
+  const toggleBiometric = async () => {
+    setPkBusy(true);
+    try {
+      const { BiometricAuth } = await import("@aparajita/capacitor-biometric-auth");
+      const avail = await BiometricAuth.checkBiometry();
+      if (!avail.isAvailable) {
+        toast.error("Biometrics aren't available on this device");
+        return;
+      }
+      if (bioOn) {
+        await BiometricAuth.authenticate({ reason: "Turn off biometric unlock for FitMentor" });
+        localStorage.removeItem("fitmentor.biometricUnlock");
+        setBioOn(false);
+        toast.success("Biometric unlock turned off");
+      } else {
+        await BiometricAuth.authenticate({ reason: "Enable biometric unlock for FitMentor" });
+        localStorage.setItem("fitmentor.biometricUnlock", "1");
+        setBioOn(true);
+        toast.success("Biometric unlock on");
+      }
+    } catch {
+      toast.error("Biometric check didn't pass");
+    } finally {
+      setPkBusy(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     fetchTotpStatus()
@@ -1484,6 +1567,86 @@ function SettingsPage() {
           >
             {totpBusy ? "Starting…" : "Enable 2FA"}
           </button>
+        ) : null}
+      </div>
+      <div className="py-4">
+        <div className="flex items-center gap-2">
+          <Fingerprint className="h-4 w-4 text-muted-foreground" />
+          <p className="text-sm font-medium">Passkeys &amp; biometrics</p>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Sign in with Face ID, fingerprint or your device PIN instead of typing a password.
+          Optional — password and authenticator codes always keep working.
+        </p>
+        {canPasskey ? (
+          <div className="mt-3">
+            {passkeys === null ? (
+              <p className="text-xs text-muted-foreground">Loading passkeys…</p>
+            ) : passkeys.length > 0 ? (
+              <ul className="space-y-1.5">
+                {passkeys.map((pk) => (
+                  <li
+                    key={pk.id}
+                    className="flex items-center gap-3 rounded-2xl border border-border bg-background px-3.5 py-2.5"
+                  >
+                    <Fingerprint className="h-4 w-4 shrink-0 text-orange" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{pk.name}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        Added {pk.created_at.slice(0, 10)}
+                        {pk.last_used_at ? ` · last used ${pk.last_used_at.slice(0, 10)}` : ""}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={pkBusy}
+                      onClick={() => void removePasskey(pk.id)}
+                      className="shrink-0 rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-destructive disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">No passkeys yet on this account.</p>
+            )}
+            <button
+              type="button"
+              disabled={pkBusy}
+              onClick={() => void addPasskey()}
+              className="mt-3 inline-flex items-center gap-2 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Fingerprint className="h-4 w-4" />
+              {pkBusy ? "Waiting for device prompt…" : "Add a passkey"}
+            </button>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Passkeys aren’t supported in this browser/app yet — authenticator 2FA above works
+            everywhere.
+          </p>
+        )}
+        {isNative() ? (
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
+            <div>
+              <p className="text-sm font-medium">Biometric unlock</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Face/fingerprint to open the app on this device.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={pkBusy}
+              onClick={() => void toggleBiometric()}
+              className={cn(
+                "shrink-0 rounded-full px-4 py-2 text-xs font-semibold disabled:pointer-events-none disabled:opacity-50",
+                bioOn ? "bg-orange text-ink" : "border border-border hover:border-foreground/40",
+              )}
+            >
+              {bioOn ? "On — tap to turn off" : "Turn on"}
+            </button>
+          </div>
         ) : null}
       </div>
       <div className="py-4">

@@ -27,6 +27,7 @@ import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
 import { Route as AuthResetRouteImport } from './routes/auth.reset'
+import { Route as AuthSecondFactorRouteImport } from './routes/auth.second-factor'
 import { Route as AuthVerifyRouteImport } from './routes/auth.verify'
 import { Route as ExerciseNameRouteImport } from './routes/exercise.$name'
 import { Route as AuthGoogleCallbackRouteImport } from './routes/auth.google.callback'
@@ -121,6 +122,11 @@ const AuthResetRoute = AuthResetRouteImport.update({
   path: '/auth/reset',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthSecondFactorRoute = AuthSecondFactorRouteImport.update({
+  id: '/auth/second-factor',
+  path: '/auth/second-factor',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthVerifyRoute = AuthVerifyRouteImport.update({
   id: '/auth/verify',
   path: '/auth/verify',
@@ -156,6 +162,7 @@ export interface FileRoutesByFullPath {
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/auth/reset': typeof AuthResetRoute
+  '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -179,6 +186,7 @@ export interface FileRoutesByTo {
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/auth/reset': typeof AuthResetRoute
+  '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -203,6 +211,7 @@ export interface FileRoutesById {
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
   '/auth/reset': typeof AuthResetRoute
+  '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
@@ -228,6 +237,7 @@ export interface FileRouteTypes {
     | '/train'
     | '/workouts'
     | '/auth/reset'
+    | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -251,6 +261,7 @@ export interface FileRouteTypes {
     | '/train'
     | '/workouts'
     | '/auth/reset'
+    | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -274,6 +285,7 @@ export interface FileRouteTypes {
     | '/train'
     | '/workouts'
     | '/auth/reset'
+    | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
     | '/auth/google/callback'
@@ -298,6 +310,7 @@ export interface RootRouteChildren {
   TrainRoute: typeof TrainRoute
   WorkoutsRoute: typeof WorkoutsRoute
   AuthResetRoute: typeof AuthResetRoute
+  AuthSecondFactorRoute: typeof AuthSecondFactorRoute
   AuthVerifyRoute: typeof AuthVerifyRoute
   ExerciseNameRoute: typeof ExerciseNameRoute
   AuthGoogleCallbackRoute: typeof AuthGoogleCallbackRoute
@@ -431,6 +444,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthResetRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/auth/second-factor': {
+      id: '/auth/second-factor'
+      path: '/auth/second-factor'
+      fullPath: '/auth/second-factor'
+      preLoaderRoute: typeof AuthSecondFactorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth/verify': {
       id: '/auth/verify'
       path: '/auth/verify'
@@ -474,6 +494,7 @@ const rootRouteChildren: RootRouteChildren = {
   TrainRoute: TrainRoute,
   WorkoutsRoute: WorkoutsRoute,
   AuthResetRoute: AuthResetRoute,
+  AuthSecondFactorRoute: AuthSecondFactorRoute,
   AuthVerifyRoute: AuthVerifyRoute,
   ExerciseNameRoute: ExerciseNameRoute,
   AuthGoogleCallbackRoute: AuthGoogleCallbackRoute,
