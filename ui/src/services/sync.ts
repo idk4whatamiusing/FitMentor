@@ -67,6 +67,9 @@ export const syncProfile = createServerFn({ method: "POST" })
       daysPerWeek: profile.daysPerWeek,
       budgetPerDay: profile.budgetPerDay,
       healthConditions: profile.healthConditions,
+      avatarStyle: profile.avatarStyle ?? null,
+      avatarSeed: profile.avatarSeed ?? null,
+      avatarColor: profile.avatarColor ?? null,
       notificationPrefs: profile.notificationPrefs ?? { reply: true, reshare: true, follow: true },
     };
 

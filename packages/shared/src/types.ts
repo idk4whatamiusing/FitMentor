@@ -20,6 +20,9 @@ export interface Profile {
   budgetPerDay: number;
   healthConditions: string[];
   avatarKey?: string | null;
+  avatarStyle?: string | null;
+  avatarSeed?: string | null;
+  avatarColor?: string | null;
   avatarUrl?: string | null;
   notificationPrefs?: { reply: boolean; reshare: boolean; follow: boolean } | null;
   createdAt: string;

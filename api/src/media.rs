@@ -5,6 +5,7 @@
 //! Lambda execution role supplies temporary S3 credentials through the AWS
 //! environment variables, so no long-lived bucket keys are stored.
 
+use base64::Engine as _;
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
@@ -353,6 +354,70 @@ pub fn sign_response(value: &mut Value, config: &Config) {
     sign_node(value, &store);
 }
 
+fn avatar_palette(color: &str) -> &'static str {
+    match color {
+        "lime" => "#A3E635",
+        "sky" => "#38BDF8",
+        "violet" => "#A78BFA",
+        "rose" => "#FB7185",
+        "teal" => "#2DD4BF",
+        "sand" => "#E7C46A",
+        "ink" => "#1C1917",
+        _ => "#F97316",
+    }
+}
+
+fn fnv_hash(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Deterministic generated avatar (initials or geometric illustration),
+/// returned as a data URI so any surface can render it as an <img>.
+fn generated_avatar_url(style: &str, seed: &str, color: &str, name: &str) -> String {
+    let bg = avatar_palette(color);
+    let fg = if color == "ink" { "#FFF7ED" } else { "#1C1917" };
+    let hash = fnv_hash(&format!("{seed}:{name}"));
+    let svg = if style == "illustration" {
+        let shapes = match hash % 4 {
+            0 => format!(
+                "<circle cx='30' cy='34' r='16' fill='{fg}' opacity='0.85'/><circle cx='68' cy='66' r='22' fill='{fg}' opacity='0.55'/><circle cx='70' cy='28' r='7' fill='{fg}' opacity='0.8'/>"
+            ),
+            1 => format!(
+                "<path d='M0 62 Q25 30 50 62 T100 62 V100 H0 Z' fill='{fg}' opacity='0.55'/><circle cx='50' cy='38' r='15' fill='{fg}' opacity='0.9'/>"
+            ),
+            2 => format!(
+                "<rect x='14' y='14' width='30' height='30' rx='8' fill='{fg}' opacity='0.7'/><rect x='56' y='56' width='30' height='30' rx='15' fill='{fg}' opacity='0.5'/><circle cx='71' cy='29' r='9' fill='{fg}' opacity='0.85'/>"
+            ),
+            _ => format!(
+                "<circle cx='50' cy='50' r='30' fill='none' stroke='{fg}' stroke-width='9' opacity='0.75'/><circle cx='50' cy='50' r='11' fill='{fg}' opacity='0.9'/>"
+            ),
+        };
+        format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='{bg}'/>{shapes}</svg>")
+    } else {
+        let initials: String = name
+            .split_whitespace()
+            .take(2)
+            .filter_map(|w| w.chars().next())
+            .collect::<String>()
+            .to_uppercase();
+        let initials = if initials.is_empty() {
+            "U".to_string()
+        } else {
+            initials
+        };
+        format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='{bg}'/><text x='50' y='62' font-family='Arial, sans-serif' font-size='38' font-weight='700' fill='{fg}' text-anchor='middle'>{initials}</text></svg>")
+    };
+    format!(
+        "data:image/svg+xml;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(svg)
+    )
+}
+
 fn sign_node(node: &mut Value, store: &MediaStore) {
     match node {
         Value::Object(map) => {
@@ -365,6 +430,65 @@ fn sign_node(node: &mut Value, store: &MediaStore) {
                 let signed = json!(store.presign_get(&avatar_key, GET_TTL_SECONDS));
                 map.insert("avatar_url".to_string(), signed.clone());
                 map.insert("avatarUrl".to_string(), signed);
+            } else if map.get("avatar_url").is_none() && map.get("avatarUrl").is_none() {
+                // Generated avatar (no uploaded photo): synthesize a data URI
+                // from the style/seed/color fields carried on this node.
+                let style = map
+                    .get("avatar_style")
+                    .or_else(|| map.get("avatarStyle"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if style == "initials" || style == "illustration" {
+                    let seed = map
+                        .get("avatar_seed")
+                        .or_else(|| map.get("avatarSeed"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let color = map
+                        .get("avatar_color")
+                        .or_else(|| map.get("avatarColor"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("orange");
+                    let name = map
+                        .get("name")
+                        .or_else(|| map.get("author_name"))
+                        .or_else(|| map.get("authorName"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("User");
+                    let url = generated_avatar_url(style, seed, color, name);
+                    map.insert("avatar_url".to_string(), json!(url));
+                    map.insert("avatarUrl".to_string(), json!(url));
+                }
+            }
+            // Post-shaped nodes carry author_avatar_* instead of avatar_*.
+            if map.get("author_avatar_url").is_none() {
+                let author_key = map
+                    .get("author_avatar_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if let Some(key) = author_key {
+                    let signed = json!(store.presign_get(&key, GET_TTL_SECONDS));
+                    map.insert("author_avatar_url".to_string(), signed);
+                } else if let Some(style) = map
+                    .get("author_avatar_style")
+                    .and_then(Value::as_str)
+                    .filter(|s| *s == "initials" || *s == "illustration")
+                {
+                    let seed = map
+                        .get("author_avatar_seed")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let color = map
+                        .get("author_avatar_color")
+                        .and_then(Value::as_str)
+                        .unwrap_or("orange");
+                    let name = map
+                        .get("author_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("User");
+                    let url = generated_avatar_url(style, seed, color, name);
+                    map.insert("author_avatar_url".to_string(), json!(url));
+                }
             }
             if let Some(Value::Object(body)) = map.get_mut("body") {
                 if let Some(Value::Array(items)) = body.get_mut("media") {

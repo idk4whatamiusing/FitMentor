@@ -103,6 +103,27 @@ pub async fn update_profile(
             Value::String(health.to_string()),
         ));
     }
+    if let Some(style) = body.get("avatarStyle").and_then(Value::as_str) {
+        if ["initials", "illustration", "none"].contains(&style) {
+            changes.push(("avatar_style".into(), json!(style)));
+        }
+    }
+    if let Some(seed) = body.get("avatarSeed").and_then(Value::as_str) {
+        let seed: String = seed
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect();
+        changes.push(("avatar_seed".into(), json!(seed)));
+    }
+    if let Some(color) = body.get("avatarColor").and_then(Value::as_str) {
+        const PALETTE: [&str; 8] = [
+            "orange", "lime", "sky", "violet", "rose", "teal", "sand", "ink",
+        ];
+        if PALETTE.contains(&color) {
+            changes.push(("avatar_color".into(), json!(color)));
+        }
+    }
     if let Some(prefs) = body.get("notificationPrefs").filter(|v| v.is_object()) {
         let sanitized = json!({
             "reply": prefs.get("reply").and_then(Value::as_bool).unwrap_or(true),

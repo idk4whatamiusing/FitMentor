@@ -40,6 +40,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { PageHeader } from "@/components/editorial";
 import { ShareCardView } from "@/components/ShareCard";
 import { Avatar } from "@/components/Avatar";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { cn } from "@/utils/cn";
 import type {
   CommentSort,
@@ -63,6 +64,110 @@ import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
 import { computeStreak, last7, mergeServerLogs } from "@/utils/habits";
 import { fetchLogRange } from "@/services/sync";
 import { EXERCISE_LIBRARY } from "@/utils/workouts";
+
+
+const hoverProfileCache = new Map<string, any>();
+
+/** X-style desktop hover card for authors (pointer:fine only). */
+function HoverProfile({
+  userId,
+  name,
+  isMe,
+  onOpen,
+  onToggleFollow,
+  children,
+}: {
+  userId: string;
+  name: string;
+  isMe: boolean;
+  onOpen: () => void;
+  onToggleFollow: (id: string) => void;
+  children: React.ReactNode;
+}) {
+  const [show, setShow] = useState(false);
+  const [data, setData] = useState<any>(() => hoverProfileCache.get(userId) ?? null);
+  const timer = useRef<number | null>(null);
+
+  const enter = () => {
+    if (!window.matchMedia("(pointer: fine)").matches) return;
+    timer.current = window.setTimeout(() => {
+      setShow(true);
+      if (!hoverProfileCache.has(userId)) {
+        void (async () => {
+          try {
+            const { community } = await import("@/utils/community");
+            const d = await community.postsByUser(userId, 1, "posts", "new");
+            hoverProfileCache.set(userId, d.author);
+            setData(d.author);
+          } catch {
+            // card just stays with the name/avatar we already have
+          }
+        })();
+      }
+    }, 450);
+  };
+  const leave = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    setShow(false);
+  };
+
+  return (
+    <div className="relative" onMouseEnter={enter} onMouseLeave={leave}>
+      {children}
+      {show ? (
+        <div className="absolute left-0 top-full z-40 mt-2 w-72 rounded-3xl border border-border bg-card p-4 shadow-card">
+          <div className="flex items-center gap-3">
+            <Avatar url={data?.avatar_url ?? null} name={name} className="h-11 w-11" textClassName="text-sm" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold">{name}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {data?.account_kind && data.account_kind !== "real" ? `${data.account_kind} account · ` : ""}
+                {data ? `${data.follower_count ?? 0} followers · ${data.following_count ?? 0} following` : "Loading…"}
+              </p>
+            </div>
+            {!isMe && data ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFollow(userId);
+                  const flipped = { ...data, followed_by_me: !data.followed_by_me };
+                  hoverProfileCache.set(userId, flipped);
+                  setData(flipped);
+                }}
+                className={cn(
+                  "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold",
+                  data.followed_by_me
+                    ? "border border-border text-muted-foreground hover:text-foreground"
+                    : "bg-foreground text-background hover:opacity-85",
+                )}
+              >
+                {data.followed_by_me ? "Following" : "Follow"}
+              </button>
+            ) : null}
+          </div>
+          {data ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              {data.post_count ?? 0} posts · {data.comment_count ?? 0} comments ·{" "}
+              {formatKarma(data.karma ?? 0)} karma
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShow(false);
+              onOpen();
+            }}
+            className="mt-3 w-full rounded-full border border-border py-2 text-xs font-semibold hover:border-foreground/40"
+          >
+            View profile
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export const Route = createFileRoute("/community")({
   head: () => ({ meta: [{ title: "Community — FitMentor" }] }),
@@ -1728,6 +1833,205 @@ function CommunityPage() {
     );
   };
 
+  const postsListNode = (
+    <div className="mt-5 space-y-3">
+            {loading ? (
+              <div className="py-10 text-center">
+                <Loader className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : null}
+            {!loading && displayPosts.length === 0 && !panelActive && !threadPost && !(isSearching && searchTab !== "posts") ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                {isSearching
+                  ? "No results."
+                  : authorView
+                    ? "This member hasn't posted anything yet."
+                    : communityView
+                      ? "No posts in this community yet. Be the first."
+                      : tab === "mine"
+                        ? "You haven't posted yet — switch to For you to share one."
+                        : tab === "liked"
+                          ? "Posts and comments you upvote will show up here."
+                          : tab === "following"
+                            ? "Posts from people you follow will show up here. Head to Explore to find people."
+                            : tab === "explore"
+                              ? "Nothing to explore yet. Check back once people start posting."
+                              : "No posts yet. Be the first."}
+              </p>
+            ) : null}
+
+            {displayPosts.map((post) => (
+              <article
+                key={post.id}
+                id={`post-${post.id}`}
+                className="scroll-mt-24 rounded-2xl border border-border bg-background p-5"
+              >
+                {post.reshareId ? (
+                  <div className="mb-3 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                    <Repeat2 className="h-3 w-3" /> Reshared
+                  </div>
+                ) : null}
+                {post.communityId ? (
+                  <button
+                    type="button"
+                    onClick={() => void openCommunity(post.communityId!)}
+                    className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[10px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <Users className="h-3 w-3 text-orange" />
+                    {communityNameFor(post.communityId)}
+                  </button>
+                ) : null}
+                {communityView?.sticky_post_id === post.id ? (
+                  <span className="mb-3 inline-flex items-center gap-1 rounded-full bg-orange px-2.5 py-1 text-[10px] font-bold text-ink">
+                    <Pin className="h-3 w-3" /> Pinned
+                  </span>
+                ) : null}
+                {post.flair ? (
+                  <span className="mb-3 ml-1 inline-flex rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
+                    {post.flair}
+                  </span>
+                ) : null}
+                <div className="flex items-center justify-between gap-3">
+                  <HoverProfile
+                    userId={post.userId}
+                    name={post.author}
+                    isMe={post.userId === userId}
+                    onOpen={() => void openAuthor(post.userId, post.author)}
+                    onToggleFollow={(id) => void toggleFollowUser(id)}
+                  >
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void openAuthor(post.userId, post.author)}
+                      aria-label={`Open ${post.author}'s account page`}
+                      className="shrink-0 rounded-xl transition-opacity hover:opacity-90"
+                    >
+                      <Avatar url={post.avatarUrl} name={post.author} className="h-9 w-9" textClassName="text-[10px]" />
+                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => void openAuthor(post.userId, post.author)}
+                        className="block max-w-full truncate text-sm font-semibold hover:underline"
+                      >
+                        {post.author}
+                        {post.accountKind !== "real" ? (
+                          <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+                            {post.accountKind}
+                          </span>
+                        ) : null}
+                      </button>
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                        {new Date(post.timestamp).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                        {post.authorKarma !== 0 ? ` · ${formatKarma(post.authorKarma)} karma` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  </HoverProfile>
+                  <div className="relative">
+                    <button
+                      onClick={() => setMenuOpen(menuOpen === post.id ? null : post.id)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary"
+                      aria-label="Post menu"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                    {menuOpen === post.id ? (
+                      <div className="absolute right-0 top-9 z-20 w-44 rounded-2xl border border-border bg-card p-1 shadow-card">
+                        {isModFor(post.communityId) && post.communityId && !post.parentId ? (
+                          <>
+                            <button
+                              onClick={() => void toggleSticky(post)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Pin className="h-3.5 w-3.5" />
+                              {(communities.find((c) => c.id === post.communityId)?.sticky_post_id ??
+                                communityView?.sticky_post_id) === post.id
+                                ? "Unpin post"
+                                : "Pin post"}
+                            </button>
+                            {post.userId !== userId ? (
+                              <button
+                                onClick={() => void modRemove(post.id)}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Remove post
+                              </button>
+                            ) : null}
+                          </>
+                        ) : null}
+                        {post.userId === userId ? (
+                          <button
+                            onClick={() => deletePost(post.id)}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => reportPost(post.id)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Flag className="h-3 w-3" /> Report
+                            </button>
+                            <button
+                              onClick={() => blockUser(post.userId)}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
+                            >
+                              <Ban className="h-3 w-3" /> Block user
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {post.card ? <ShareCardView card={post.card} className="mt-4" /> : null}
+
+                {post.text ? (
+                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">
+                    {post.text}
+                  </p>
+                ) : null}
+
+                {renderMedia(post)}
+                {renderPoll(post)}
+
+                <div className="mt-5 flex items-center gap-4 border-t border-border pt-4">
+                  {renderVoteBar(post)}
+                  <button
+                    onClick={() => void openThread(post.rootId || post.id)}
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {post.replyCount}
+                  </button>
+                  {!post.parentId ? (
+                    <button
+                      onClick={() => reshare(post.id)}
+                      disabled={resharing === post.id}
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {resharing === post.id ? (
+                        <Loader className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Repeat2 className="h-4 w-4" />
+                      )}
+                      {post.reshareCount}
+                    </button>
+                  ) : null}
+                </div>
+
+              </article>
+            ))}
+          </div>
+  );
+
   return (
     <MobileShell wide>
       <div className="mx-auto w-full max-w-[1400px] px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
@@ -2380,7 +2684,9 @@ function CommunityPage() {
             </>
           ) : null}
 
-          {tab === "messages" && dmPartner ? (
+          <Dialog open={tab === "messages" && !!dmPartner} onOpenChange={(o) => { if (!o) setDmPartner(null); }}>
+          <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            {tab === "messages" && dmPartner ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
               <button
                 type="button"
@@ -2461,8 +2767,12 @@ function CommunityPage() {
               )}
             </div>
           ) : null}
+          </DialogContent>
+        </Dialog>
 
-          {authorView ? (
+          <Dialog open={!!authorView} onOpenChange={(o) => { if (!o) closeOverlays(); }}>
+          <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            {authorView ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
               <button
                 type="button"
@@ -2599,7 +2909,9 @@ function CommunityPage() {
             </section>
           ) : null}
 
-          {communityView ? (
+          <Dialog open={!!communityView} onOpenChange={(o) => { if (!o) closeOverlays(); }}>
+          <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            {communityView ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
               <button
                 type="button"
@@ -2767,6 +3079,9 @@ function CommunityPage() {
               ) : null}
             </div>
           ) : null}
+            {postsListNode}
+          </DialogContent>
+        </Dialog>
 
           {tab === "leaderboard" && !authorView && !communityView && !isSearching ? (
             <section
@@ -2905,6 +3220,9 @@ function CommunityPage() {
               </div>
             </section>
           ) : null}
+            {postsListNode}
+          </DialogContent>
+        </Dialog>
 
           {tab === "explore" && !authorView && !communityView && !isSearching ? (
             <div className="mt-4 flex gap-1 overflow-x-auto rounded-full border border-border bg-background p-1">
@@ -3175,7 +3493,9 @@ function CommunityPage() {
             </div>
           ) : null}
 
-          {threadPost ? (
+          <Dialog open={!!threadPost} onOpenChange={(o) => { if (!o) closeThread(); }}>
+          <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
+            {threadPost ? (
             <div className="mt-4 space-y-4">
               <button
                 type="button"
@@ -3314,195 +3634,10 @@ function CommunityPage() {
               )}
             </div>
           ) : null}
+          </DialogContent>
+        </Dialog>
 
-          <div className="mt-5 space-y-3">
-            {loading ? (
-              <div className="py-10 text-center">
-                <Loader className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : null}
-            {!loading && displayPosts.length === 0 && !panelActive && !threadPost && !(isSearching && searchTab !== "posts") ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">
-                {isSearching
-                  ? "No results."
-                  : authorView
-                    ? "This member hasn't posted anything yet."
-                    : communityView
-                      ? "No posts in this community yet. Be the first."
-                      : tab === "mine"
-                        ? "You haven't posted yet — switch to For you to share one."
-                        : tab === "liked"
-                          ? "Posts and comments you upvote will show up here."
-                          : tab === "following"
-                            ? "Posts from people you follow will show up here. Head to Explore to find people."
-                            : tab === "explore"
-                              ? "Nothing to explore yet. Check back once people start posting."
-                              : "No posts yet. Be the first."}
-              </p>
-            ) : null}
-
-            {displayPosts.map((post) => (
-              <article
-                key={post.id}
-                id={`post-${post.id}`}
-                className="scroll-mt-24 rounded-2xl border border-border bg-background p-5"
-              >
-                {post.reshareId ? (
-                  <div className="mb-3 flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                    <Repeat2 className="h-3 w-3" /> Reshared
-                  </div>
-                ) : null}
-                {post.communityId ? (
-                  <button
-                    type="button"
-                    onClick={() => void openCommunity(post.communityId!)}
-                    className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[10px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    <Users className="h-3 w-3 text-orange" />
-                    {communityNameFor(post.communityId)}
-                  </button>
-                ) : null}
-                {communityView?.sticky_post_id === post.id ? (
-                  <span className="mb-3 inline-flex items-center gap-1 rounded-full bg-orange px-2.5 py-1 text-[10px] font-bold text-ink">
-                    <Pin className="h-3 w-3" /> Pinned
-                  </span>
-                ) : null}
-                {post.flair ? (
-                  <span className="mb-3 ml-1 inline-flex rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
-                    {post.flair}
-                  </span>
-                ) : null}
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void openAuthor(post.userId, post.author)}
-                      aria-label={`Open ${post.author}'s account page`}
-                      className="shrink-0 rounded-xl transition-opacity hover:opacity-90"
-                    >
-                      <Avatar url={post.avatarUrl} name={post.author} className="h-9 w-9" textClassName="text-[10px]" />
-                    </button>
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => void openAuthor(post.userId, post.author)}
-                        className="block max-w-full truncate text-sm font-semibold hover:underline"
-                      >
-                        {post.author}
-                        {post.accountKind !== "real" ? (
-                          <span className="ml-1.5 rounded-full bg-secondary px-2 py-0.5 align-middle text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
-                            {post.accountKind}
-                          </span>
-                        ) : null}
-                      </button>
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-                        {new Date(post.timestamp).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                        })}
-                        {post.authorKarma !== 0 ? ` · ${formatKarma(post.authorKarma)} karma` : ""}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="relative">
-                    <button
-                      onClick={() => setMenuOpen(menuOpen === post.id ? null : post.id)}
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary"
-                      aria-label="Post menu"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
-                    {menuOpen === post.id ? (
-                      <div className="absolute right-0 top-9 z-20 w-44 rounded-2xl border border-border bg-card p-1 shadow-card">
-                        {isModFor(post.communityId) && post.communityId && !post.parentId ? (
-                          <>
-                            <button
-                              onClick={() => void toggleSticky(post)}
-                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
-                            >
-                              <Pin className="h-3.5 w-3.5" />
-                              {(communities.find((c) => c.id === post.communityId)?.sticky_post_id ??
-                                communityView?.sticky_post_id) === post.id
-                                ? "Unpin post"
-                                : "Pin post"}
-                            </button>
-                            {post.userId !== userId ? (
-                              <button
-                                onClick={() => void modRemove(post.id)}
-                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" /> Remove post
-                              </button>
-                            ) : null}
-                          </>
-                        ) : null}
-                        {post.userId === userId ? (
-                          <button
-                            onClick={() => deletePost(post.id)}
-                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-destructive hover:bg-secondary"
-                          >
-                            <Trash2 className="h-3 w-3" /> Delete
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => reportPost(post.id)}
-                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
-                            >
-                              <Flag className="h-3 w-3" /> Report
-                            </button>
-                            <button
-                              onClick={() => blockUser(post.userId)}
-                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs hover:bg-secondary"
-                            >
-                              <Ban className="h-3 w-3" /> Block user
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-
-                {post.card ? <ShareCardView card={post.card} className="mt-4" /> : null}
-
-                {post.text ? (
-                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">
-                    {post.text}
-                  </p>
-                ) : null}
-
-                {renderMedia(post)}
-                {renderPoll(post)}
-
-                <div className="mt-5 flex items-center gap-4 border-t border-border pt-4">
-                  {renderVoteBar(post)}
-                  <button
-                    onClick={() => void openThread(post.rootId || post.id)}
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    {post.replyCount}
-                  </button>
-                  {!post.parentId ? (
-                    <button
-                      onClick={() => reshare(post.id)}
-                      disabled={resharing === post.id}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      {resharing === post.id ? (
-                        <Loader className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Repeat2 className="h-4 w-4" />
-                      )}
-                      {post.reshareCount}
-                    </button>
-                  ) : null}
-                </div>
-
-              </article>
-            ))}
-          </div>
+          {!authorView && !communityView ? postsListNode : null}
         </section>
 
         <aside className="hidden lg:block">

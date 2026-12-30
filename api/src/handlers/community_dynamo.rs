@@ -293,12 +293,16 @@ async fn visible_feed(store: &DynamoStore, user_id: &str) -> Result<Vec<DynamoRo
     Ok(posts)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn decorated(
     store: &DynamoStore,
     row: &DynamoRow,
     viewer: &str,
     author_karma: i64,
     author_avatar_key: Option<String>,
+    author_avatar_style: Option<String>,
+    author_avatar_seed: Option<String>,
+    author_avatar_color: Option<String>,
     author_account_kind: String,
 ) -> Result<Value, String> {
     let p = &row.payload;
@@ -363,6 +367,9 @@ async fn decorated(
         "author_name": author_name,
         "author_karma": author_karma,
         "author_avatar_key": author_avatar_key,
+        "author_avatar_style": author_avatar_style,
+        "author_avatar_seed": author_avatar_seed,
+        "author_avatar_color": author_avatar_color,
         "author_account_kind": author_account_kind,
     }))
 }
@@ -374,7 +381,8 @@ async fn decorated_for(
 ) -> Result<Value, String> {
     let author_id = s(&row.payload, "user_id").to_string();
     let (post_karma, comment_karma) = user_karma(store, &author_id).await.unwrap_or((0, 0));
-    let avatar_key = author_avatar_key(store, &author_id).await;
+    let (avatar_key, avatar_style, avatar_seed, avatar_color) =
+        author_avatar_fields(store, &author_id).await;
     let account_kind = account_kind_of(store, &author_id).await;
     decorated(
         store,
@@ -382,6 +390,9 @@ async fn decorated_for(
         viewer,
         post_karma + comment_karma,
         avatar_key,
+        avatar_style,
+        avatar_seed,
+        avatar_color,
         account_kind,
     )
     .await
@@ -392,23 +403,41 @@ async fn decorate_many(
     selected: Vec<DynamoRow>,
     viewer: &str,
 ) -> Result<Vec<Value>, String> {
-    let mut karma_cache: HashMap<String, (i64, Option<String>, String)> = HashMap::new();
+    type AuthorCacheEntry = (i64, AvatarFields, String);
+    let mut karma_cache: HashMap<String, AuthorCacheEntry> = HashMap::new();
     let mut result = Vec::with_capacity(selected.len());
     for row in &selected {
         let author_id = s(&row.payload, "user_id").to_string();
-        let (karma, avatar_key, account_kind) = match karma_cache.get(&author_id) {
+        let (karma, avatar_fields, account_kind) = match karma_cache.get(&author_id) {
             Some(value) => value.clone(),
             None => {
                 let (post_karma, comment_karma) =
                     user_karma(store, &author_id).await.unwrap_or((0, 0));
                 let total = post_karma + comment_karma;
-                let avatar_key = author_avatar_key(store, &author_id).await;
+                let avatar_fields = author_avatar_fields(store, &author_id).await;
                 let account_kind = account_kind_of(store, &author_id).await;
-                karma_cache.insert(author_id, (total, avatar_key.clone(), account_kind.clone()));
-                (total, avatar_key, account_kind)
+                karma_cache.insert(
+                    author_id,
+                    (total, avatar_fields.clone(), account_kind.clone()),
+                );
+                (total, avatar_fields, account_kind)
             }
         };
-        result.push(decorated(store, row, viewer, karma, avatar_key, account_kind).await?);
+        let (avatar_key, avatar_style, avatar_seed, avatar_color) = avatar_fields;
+        result.push(
+            decorated(
+                store,
+                row,
+                viewer,
+                karma,
+                avatar_key,
+                avatar_style,
+                avatar_seed,
+                avatar_color,
+                account_kind,
+            )
+            .await?,
+        );
     }
     Ok(result)
 }
@@ -1982,9 +2011,34 @@ async fn account_kind_of(store: &DynamoStore, subject: &str) -> String {
 }
 
 async fn author_avatar_key(store: &DynamoStore, subject: &str) -> Option<String> {
-    let (user, _) = dynamo_user::find_user(store, subject).await.ok()??;
-    let (profile, _) = dynamo_user::find_profile(store, &user.id).await.ok()??;
-    profile.avatar_key
+    author_avatar_fields(store, subject).await.0
+}
+
+/// (key, style, seed, color) for generated-avatar rendering downstream.
+type AvatarFields = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+async fn author_avatar_fields(store: &DynamoStore, subject: &str) -> AvatarFields {
+    let Some((user, _)) = dynamo_user::find_user(store, subject).await.ok().flatten() else {
+        return (None, None, None, None);
+    };
+    let Some((profile, _)) = dynamo_user::find_profile(store, &user.id)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return (None, None, None, None);
+    };
+    (
+        profile.avatar_key,
+        profile.avatar_style,
+        profile.avatar_seed,
+        profile.avatar_color,
+    )
 }
 
 async fn person_summary(
@@ -2002,9 +2056,14 @@ async fn person_summary(
     let comment_count = rows.len() - post_count;
     let (post_karma, comment_karma) = user_karma_from_rows(store, &rows, target).await?;
     let name = author(store, target).await;
+    let (avatar_key, avatar_style, avatar_seed, avatar_color) =
+        author_avatar_fields(store, target).await;
     Ok(json!({
         "user_id": target, "name": name, "author_name": name,
-        "avatar_key": author_avatar_key(store, target).await,
+        "avatar_key": avatar_key,
+        "avatar_style": avatar_style,
+        "avatar_seed": avatar_seed,
+        "avatar_color": avatar_color,
         "account_kind": account_kind_of(store, target).await,
         "post_count": post_count, "comment_count": comment_count,
         "follower_count": follower_count(store, target).await?,
@@ -2071,7 +2130,13 @@ async fn streak_leaderboard(
         .query(&table_partition("users"))
         .await
         .map_err(failure)?;
-    let mut entries: Vec<(i64, String, String, String, Option<String>)> = Vec::new();
+    struct LbEntry {
+        streak: i64,
+        sub: String,
+        name: String,
+        avatar: AvatarFields,
+    }
+    let mut entries: Vec<LbEntry> = Vec::new();
     for row in &users {
         let internal_id = s(&row.payload, "id").to_string();
         let sub = s(&row.payload, "cf_access_sub").to_string();
@@ -2124,25 +2189,34 @@ async fn streak_leaderboard(
             }
         }
         let name = author(store, &sub).await;
-        let avatar = author_avatar_key(store, &sub).await;
-        entries.push((streak, sub, internal_id, name, avatar));
+        let (avatar, avatar_style, avatar_seed, avatar_color) =
+            author_avatar_fields(store, &sub).await;
+        entries.push(LbEntry {
+            streak,
+            sub,
+            name,
+            avatar: (avatar, avatar_style, avatar_seed, avatar_color),
+        });
     }
-    entries.sort_by(|a, b| b.0.cmp(&a.0).then(a.3.cmp(&b.3)));
-    let my_pos = entries.iter().position(|e| e.1 == viewer);
-    let my_streak = my_pos.map(|i| entries[i].0).unwrap_or(0);
+    entries.sort_by(|a, b| b.streak.cmp(&a.streak).then(a.name.cmp(&b.name)));
+    let my_pos = entries.iter().position(|e| e.sub == viewer);
+    let my_streak = my_pos.map(|i| entries[i].streak).unwrap_or(0);
     let my_rank = my_pos.map(|i| i + 1);
     let rows: Vec<Value> = entries
         .iter()
         .enumerate()
         .take(50)
-        .map(|(i, (streak, sub, _internal, name, avatar))| {
+        .map(|(i, entry)| {
             json!({
                 "rank": i + 1,
-                "user_id": sub,
-                "name": name,
-                "avatar_key": avatar,
-                "streak": streak,
-                "is_me": sub == viewer,
+                "user_id": entry.sub,
+                "name": entry.name,
+                "avatar_key": entry.avatar.0,
+                "avatar_style": entry.avatar.1,
+                "avatar_seed": entry.avatar.2,
+                "avatar_color": entry.avatar.3,
+                "streak": entry.streak,
+                "is_me": entry.sub == viewer,
             })
         })
         .collect();
@@ -2772,7 +2846,10 @@ pub async fn execute(
                 out.push(json!({
                     "user_id": partner,
                     "name": author(store, &partner).await,
-                    "avatar_key": author_avatar_key(store, &partner).await,
+                    "avatar_key": author_avatar_fields(store, &partner).await.0,
+                    "avatar_style": author_avatar_fields(store, &partner).await.1,
+                    "avatar_seed": author_avatar_fields(store, &partner).await.2,
+                    "avatar_color": author_avatar_fields(store, &partner).await.3,
                     "last_text": last_text,
                     "last_at": last_at,
                     "unread": unread,
@@ -2795,7 +2872,10 @@ pub async fn execute(
                 "messages": messages,
                 "locked": !mutual,
                 "partner_name": author(store, &partner).await,
-                "partner_avatar_key": author_avatar_key(store, &partner).await,
+                "partner_avatar_key": author_avatar_fields(store, &partner).await.0,
+                "partner_avatar_style": author_avatar_fields(store, &partner).await.1,
+                "partner_avatar_seed": author_avatar_fields(store, &partner).await.2,
+                "partner_avatar_color": author_avatar_fields(store, &partner).await.3,
             }))
         }
         "dmSend" => {
