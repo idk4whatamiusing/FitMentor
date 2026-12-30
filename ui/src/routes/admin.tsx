@@ -34,7 +34,6 @@ import {
   proxyAdminAudit,
   proxyAdminCleanup,
   proxyAdminUnlock,
-  proxyAdminUnlockVerify,
   proxyAdminUnlockStatus,
   proxyAdminLock,
 } from "@/services/api-proxy";
@@ -114,13 +113,10 @@ function AdminPage() {
   const runCleanup = useServerFn(proxyAdminCleanup);
   const unlockStatusFn = useServerFn(proxyAdminUnlockStatus);
   const unlockFn = useServerFn(proxyAdminUnlock);
-  const unlockVerifyFn = useServerFn(proxyAdminUnlockVerify);
   const lockFn = useServerFn(proxyAdminLock);
   const [unlocked, setUnlocked] = useState<boolean | null>(null);
   const [lockUser, setLockUser] = useState("");
   const [lockPass, setLockPass] = useState("");
-  const [lockCode, setLockCode] = useState("");
-  const [lockChallenge, setLockChallenge] = useState<string | null>(null);
   const [lockError, setLockError] = useState("");
   const [lockBusy, setLockBusy] = useState(false);
   useEffect(() => {
@@ -142,23 +138,11 @@ function AdminPage() {
     setLockError("");
     setLockBusy(true);
     try {
-      if (lockChallenge) {
-        const r: any = await unlockVerifyFn({ data: { code: lockCode.trim(), challenge: lockChallenge } });
-        if (r?.ok) {
-          setUnlocked(true);
-        } else {
-          setLockError(r?.error ?? "Invalid code");
-        }
+      const r: any = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
+      if (!r?.ok) {
+        setLockError(r?.error ?? "Invalid username or password");
       } else {
-        const r: any = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
-        if (!r?.ok) {
-          setLockError(r?.error ?? "Invalid username or password");
-        } else if (r.requiresTotp) {
-          setLockChallenge(r.challenge);
-          setLockPass("");
-        } else {
-          setUnlocked(true);
-        }
+        setUnlocked(true);
       }
     } catch {
       setLockError("Could not unlock admin");
@@ -543,21 +527,6 @@ function AdminPage() {
             <p className="mt-1 text-sm text-muted-foreground">
               Enter the admin username and password to continue.
             </p>
-            {lockChallenge ? (
-              <label className="mt-6 block">
-                <span className="label-micro text-muted-foreground">Authenticator code</span>
-                <input
-                  value={lockCode}
-                  onChange={(e) => setLockCode(e.target.value)}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  autoFocus
-                  maxLength={6}
-                  placeholder="123456"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-center text-lg tracking-[0.3em] outline-none focus:border-orange"
-                />
-              </label>
-            ) : (
               <div className="mt-6 space-y-3">
                 <label className="block">
                   <span className="label-micro text-muted-foreground">Username</span>
@@ -580,7 +549,6 @@ function AdminPage() {
                   />
                 </label>
               </div>
-            )}
             {lockError ? (
               <p role="alert" className="mt-3 text-sm text-destructive">
                 {lockError}
@@ -592,7 +560,7 @@ function AdminPage() {
               className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
             >
               {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
-              {lockChallenge ? "Verify code" : "Unlock admin"}
+              Unlock admin
             </button>
           </form>
         </div>

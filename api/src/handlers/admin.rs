@@ -1647,7 +1647,6 @@ struct AdminUnlockVerifyRequest {
 }
 
 const ADMIN_TOKEN_TTL_SECS: i64 = 12 * 3600;
-const ADMIN_CHALLENGE_TTL_SECS: i64 = 300;
 
 /// POST /v1/admin/unlock — step 1: username + password (Pages server only,
 /// requires the shared API key). Issues a TOTP challenge when 2FA is set.
@@ -1686,20 +1685,11 @@ pub async fn admin_unlock(
         return Err(ApiError::BadRequest("Invalid username or password".into()));
     }
     crate::handlers::auth_api::clear_attempts(&state.dynamo, &key).await;
-    if state.config.admin_totp_secret.is_empty() {
-        let token =
-            auth::issue_token_with_ttl(&state.config, "admin-console", "", ADMIN_TOKEN_TTL_SECS)?;
-        return Ok(Json(json!({ "token": token })));
-    }
-    let challenge = auth::issue_token_with_ttl(
-        &state.config,
-        "admin-challenge",
-        "",
-        ADMIN_CHALLENGE_TTL_SECS,
-    )?;
-    Ok(Json(
-        json!({ "requiresTotp": true, "challenge": challenge }),
-    ))
+    // Admin 2FA removed by product decision — password unlock issues the
+    // token directly. (admin_totp_secret remains in config, unused.)
+    let token =
+        auth::issue_token_with_ttl(&state.config, "admin-console", "", ADMIN_TOKEN_TTL_SECS)?;
+    Ok(Json(json!({ "token": token })))
 }
 
 /// POST /v1/admin/unlock/verify — step 2: TOTP code for the challenge.

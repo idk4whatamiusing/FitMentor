@@ -48,6 +48,7 @@ import {
   enableTotp,
   disableTotp,
 } from "@/utils/oauth";
+import { QRCode } from "react-qr-code";
 import { useProfile, calcTargets, saveProfile, GOAL_LABEL } from "@/utils/profile";
 import type { Profile } from "@fitmentor/shared";
 import {
@@ -1401,8 +1402,13 @@ function SettingsPage() {
         ) : totpSetup ? (
           <div className="mt-3">
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Add this key to your authenticator app (name: FitMentor):
+              Scan this QR code with your authenticator app (or enter the key manually):
             </p>
+            <div className="mt-3 flex justify-center">
+              <span className="rounded-2xl bg-white p-3">
+                <QRCode value={totpSetup.otpauthUrl} size={176} />
+              </span>
+            </div>
             <p className="mt-1.5 break-all rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs">
               {totpSetup.secret}
             </p>
