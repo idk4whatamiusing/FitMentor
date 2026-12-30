@@ -3,10 +3,17 @@
 use serde::Deserialize;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StoredCredential {
+    pub x: Vec<u8>,
+    pub y: Vec<u8>,
+    pub counter: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StoredPasskey {
     pub id: String,
     pub name: String,
-    pub credential: webauthn_rs::prelude::Passkey,
+    pub credential: StoredCredential,
     pub created_at: String,
     #[serde(default)]
     pub last_used_at: Option<String>,

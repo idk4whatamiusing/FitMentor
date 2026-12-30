@@ -32,7 +32,8 @@ sha2 = "0.10"
 argon2 = "0.5"
 sha1 = "0.10"
 aes-gcm = "0.10"
-webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+p256 = { version = "0.13", features = ["ecdsa"] }
+ciborium = "0.2"
 hex = "0.4"
 base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }

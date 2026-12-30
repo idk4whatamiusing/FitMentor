@@ -1168,22 +1168,136 @@ pub async fn totp_login_verify(State(state): State<AppState>, body: Bytes) -> Ap
 
 // ── Passkeys (WebAuthn) ────────────────────────────────────────────────────
 
-fn webauthn_instance(state: &AppState) -> Result<webauthn_rs::Webauthn, ApiError> {
-    use webauthn_rs::prelude::*;
-    let origin = Url::parse(state.config.app_url.trim_end_matches('/'))
-        .map_err(|_| ApiError::Internal("invalid APP_URL".into()))?;
-    let rp_id = origin
-        .host_str()
+fn rp_id_of(state: &AppState) -> String {
+    let url = state.config.app_url.trim_end_matches('/');
+    let after_scheme = url.split("://").nth(1).unwrap_or(url);
+    after_scheme
+        .split('/')
+        .next()
         .unwrap_or("app.fitmentor.gt.tc")
-        .to_string();
-    WebauthnBuilder::new(&rp_id, &origin)
-        .map_err(|_| ApiError::Internal("webauthn not configured".into()))?
-        .build()
-        .map_err(|_| ApiError::Internal("webauthn not configured".into()))
+        .split(':')
+        .next()
+        .unwrap_or("app.fitmentor.gt.tc")
+        .to_string()
 }
 
-fn passkey_user_uuid(user: &UserRow) -> Uuid {
-    Uuid::parse_str(&user.id).unwrap_or_else(|_| Uuid::new_v4())
+fn origin_of(state: &AppState) -> String {
+    state.config.app_url.trim_end_matches('/').to_string()
+}
+
+fn b64url_encode(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn b64url_decode(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let padded = format!(
+        "{}{}",
+        text.trim_end_matches('='),
+        "=".repeat((4 - text.trim_end_matches('=').len() % 4) % 4)
+    );
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(padded)
+        .ok()
+}
+
+fn random_bytes(n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(n);
+    while out.len() < n {
+        out.extend_from_slice(&Uuid::new_v4().into_bytes());
+    }
+    out.truncate(n);
+    out
+}
+
+fn user_handle_bytes(internal_id: &str) -> Vec<u8> {
+    if let Ok(uuid) = Uuid::parse_str(internal_id) {
+        uuid.into_bytes().to_vec()
+    } else {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(internal_id.as_bytes())[..16].to_vec()
+    }
+}
+
+struct AuthDataParsed {
+    rp_id_hash: Vec<u8>,
+    flags: u8,
+    sign_count: u32,
+    attested: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>, // (cred_id, x, y)
+}
+
+fn parse_auth_data(bytes: &[u8]) -> Option<AuthDataParsed> {
+    if bytes.len() < 37 {
+        return None;
+    }
+    let rp_id_hash = bytes[..32].to_vec();
+    let flags = bytes[32];
+    let sign_count = u32::from_be_bytes([bytes[33], bytes[34], bytes[35], bytes[36]]);
+    let mut attested = None;
+    if flags & 0x40 != 0 {
+        if bytes.len() < 55 {
+            return None;
+        }
+        let cred_len = u16::from_be_bytes([bytes[37], bytes[38]]) as usize;
+        let cred_start: usize = 39;
+        let cred_end = cred_start.checked_add(cred_len)?;
+        if bytes.len() < cred_end {
+            return None;
+        }
+        let cred_id = bytes[cred_start..cred_end].to_vec();
+        let cose: ciborium::Value = ciborium::from_reader(&bytes[cred_end..]).ok()?;
+        let ciborium::Value::Map(map) = cose else {
+            return None;
+        };
+        let int_val = |v: &ciborium::Value| -> Option<i128> {
+            if let ciborium::Value::Integer(i) = v {
+                Some(i128::from(*i))
+            } else {
+                None
+            }
+        };
+        let get = |key: i128| {
+            map.iter()
+                .find(|(k, _)| int_val(k) == Some(key))
+                .map(|(_, v)| v)
+        };
+        let x = match get(-2) {
+            Some(ciborium::Value::Bytes(b)) => b.clone(),
+            _ => return None,
+        };
+        let y = match get(-3) {
+            Some(ciborium::Value::Bytes(b)) => b.clone(),
+            _ => return None,
+        };
+        // ES256 / P-256 only (alg -7, crv 1) — what platform passkeys offer.
+        let alg_ok = get(3).and_then(int_val) == Some(-7);
+        let crv_ok = get(-1).and_then(int_val) == Some(1);
+        if !alg_ok || !crv_ok || x.len() != 32 || y.len() != 32 {
+            return None;
+        }
+        attested = Some((cred_id, x, y));
+    }
+    Some(AuthDataParsed {
+        rp_id_hash,
+        flags,
+        sign_count,
+        attested,
+    })
+}
+
+fn verify_client_data(
+    bytes: &[u8],
+    expected_type: &str,
+    expected_challenge_b64: &str,
+    expected_origin: &str,
+) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    value.get("type").and_then(Value::as_str) == Some(expected_type)
+        && value.get("challenge").and_then(Value::as_str) == Some(expected_challenge_b64)
+        && value.get("origin").and_then(Value::as_str) == Some(expected_origin)
 }
 
 fn stored_passkeys(user: &UserRow) -> Vec<crate::models::StoredPasskey> {
@@ -1267,38 +1381,38 @@ async fn take_webauthn_state(
 pub async fn passkey_register_begin(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: Bytes,
+    _body: Bytes,
 ) -> ApiResult {
     let auth_user = auth::require_user(&headers, &state.config)?;
     let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
-    let webauthn = webauthn_instance(&state)?;
+    let challenge = random_bytes(32);
+    let challenge_b64 = b64url_encode(&challenge);
     let existing = stored_passkeys(&user);
-    let exclude = if existing.is_empty() {
-        None
-    } else {
-        Some(
-            existing
-                .iter()
-                .map(|p| p.credential.cred_id().clone())
-                .collect(),
-        )
-    };
-    let display = user.name.clone().unwrap_or_else(|| "User".into());
-    let (ccr, reg_state) = webauthn
-        .start_passkey_registration(passkey_user_uuid(&user), &user.email, &display, exclude)
-        .map_err(|_| ApiError::Internal("passkey registration failed".into()))?;
-    let state_json =
-        serde_json::to_value(&reg_state).map_err(|_| ApiError::Internal("state failed".into()))?;
-    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let _ = parsed;
+    let state_json = json!({ "challenge": challenge_b64 });
     let pending_id =
         store_webauthn_state(&state, "register", &user.cf_access_sub, state_json).await?;
     Ok(Json(json!({
         "pendingId": pending_id,
-        "options": serde_json::to_value(&ccr).unwrap_or(Value::Null),
+        "options": {
+            "publicKey": {
+                "challenge": challenge_b64,
+                "rp": { "id": rp_id_of(&state), "name": "FitMentor" },
+                "user": {
+                    "id": b64url_encode(&user_handle_bytes(&user.id)),
+                    "name": user.email,
+                    "displayName": user.name.clone().unwrap_or_else(|| "User".into()),
+                },
+                "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+                "timeout": 120000,
+                "excludeCredentials": existing.iter().map(|p| json!({
+                    "id": p.id, "type": "public-key",
+                })).collect::<Vec<_>>(),
+                "attestation": "none",
+            }
+        },
     })))
 }
 
@@ -1328,21 +1442,93 @@ pub async fn passkey_register_finish(
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
-    let webauthn = webauthn_instance(&state)?;
-    let reg_state: webauthn_rs::prelude::PasskeyRegistration =
-        serde_json::from_value(state_json)
-            .map_err(|_| ApiError::BadRequest("invalid state".into()))?;
-    let credential: webauthn_rs::prelude::RegisterPublicKeyCredential =
-        serde_json::from_value(request.credential)
-            .map_err(|_| ApiError::BadRequest("invalid credential".into()))?;
-    let passkey = webauthn
-        .finish_passkey_registration(&credential, &reg_state)
-        .map_err(|_| ApiError::BadRequest("Passkey could not be verified".into()))?;
-    let mut list = stored_passkeys(&user);
-    let cred_id_str = {
-        use base64::Engine as _;
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(passkey.cred_id().as_slice())
+    let expected_challenge = state_json
+        .get("challenge")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let response = request
+        .credential
+        .get("response")
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let attestation_b64 = response
+        .get("attestationObject")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let client_b64 = response
+        .get("clientDataJSON")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let attestation_bytes = b64url_decode(attestation_b64)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let attestation: ciborium::Value = ciborium::from_reader(attestation_bytes.as_slice())
+        .map_err(|_| ApiError::BadRequest("invalid attestation".into()))?;
+    let ciborium::Value::Map(att_map) = &attestation else {
+        return Err(ApiError::BadRequest("invalid attestation".into()));
     };
+    let fmt = att_map
+        .iter()
+        .find(|(k, _)| matches!(k, ciborium::Value::Text(t) if t == "fmt"))
+        .and_then(|(_, v)| {
+            if let ciborium::Value::Text(t) = v {
+                Some(t.as_str())
+            } else {
+                None
+            }
+        });
+    if fmt != Some("none") {
+        return Err(ApiError::BadRequest(
+            "Unsupported attestation format".into(),
+        ));
+    }
+    let auth_bytes = att_map
+        .iter()
+        .find(|(k, _)| matches!(k, ciborium::Value::Text(t) if t == "authData"))
+        .and_then(|(_, v)| {
+            if let ciborium::Value::Bytes(b) = v {
+                Some(b.clone())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| ApiError::BadRequest("invalid attestation".into()))?;
+    let client_bytes = b64url_decode(client_b64)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    if !verify_client_data(
+        &client_bytes,
+        "webauthn.create",
+        &expected_challenge,
+        &origin_of(&state),
+    ) {
+        return Err(ApiError::BadRequest("Passkey verification failed".into()));
+    }
+    let parsed = parse_auth_data(&auth_bytes)
+        .ok_or_else(|| ApiError::BadRequest("invalid authenticator data".into()))?;
+    use sha2::{Digest, Sha256};
+    if parsed.rp_id_hash != Sha256::digest(rp_id_of(&state).as_bytes()).as_slice()
+        || parsed.flags & 0x01 == 0
+    {
+        return Err(ApiError::BadRequest("Passkey verification failed".into()));
+    }
+    let (cred_id_bytes, x, y) = parsed
+        .attested
+        .ok_or_else(|| ApiError::BadRequest("missing credential data".into()))?;
+    let cred_id_str = b64url_encode(&cred_id_bytes);
+    let client_cred_id = request
+        .credential
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if client_cred_id != cred_id_str {
+        return Err(ApiError::BadRequest("credential id mismatch".into()));
+    }
+    // Validate the point is on P-256.
+    let mut point = vec![0x04u8];
+    point.extend_from_slice(&x);
+    point.extend_from_slice(&y);
+    p256::PublicKey::from_sec1_bytes(&point)
+        .map_err(|_| ApiError::BadRequest("invalid public key".into()))?;
+    let mut list = stored_passkeys(&user);
     if list.iter().any(|p| p.id == cred_id_str) {
         return Err(ApiError::BadRequest(
             "This passkey is already registered".into(),
@@ -1351,7 +1537,11 @@ pub async fn passkey_register_finish(
     list.push(crate::models::StoredPasskey {
         id: cred_id_str,
         name: format!("Passkey {}", crate::db::now_text().get(..10).unwrap_or("")),
-        credential: passkey.clone(),
+        credential: crate::models::StoredCredential {
+            x,
+            y,
+            counter: parsed.sign_count,
+        },
         created_at: crate::db::now_text(),
         last_used_at: None,
     });
@@ -1408,30 +1598,35 @@ pub async fn passkey_delete(
 pub async fn passkey_login_begin(State(state): State<AppState>, body: Bytes) -> ApiResult {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let email = normalize_email(parsed.get("email").and_then(Value::as_str).unwrap_or(""));
-    let (expected_sub, credentials) = if !email.is_empty() {
+    let (expected_sub, allow) = if !email.is_empty() {
         match dynamo_user::find_user_by_email(&state.dynamo, &email).await {
             Ok(Some(user)) => {
-                let creds: Vec<webauthn_rs::prelude::Passkey> = stored_passkeys(&user)
-                    .into_iter()
-                    .map(|p| p.credential)
+                let allow: Vec<Value> = stored_passkeys(&user)
+                    .iter()
+                    .map(|p| json!({ "id": p.id, "type": "public-key" }))
                     .collect();
-                (user.cf_access_sub.clone(), creds)
+                (user.cf_access_sub.clone(), allow)
             }
             _ => (String::new(), Vec::new()),
         }
     } else {
         (String::new(), Vec::new())
     };
-    let webauthn = webauthn_instance(&state)?;
-    let (rcr, auth_state) = webauthn
-        .start_passkey_authentication(&credentials)
-        .map_err(|_| ApiError::Internal("passkey sign-in failed".into()))?;
-    let state_json =
-        serde_json::to_value(&auth_state).map_err(|_| ApiError::Internal("state failed".into()))?;
+    let challenge = random_bytes(32);
+    let challenge_b64 = b64url_encode(&challenge);
+    let state_json = json!({ "challenge": challenge_b64 });
     let pending_id = store_webauthn_state(&state, "login", &expected_sub, state_json).await?;
     Ok(Json(json!({
         "pendingId": pending_id,
-        "options": serde_json::to_value(&rcr).unwrap_or(Value::Null),
+        "options": {
+            "publicKey": {
+                "challenge": challenge_b64,
+                "rpId": rp_id_of(&state),
+                "timeout": 120000,
+                "allowCredentials": allow,
+                "userVerification": "preferred",
+            }
+        },
     })))
 }
 
@@ -1451,20 +1646,58 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     let (expected_sub, state_json) = take_webauthn_state(&state, &request.pending_id, "login")
         .await
         .ok_or_else(|| ApiError::BadRequest("Passkey sign-in expired — try again".into()))?;
-    let webauthn = webauthn_instance(&state)?;
-    let auth_state: webauthn_rs::prelude::PasskeyAuthentication =
-        serde_json::from_value(state_json)
-            .map_err(|_| ApiError::BadRequest("invalid state".into()))?;
-    let credential: webauthn_rs::prelude::PublicKeyCredential =
-        serde_json::from_value(request.credential)
-            .map_err(|_| ApiError::BadRequest("invalid credential".into()))?;
-    let result = webauthn
-        .finish_passkey_authentication(&credential, &auth_state)
-        .map_err(|_| ApiError::BadRequest("Passkey could not be verified".into()))?;
-    let cred_id_str = {
-        use base64::Engine as _;
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(result.cred_id().as_slice())
-    };
+    let expected_challenge = state_json
+        .get("challenge")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let response = request
+        .credential
+        .get("response")
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let auth_b64 = response
+        .get("authenticatorData")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let client_b64 = response
+        .get("clientDataJSON")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let sig_b64 = response
+        .get("signature")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let auth_bytes =
+        b64url_decode(auth_b64).ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let client_bytes = b64url_decode(client_b64)
+        .ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    let sig_bytes =
+        b64url_decode(sig_b64).ok_or_else(|| ApiError::BadRequest("invalid credential".into()))?;
+    if !verify_client_data(
+        &client_bytes,
+        "webauthn.get",
+        &expected_challenge,
+        &origin_of(&state),
+    ) {
+        return Err(ApiError::BadRequest("Passkey verification failed".into()));
+    }
+    let parsed = parse_auth_data(&auth_bytes)
+        .ok_or_else(|| ApiError::BadRequest("invalid authenticator data".into()))?;
+    use sha2::{Digest, Sha256};
+    if parsed.rp_id_hash != Sha256::digest(rp_id_of(&state).as_bytes()).as_slice()
+        || parsed.flags & 0x01 == 0
+    {
+        return Err(ApiError::BadRequest("Passkey verification failed".into()));
+    }
+    let cred_id_str = request
+        .credential
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if cred_id_str.is_empty() {
+        return Err(ApiError::BadRequest("invalid credential".into()));
+    }
 
     // Resolve the owning user: expected sub if the ceremony was email-scoped,
     // otherwise scan stored passkeys for this credential id.
@@ -1501,6 +1734,32 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     }
     let mut user = owner.ok_or_else(|| ApiError::BadRequest("Passkey not recognized".into()))?;
 
+    // Verify the ECDSA signature over authData || SHA256(clientDataJSON).
+    let stored = stored_passkeys(&user)
+        .into_iter()
+        .find(|p| p.id == cred_id_str)
+        .ok_or_else(|| ApiError::BadRequest("Passkey not recognized".into()))?;
+    let mut point = vec![0x04u8];
+    point.extend_from_slice(&stored.credential.x);
+    point.extend_from_slice(&stored.credential.y);
+    let public_key = p256::PublicKey::from_sec1_bytes(&point)
+        .map_err(|_| ApiError::BadRequest("invalid stored key".into()))?;
+    let verifying_key = p256::ecdsa::VerifyingKey::from(&public_key);
+    let signature = p256::ecdsa::Signature::from_der(&sig_bytes)
+        .map_err(|_| ApiError::BadRequest("invalid signature".into()))?;
+    let mut signed = auth_bytes.clone();
+    signed.extend_from_slice(&Sha256::digest(&client_bytes));
+    {
+        use p256::ecdsa::signature::Verifier;
+        verifying_key
+            .verify(&signed, &signature)
+            .map_err(|_| ApiError::BadRequest("Passkey verification failed".into()))?;
+    }
+    // Clone-detection: reject counters that don't advance (when supported).
+    if stored.credential.counter > 0 && parsed.sign_count <= stored.credential.counter {
+        return Err(ApiError::BadRequest("Passkey verification failed".into()));
+    }
+
     // Second-factor mode: the assertion must belong to the challenged user.
     if let Some(challenge) = &request.challenge {
         let subject = auth::verify_token_subject(&state.config, challenge)
@@ -1521,7 +1780,7 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     let mut list = stored_passkeys(&user);
     for entry in list.iter_mut() {
         if entry.id == cred_id_str {
-            entry.credential.update_credential(&result);
+            entry.credential.counter = parsed.sign_count;
             entry.last_used_at = Some(crate::db::now_text());
         }
     }
