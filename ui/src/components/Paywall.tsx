@@ -73,7 +73,11 @@ export const PLANS: {
     actions: 150,
     per5h: 10,
     perWeek: 50,
-    features: ["150 AI actions/month", "10 per 5 hrs · 50/week"],
+    features: [
+      "Core workouts, meals & logging",
+      "A little AI coach every month",
+      "Community access",
+    ],
   },
   {
     tier: "pro",
@@ -84,7 +88,12 @@ export const PLANS: {
     actions: 200,
     per5h: 15,
     perWeek: 75,
-    features: ["200 AI actions/month", "15 per 5 hrs · 75/week"],
+    features: [
+      "AI coach for daily check-ins",
+      "Meal & form photo checks",
+      "Plans that adapt to your week",
+      "Progress, streaks & community",
+    ],
   },
   {
     tier: "premium",
@@ -95,7 +104,12 @@ export const PLANS: {
     actions: 500,
     per5h: 40,
     perWeek: 200,
-    features: ["500 AI actions/month", "40 per 5 hrs · 200/week"],
+    features: [
+      "Everything in Plus",
+      "Headroom for full training weeks",
+      "Fewer pauses on heavy days",
+      "Meal planning without rationing questions",
+    ],
     accent: true,
   },
   {
@@ -107,23 +121,26 @@ export const PLANS: {
     actions: 2000,
     per5h: 100,
     perWeek: 500,
-    features: ["2,000 AI actions/month (fair use)", "100 per 5 hrs · 500/week"],
+    features: [
+      "Everything in Pro",
+      "All-day coach access",
+      "Heavy meal & form-check days covered",
+      "No planning around limits",
+    ],
   },
 ];
 
 const FREE_ACTIONS = 150;
 
-function perDayLabel(price: number): string {
-  return `~₹${Math.round(price / 30)}/day`;
-}
+const MAX_PRICE = 999;
 
-function perActionLabel(price: number, actions: number): string {
-  return `₹${(price / actions).toFixed(2)} per AI action`;
+function savePercentLabel(price: number): string {
+  return `Save ${Math.round((1 - price / MAX_PRICE) * 100)}% vs Max`;
 }
 
 function multiplierLabel(actions: number): string {
   const mult = actions / FREE_ACTIONS;
-  return `${Number.isInteger(mult) ? mult : mult.toFixed(1)}× Free`;
+  return `${Number.isInteger(mult) ? mult : mult.toFixed(1)}×`;
 }
 
 function friendlyCheckoutError(message: string): string {
@@ -158,7 +175,7 @@ const TESTIMONIALS: { quote: string; name: string; role: string; initials: strin
 const FAQS: { q: string; a: string }[] = [
   {
     q: "What happens when I reach my limit?",
-    a: "The AI coach pauses until your window resets (5 hours, weekly, then monthly). Logging, plans, and community keep working — you never lose your data.",
+    a: "The AI coach pauses until your usage refreshes. Logging, plans, and community keep working — you never lose your data.",
   },
   {
     q: "Can I cancel anytime?",
@@ -166,7 +183,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Is Free really free?",
-    a: "Yes. No card, no trial countdown — 150 AI actions every month, forever.",
+    a: "Yes. No card, no trial countdown — a monthly AI allowance, forever.",
   },
 ];
 
@@ -305,7 +322,7 @@ export function PaywallDialog({
             <DialogDescription className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
               {source === "welcome"
                 ? "Change or cancel anytime. Free stays free forever — upgrade whenever you're ready."
-                : "Every plan includes workouts, meal plans, logging, and community. Paid plans raise your AI coach limits — windows reset every 5 hours, weekly, and monthly."}
+                : "Every plan includes workouts, meal plans, logging, and community. Paid plans raise your AI coach limits."}
             </DialogDescription>
             <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <ShieldCheck className="h-4 w-4 text-orange" />
@@ -374,7 +391,7 @@ export function PaywallDialog({
                       <span className="mt-2.5 min-h-[28px] text-[11px] font-medium tabular-nums text-orange">
                         {plan.tier === "free"
                           ? "Forever free · no card needed"
-                          : `${perDayLabel(plan.price)} · ${perActionLabel(plan.price, plan.actions)} · ${multiplierLabel(plan.actions)}`}
+                          : `${multiplierLabel(plan.actions)} AI usage vs Free · ${plan.tier === "unlimited" ? "Full power" : savePercentLabel(plan.price)}`}
                       </span>
                       <span
                         className={cn(
