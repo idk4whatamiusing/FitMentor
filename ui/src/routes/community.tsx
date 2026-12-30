@@ -354,15 +354,21 @@ function CommunityPage() {
   const [lbRows, setLbRows] = useState<StreakLeaderboardRow[]>([]);
   const [lbMyRank, setLbMyRank] = useState<number | null>(null);
   const [lbMyStreak, setLbMyStreak] = useState(0);
+  const [lbLoading, setLbLoading] = useState(true);
+  const [lbError, setLbError] = useState<string | null>(null);
   const loadLeaderboard = useCallback(async () => {
+    setLbLoading(true);
     try {
       const { community } = await import("@/utils/community");
       const d = await community.streakLeaderboard();
       setLbRows(d.streakLeaderboard ?? []);
       setLbMyRank(d.my_rank);
       setLbMyStreak(d.my_streak);
-    } catch {
-      // keep previous board on transient errors
+      setLbError(null);
+    } catch (e) {
+      setLbError(e instanceof Error ? e.message : "Could not load the leaderboard");
+    } finally {
+      setLbLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -381,13 +387,15 @@ function CommunityPage() {
   const [dmInput, setDmInput] = useState("");
   const [dmSending, setDmSending] = useState(false);
   const dmLastIncomingRef = useRef(0);
+  const [dmError, setDmError] = useState<string | null>(null);
   const loadDmConversations = useCallback(async () => {
     try {
       const { community } = await import("@/utils/community");
       const d = await community.dmConversations();
       setDmConversations(d.dmConversations ?? []);
-    } catch {
-      // keep previous inbox on transient errors
+      setDmError(null);
+    } catch (e) {
+      setDmError(e instanceof Error ? e.message : "Could not load messages");
     }
   }, []);
   const loadDmThread = useCallback(
@@ -909,6 +917,11 @@ function CommunityPage() {
       setSort("best");
       setTopWindow("week");
       void loadExplore();
+    }
+    if (next === "leaderboard") void loadLeaderboard();
+    if (next === "messages") void loadDmConversations();
+    if (next === "leaderboard" || next === "messages") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
     if (next === "feed") void loadFeed();
   };
@@ -1641,7 +1654,7 @@ function CommunityPage() {
     const poll = post.poll;
     const voted = poll.myChoice >= 0;
     return (
-      <div className="mt-4 rounded-2xl border border-border bg-card p-3">
+      <div className="mt-4 rounded-2xl border border-border bg-secondary/40 p-3 shadow-sm">
         {poll.question && poll.question !== post.text ? (
           <p className="text-sm font-semibold">{poll.question}</p>
         ) : null}
@@ -2792,13 +2805,6 @@ function CommunityPage() {
           <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
             {authorView ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
-              <button
-                type="button"
-                onClick={closeOverlays}
-                className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> Back to feed
-              </button>
               <div className="mt-3 flex items-center gap-3">
                 <Avatar url={authorView.avatarUrl} name={authorView.name} className="h-11 w-11" textClassName="text-sm" />
                 <span className="min-w-0 flex-1">
@@ -2931,13 +2937,6 @@ function CommunityPage() {
           <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
             {communityView ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
-              <button
-                type="button"
-                onClick={closeOverlays}
-                className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> Back to feed
-              </button>
               <div className="mt-3 flex items-start gap-3">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-sm text-ink">
                   {(communityView.name[0] ?? "C").toUpperCase()}
@@ -3113,7 +3112,22 @@ function CommunityPage() {
                 Longest current streaks in the community.
               </p>
               <div className="mt-4 space-y-1">
-                {lbRows.length === 0 ? (
+                {lbLoading && lbRows.length === 0 ? (
+                  <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                    <Loader className="h-4 w-4 animate-spin text-orange" /> Loading streaks…
+                  </p>
+                ) : lbError && lbRows.length === 0 ? (
+                  <div className="py-6 text-center">
+                    <p role="alert" className="text-sm text-destructive">{lbError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadLeaderboard()}
+                      className="mt-3 rounded-full border border-border px-4 py-2 text-xs font-semibold hover:border-foreground/40"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : lbRows.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
                     No streaks yet — log today's workout to get on the board.
                   </p>
@@ -3180,9 +3194,22 @@ function CommunityPage() {
               <div className="mt-4 space-y-1">
                 {dmConversations.length === 0 ? (
                   <div className="py-6 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      No conversations yet. Follow each other to start chatting.
-                    </p>
+                    {dmError ? (
+                      <>
+                        <p role="alert" className="text-sm text-destructive">{dmError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void loadDmConversations()}
+                          className="mt-3 rounded-full border border-border px-4 py-2 text-xs font-semibold hover:border-foreground/40"
+                        >
+                          Try again
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        No conversations yet. Follow each other to start chatting.
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={() => selectTab("explore")}
@@ -3515,15 +3542,8 @@ function CommunityPage() {
           <Dialog open={!!threadPost} onOpenChange={(o) => { if (!o) closeThread(); }}>
           <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-[2rem]">
             {threadPost ? (
-            <div className="mt-4 space-y-4">
-              <button
-                type="button"
-                onClick={closeThread}
-                className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> Back to feed
-              </button>
-              <article className="rounded-2xl border border-border bg-background p-5">
+            <div className="space-y-4 p-4 sm:p-5">
+              <article className="rounded-2xl border border-border bg-card p-5 shadow-sm">
                 {threadPost.communityId ? (
                   <button
                     type="button"
@@ -3656,7 +3676,7 @@ function CommunityPage() {
           </DialogContent>
         </Dialog>
 
-          {!authorView && !communityView ? postsListNode : null}
+          {!authorView && !communityView && tab !== "leaderboard" && tab !== "messages" ? postsListNode : null}
         </section>
 
         <aside className="hidden lg:block">
