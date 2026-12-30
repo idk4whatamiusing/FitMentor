@@ -111,6 +111,7 @@ export interface SuggestedUser {
   follower_count: number;
   following_count: number;
   followed_by_me?: boolean;
+  follows_me?: boolean;
   post_karma?: number;
   comment_karma?: number;
   karma?: number;
@@ -124,6 +125,7 @@ export interface AuthorProfile {
   name: string;
   author_name?: string;
   followed_by_me: boolean;
+  follows_me?: boolean;
   follower_count: number;
   following_count: number;
   post_count: number;
@@ -146,6 +148,35 @@ export interface CommunityReport {
   post_text?: string;
   author_name?: string;
   author_id?: string;
+}
+
+export interface StreakLeaderboardRow {
+  rank: number;
+  user_id: string;
+  name: string;
+  avatar_key?: string | null;
+  avatar_url?: string | null;
+  streak: number;
+  is_me: boolean;
+}
+
+export interface DmConversation {
+  user_id: string;
+  name: string;
+  avatar_key?: string | null;
+  avatar_url?: string | null;
+  last_text: string;
+  last_at: number;
+  unread: number;
+}
+
+export interface DmMessage {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  text: string;
+  created_at: string;
+  ts_ms: number;
 }
 
 export interface CommunityNotification {
@@ -271,6 +302,41 @@ export const community = {
       "query suggestedUsers($limit: Int)",
       { limit },
     );
+  },
+
+  streakLeaderboard() {
+    return gql<{
+      streakLeaderboard: StreakLeaderboardRow[];
+      my_rank: number | null;
+      my_streak: number;
+    }>("query streakLeaderboard", {});
+  },
+
+  dmConversations() {
+    return gql<{ dmConversations: DmConversation[] }>("query dmConversations", {});
+  },
+
+  dmThread(userId: string) {
+    return gql<{
+      messages: DmMessage[];
+      locked: boolean;
+      partner_name: string;
+      partner_avatar_key?: string | null;
+      partner_avatar_url?: string | null;
+    }>("query dmThread($userId: String)", { userId });
+  },
+
+  dmSend(userId: string, text: string) {
+    return gql<{ message: DmMessage }>("mutation dmSend($userId: String, $text: String)", {
+      userId,
+      text,
+    });
+  },
+
+  dmRead(userId: string) {
+    return gql<{ ok: boolean; updated: number }>("mutation dmRead($userId: String)", {
+      userId,
+    });
   },
 
   followingUsers(userId: string, limit = 20) {

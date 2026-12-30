@@ -48,7 +48,10 @@ import type {
   CommunityNotification,
   CommunityPost,
   CommunityReport,
+  DmConversation,
+  DmMessage,
   PollData,
+  StreakLeaderboardRow,
   ShareCard,
   SortMode,
   SuggestedUser,
@@ -121,7 +124,7 @@ function toPollView(poll?: PollData): PollView | null {
   };
 }
 
-type Tab = "feed" | "following" | "explore" | "mine" | "liked";
+type Tab = "feed" | "following" | "explore" | "mine" | "liked" | "leaderboard" | "messages";
 type ExploreSection = "popular" | "media" | "topics" | "people" | "communities";
 
 function toCommunityView(p: CommunityPost): CommunityPostView {
@@ -208,6 +211,7 @@ function CommunityPage() {
     userId: string;
     name: string;
     followedByMe: boolean;
+    followsMe: boolean;
     followerCount: number;
     followingCount: number;
     postCount: number;
@@ -241,6 +245,104 @@ function CommunityPage() {
   const [searchCommunitiesList, setSearchCommunitiesList] = useState<CommunityMeta[]>([]);
   const [composerFlair, setComposerFlair] = useState("");
   const [pollMode, setPollMode] = useState(false);
+  const [lbRows, setLbRows] = useState<StreakLeaderboardRow[]>([]);
+  const [lbMyRank, setLbMyRank] = useState<number | null>(null);
+  const [lbMyStreak, setLbMyStreak] = useState(0);
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const { community } = await import("@/utils/community");
+      const d = await community.streakLeaderboard();
+      setLbRows(d.streakLeaderboard ?? []);
+      setLbMyRank(d.my_rank);
+      setLbMyStreak(d.my_streak);
+    } catch {
+      // keep previous board on transient errors
+    }
+  }, []);
+  useEffect(() => {
+    void loadLeaderboard();
+    void loadDmConversations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadLeaderboard]);
+  const [dmPartner, setDmPartner] = useState<{
+    userId: string;
+    name: string;
+    avatarUrl: string | null;
+  } | null>(null);
+  const [dmConversations, setDmConversations] = useState<DmConversation[]>([]);
+  const [dmMessages, setDmMessages] = useState<DmMessage[]>([]);
+  const [dmLocked, setDmLocked] = useState(false);
+  const [dmInput, setDmInput] = useState("");
+  const [dmSending, setDmSending] = useState(false);
+  const dmLastIncomingRef = useRef(0);
+  const loadDmConversations = useCallback(async () => {
+    try {
+      const { community } = await import("@/utils/community");
+      const d = await community.dmConversations();
+      setDmConversations(d.dmConversations ?? []);
+    } catch {
+      // keep previous inbox on transient errors
+    }
+  }, []);
+  const loadDmThread = useCallback(
+    async (partnerId: string) => {
+      try {
+        const { community } = await import("@/utils/community");
+        const d = await community.dmThread(partnerId);
+        const messages = d.messages ?? [];
+        setDmMessages(messages);
+        setDmLocked(!!d.locked);
+        const latestIncoming = messages
+          .filter((m) => m.sender_id !== userId)
+          .reduce((mx, m) => Math.max(mx, m.ts_ms), 0);
+        if (latestIncoming > dmLastIncomingRef.current) {
+          dmLastIncomingRef.current = latestIncoming;
+          void community
+            .dmRead(partnerId)
+            .then(() => void loadDmConversations())
+            .catch(() => undefined);
+        }
+      } catch {
+        // keep previous thread on transient errors
+      }
+    },
+    [userId, loadDmConversations],
+  );
+  useEffect(() => {
+    if (tab !== "messages" || dmPartner) return;
+    void loadDmConversations();
+    const t = setInterval(() => void loadDmConversations(), 30_000);
+    return () => clearInterval(t);
+  }, [tab, dmPartner, loadDmConversations]);
+  useEffect(() => {
+    if (!dmPartner) return;
+    dmLastIncomingRef.current = 0;
+    void loadDmThread(dmPartner.userId);
+    const t = setInterval(() => void loadDmThread(dmPartner.userId), 5_000);
+    return () => clearInterval(t);
+  }, [dmPartner, loadDmThread]);
+  const openDm = (partner: { userId: string; name: string; avatarUrl: string | null }) => {
+    selectTab("messages");
+    setDmPartner(partner);
+    setDmInput("");
+  };
+  const sendDm = async () => {
+    const text = dmInput.trim();
+    if (!text || !dmPartner || dmSending || dmLocked) return;
+    setDmSending(true);
+    try {
+      const { community } = await import("@/utils/community");
+      const d = await community.dmSend(dmPartner.userId, text);
+      setDmMessages((prev) => [...prev, d.message]);
+      setDmInput("");
+      void loadDmConversations();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not send message");
+    } finally {
+      setDmSending(false);
+    }
+  };
+  const dmTotalUnread = dmConversations.reduce((n, c) => n + (c.unread ?? 0), 0);
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [modSettingsOpen, setModSettingsOpen] = useState(false);
   const [rulesDraft, setRulesDraft] = useState("");
@@ -414,6 +516,7 @@ function CommunityPage() {
         userId: targetUserId,
         name: data.author.name || fallbackName || "User",
         followedByMe: !!data.author.followed_by_me,
+        followsMe: !!data.author.follows_me,
         followerCount: data.author.follower_count,
         followingCount: data.author.following_count,
         postCount: data.author.post_count,
@@ -1696,6 +1799,28 @@ function CommunityPage() {
                 <button type="button" onClick={() => selectTab("liked")} className={navClass(tab === "liked" && !isSearching)}>
                   <ArrowUp className="h-4 w-4 shrink-0" /> Upvoted
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab("leaderboard");
+                    void loadLeaderboard();
+                  }}
+                  className={navClass(tab === "leaderboard" && !isSearching)}
+                >
+                  <Flame className="h-4 w-4 shrink-0" /> Streaks
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab("messages")}
+                  className={navClass(tab === "messages" && !isSearching)}
+                >
+                  <MessageCircle className="h-4 w-4 shrink-0" /> Messages
+                  {dmTotalUnread > 0 ? (
+                    <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-ink">
+                      {dmTotalUnread > 9 ? "9+" : dmTotalUnread}
+                    </span>
+                  ) : null}
+                </button>
               </nav>
 
               <div className="space-y-1 rounded-2xl border border-border bg-card p-2">
@@ -1964,6 +2089,8 @@ function CommunityPage() {
                   ["explore", "Explore"],
                   ["mine", "Your posts"],
                   ["liked", "Upvoted"],
+                  ["leaderboard", "Streaks"],
+                  ["messages", "Messages"],
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -2253,6 +2380,88 @@ function CommunityPage() {
             </>
           ) : null}
 
+          {tab === "messages" && dmPartner ? (
+            <div className="mt-4 rounded-2xl border border-border bg-background p-4">
+              <button
+                type="button"
+                onClick={() => setDmPartner(null)}
+                className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> All messages
+              </button>
+              <div className="mt-3 flex items-center gap-3">
+                <Avatar
+                  url={dmPartner.avatarUrl}
+                  name={dmPartner.name}
+                  className="h-10 w-10"
+                  textClassName="text-sm"
+                />
+                <p className="text-sm font-semibold">{dmPartner.name}</p>
+              </div>
+              <div className="mt-4 max-h-[52vh] space-y-2.5 overflow-y-auto pr-1">
+                {dmMessages.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    No messages yet — say hi to {dmPartner.name.split(" ")[0]}.
+                  </p>
+                ) : (
+                  dmMessages.map((m) => {
+                    const mine = m.sender_id === userId;
+                    return (
+                      <div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
+                        <div
+                          className={cn(
+                            "max-w-[80%] rounded-2xl px-3.5 py-2.5",
+                            mine ? "bg-orange text-ink" : "bg-secondary text-foreground",
+                          )}
+                        >
+                          <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.text}</p>
+                          <p
+                            className={cn(
+                              "mt-1 text-right text-[10px] tabular-nums",
+                              mine ? "text-ink/60" : "text-muted-foreground",
+                            )}
+                          >
+                            {m.created_at.slice(11, 16)}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              {dmLocked ? (
+                <p className="mt-4 rounded-2xl border border-border bg-secondary/60 px-4 py-3 text-center text-xs text-muted-foreground">
+                  You need to follow each other to chat. Follow again to continue this conversation.
+                </p>
+              ) : (
+                <form
+                  className="mt-4 flex items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendDm();
+                  }}
+                >
+                  <input
+                    value={dmInput}
+                    onChange={(e) => setDmInput(e.target.value)}
+                    maxLength={1000}
+                    placeholder="Message…"
+                    aria-label="Message"
+                    className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-sm outline-none focus:border-orange"
+                  />
+                  <button
+                    type="submit"
+                    disabled={dmSending || !dmInput.trim()}
+                    aria-label="Send message"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : null}
+
           {authorView ? (
             <div className="mt-4 rounded-2xl border border-border bg-background p-4">
               <button
@@ -2319,6 +2528,23 @@ function CommunityPage() {
                       <UserPlus className="h-3.5 w-3.5" />
                     )}
                     {authorView.followedByMe ? "Following" : "Follow"}
+                  </button>
+                ) : null}
+                {authorView.userId !== userId &&
+                authorView.followedByMe &&
+                authorView.followsMe ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDm({
+                        userId: authorView.userId,
+                        name: authorView.name,
+                        avatarUrl: authorView.avatarUrl,
+                      })
+                    }
+                    className="flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" /> Message
                   </button>
                 ) : null}
               </div>
@@ -2540,6 +2766,144 @@ function CommunityPage() {
                 </div>
               ) : null}
             </div>
+          ) : null}
+
+          {tab === "leaderboard" && !authorView && !communityView && !isSearching ? (
+            <section
+              className="mt-4 rounded-2xl border border-border bg-background p-4"
+              aria-label="Streak leaderboard"
+            >
+              <p className="flex items-center gap-2 text-base font-semibold">
+                <Flame className="h-5 w-5 text-orange" /> Streak leaderboard
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Longest current streaks in the community.
+              </p>
+              <div className="mt-4 space-y-1">
+                {lbRows.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No streaks yet — log today's workout to get on the board.
+                  </p>
+                ) : (
+                  lbRows.map((row) => (
+                    <button
+                      key={row.user_id}
+                      type="button"
+                      onClick={() => openAuthor(row.user_id, row.name)}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-secondary",
+                        row.is_me && "bg-orange/10",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-7 text-sm font-bold tabular-nums",
+                          row.rank <= 3 ? "text-orange" : "text-muted-foreground",
+                        )}
+                      >
+                        {row.rank}
+                      </span>
+                      <Avatar
+                        url={row.avatar_url ?? null}
+                        name={row.name}
+                        className="h-9 w-9"
+                        textClassName="text-xs"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {row.name}
+                        {row.is_me ? (
+                          <span className="ml-2 rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ink">
+                            You
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="flex items-center gap-1 text-sm font-semibold tabular-nums">
+                        <Flame className="h-4 w-4 text-orange" />
+                        {row.streak}d
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+              {lbMyRank && lbMyRank > lbRows.length ? (
+                <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">
+                  Your rank:{" "}
+                  <span className="font-semibold text-foreground">#{lbMyRank}</span> ·{" "}
+                  {lbMyStreak}-day streak
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+
+          {tab === "messages" && !dmPartner && !authorView && !isSearching ? (
+            <section
+              className="mt-4 rounded-2xl border border-border bg-background p-4"
+              aria-label="Messages"
+            >
+              <p className="text-base font-semibold">Messages</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Chat with people you follow back.
+              </p>
+              <div className="mt-4 space-y-1">
+                {dmConversations.length === 0 ? (
+                  <div className="py-6 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      No conversations yet. Follow each other to start chatting.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => selectTab("explore")}
+                      className="mt-3 rounded-full border border-border px-4 py-2 text-xs font-semibold hover:border-foreground/40"
+                    >
+                      Find people to follow
+                    </button>
+                  </div>
+                ) : (
+                  dmConversations.map((conv) => (
+                    <button
+                      key={conv.user_id}
+                      type="button"
+                      onClick={() =>
+                        setDmPartner({
+                          userId: conv.user_id,
+                          name: conv.name,
+                          avatarUrl: conv.avatar_url ?? null,
+                        })
+                      }
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-secondary"
+                    >
+                      <Avatar
+                        url={conv.avatar_url ?? null}
+                        name={conv.name}
+                        className="h-10 w-10"
+                        textClassName="text-sm"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{conv.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {conv.last_text || "Say hi"}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        {conv.last_at > 0 ? (
+                          <span className="text-[10px] tabular-nums text-muted-foreground">
+                            {new Date(conv.last_at).toLocaleDateString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                            })}
+                          </span>
+                        ) : null}
+                        {conv.unread > 0 ? (
+                          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-ink">
+                            {conv.unread > 9 ? "9+" : conv.unread}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </section>
           ) : null}
 
           {tab === "explore" && !authorView && !communityView && !isSearching ? (
@@ -3276,6 +3640,76 @@ function CommunityPage() {
                   No communities yet — create one from Explore.
                 </p>
               )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Streak leaderboard">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Flame className="h-4 w-4 text-orange" /> Streak leaderboard
+              </p>
+              <div className="mt-3 space-y-1">
+                {lbRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No streaks yet — log today's workout to get on the board.
+                  </p>
+                ) : (
+                  lbRows.slice(0, 5).map((row) => (
+                    <button
+                      key={row.user_id}
+                      type="button"
+                      onClick={() => openAuthor(row.user_id, row.name)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-secondary",
+                        row.is_me && "bg-orange/10",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-5 text-xs font-bold tabular-nums",
+                          row.rank <= 3 ? "text-orange" : "text-muted-foreground",
+                        )}
+                      >
+                        {row.rank}
+                      </span>
+                      <Avatar
+                        url={row.avatar_url ?? null}
+                        name={row.name}
+                        className="h-7 w-7"
+                        textClassName="text-[10px]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                        {row.name}
+                      </span>
+                      <span className="flex items-center gap-1 text-xs font-semibold tabular-nums">
+                        <Flame className="h-3.5 w-3.5 text-orange" />
+                        {row.streak}d
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+                <p className="text-[11px] text-muted-foreground">
+                  {lbMyRank ? (
+                    <>
+                      Your rank <span className="font-semibold text-foreground">#{lbMyRank}</span>
+                      {" · "}
+                      {lbMyStreak}d streak
+                    </>
+                  ) : (
+                    "Log today to join the board"
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab("leaderboard");
+                    void loadLeaderboard();
+                  }}
+                  className="text-[11px] font-semibold text-orange hover:underline"
+                >
+                  View all
+                </button>
+              </div>
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-4" aria-label="Who to follow">

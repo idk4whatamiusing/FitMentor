@@ -1990,6 +1990,7 @@ async fn author_avatar_key(store: &DynamoStore, subject: &str) -> Option<String>
 async fn person_summary(
     store: &DynamoStore,
     viewer_following: &HashSet<String>,
+    viewer_sub: &str,
     target: &str,
 ) -> Result<Value, String> {
     let rows: Vec<DynamoRow> = user_rows(store, target)
@@ -2009,9 +2010,143 @@ async fn person_summary(
         "follower_count": follower_count(store, target).await?,
         "following_count": following_count(store, target).await?,
         "followed_by_me": viewer_following.contains(target),
+        "follows_me": following_ids(store, target).await.map(|ids| ids.contains(viewer_sub)).unwrap_or(false),
         "post_karma": post_karma, "comment_karma": comment_karma,
         "karma": post_karma + comment_karma,
     }))
+}
+
+// ── Streak leaderboard + mutual-follow DMs ────────────────────────────────
+
+fn dm_pair_partition(a: &str, b: &str) -> String {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    entity_partition("dm_threads", "PAIR", &format!("{lo}|{hi}"))
+}
+
+async fn dm_is_mutual(store: &DynamoStore, me: &str, partner: &str) -> Result<bool, String> {
+    if me == partner || partner.is_empty() {
+        return Ok(false);
+    }
+    Ok(following_ids(store, me).await?.contains(partner)
+        && following_ids(store, partner).await?.contains(me))
+}
+
+async fn dm_mutuals(store: &DynamoStore, me: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for partner in following_ids(store, me).await? {
+        if following_ids(store, &partner).await?.contains(me) {
+            out.push(partner);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+async fn dm_rows(store: &DynamoStore, me: &str, partner: &str) -> Result<Vec<DynamoRow>, String> {
+    let mut rows = store
+        .query(&dm_pair_partition(me, partner))
+        .await
+        .map_err(failure)?;
+    rows.sort_by_key(|r| n(&r.payload, "ts_ms"));
+    Ok(rows)
+}
+
+fn dm_message_json(row: &DynamoRow) -> Value {
+    json!({
+        "id": s(&row.payload, "id"),
+        "sender_id": s(&row.payload, "sender_id"),
+        "recipient_id": s(&row.payload, "recipient_id"),
+        "text": s(&row.payload, "text"),
+        "created_at": s(&row.payload, "created_at"),
+        "ts_ms": n(&row.payload, "ts_ms"),
+    })
+}
+
+async fn streak_leaderboard(
+    store: &DynamoStore,
+    viewer: &str,
+) -> Result<(Vec<Value>, Option<usize>, i64), String> {
+    use chrono::Duration;
+    let users = store
+        .query(&table_partition("users"))
+        .await
+        .map_err(failure)?;
+    let mut entries: Vec<(i64, String, String, String, Option<String>)> = Vec::new();
+    for row in &users {
+        let internal_id = s(&row.payload, "id").to_string();
+        let sub = s(&row.payload, "cf_access_sub").to_string();
+        let email = s(&row.payload, "email").to_string();
+        if internal_id.is_empty() || sub.is_empty() {
+            continue;
+        }
+        let kind = {
+            let k = s(&row.payload, "account_kind");
+            if k.is_empty() {
+                "real"
+            } else {
+                k
+            }
+        };
+        if kind != "real" || email.to_lowercase().ends_with("@example.test") {
+            continue;
+        }
+        let logs = store
+            .query(&user_partition("daily_logs", &internal_id))
+            .await
+            .unwrap_or_default();
+        let mut qualified: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for log in &logs {
+            let mut date = s(&log.payload, "date").to_string();
+            if date.len() < 10 {
+                if let Some(id) = log.payload.get("id").and_then(Value::as_str) {
+                    date = id.rsplit(':').next().unwrap_or("").to_string();
+                }
+            }
+            if date.len() < 10 {
+                continue;
+            }
+            let hit = n(&log.payload, "workout_done") != 0
+                || log.payload.get("workoutDone").and_then(Value::as_bool) == Some(true)
+                || n(&log.payload, "water") >= 6
+                || n(&log.payload, "protein_g") > 0;
+            if hit {
+                qualified.insert(date[..10].to_string());
+            }
+        }
+        let mut streak: i64 = 0;
+        let mut day = Utc::now().date_naive();
+        loop {
+            if qualified.contains(&day.format("%Y-%m-%d").to_string()) {
+                streak += 1;
+                day -= Duration::days(1);
+            } else {
+                break;
+            }
+        }
+        let name = author(store, &sub).await;
+        let avatar = author_avatar_key(store, &sub).await;
+        entries.push((streak, sub, internal_id, name, avatar));
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then(a.3.cmp(&b.3)));
+    let my_pos = entries.iter().position(|e| e.1 == viewer);
+    let my_streak = my_pos.map(|i| entries[i].0).unwrap_or(0);
+    let my_rank = my_pos.map(|i| i + 1);
+    let rows: Vec<Value> = entries
+        .iter()
+        .enumerate()
+        .take(50)
+        .map(|(i, (streak, sub, _internal, name, avatar))| {
+            json!({
+                "rank": i + 1,
+                "user_id": sub,
+                "name": name,
+                "avatar_key": avatar,
+                "streak": streak,
+                "is_me": sub == viewer,
+            })
+        })
+        .collect();
+    Ok((rows, my_rank, my_streak))
 }
 
 pub async fn execute(
@@ -2601,6 +2736,140 @@ pub async fn execute(
                 },
             }))
         }
+        "streakLeaderboard" => {
+            let (rows, my_rank, my_streak) = streak_leaderboard(store, user_id).await?;
+            Ok(json!({
+                "streakLeaderboard": rows,
+                "my_rank": my_rank,
+                "my_streak": my_streak,
+            }))
+        }
+        "dmConversations" => {
+            let hidden = hidden_authors(store, user_id).await?;
+            let mut out = Vec::new();
+            for partner in dm_mutuals(store, user_id).await? {
+                if hidden.contains(&partner) {
+                    continue;
+                }
+                let rows = dm_rows(store, user_id, &partner).await?;
+                let (last_text, last_at, unread) = match rows.last() {
+                    Some(last) => {
+                        let unread = rows
+                            .iter()
+                            .filter(|r| {
+                                s(&r.payload, "sender_id") == partner
+                                    && r.payload.get("read_at").is_none()
+                            })
+                            .count();
+                        (
+                            s(&last.payload, "text").to_string(),
+                            n(&last.payload, "ts_ms"),
+                            unread,
+                        )
+                    }
+                    None => (String::new(), 0, 0),
+                };
+                out.push(json!({
+                    "user_id": partner,
+                    "name": author(store, &partner).await,
+                    "avatar_key": author_avatar_key(store, &partner).await,
+                    "last_text": last_text,
+                    "last_at": last_at,
+                    "unread": unread,
+                }));
+            }
+            out.sort_by_key(|v| {
+                std::cmp::Reverse(v.get("last_at").and_then(Value::as_i64).unwrap_or(0))
+            });
+            Ok(json!({ "dmConversations": out }))
+        }
+        "dmThread" => {
+            let partner = s(vars, "user_id").to_string();
+            if partner.is_empty() || partner == user_id {
+                return Err("invalid conversation".into());
+            }
+            let mutual = dm_is_mutual(store, user_id, &partner).await?;
+            let rows = dm_rows(store, user_id, &partner).await?;
+            let messages: Vec<Value> = rows.iter().map(dm_message_json).collect();
+            Ok(json!({
+                "messages": messages,
+                "locked": !mutual,
+                "partner_name": author(store, &partner).await,
+                "partner_avatar_key": author_avatar_key(store, &partner).await,
+            }))
+        }
+        "dmSend" => {
+            let partner = s(vars, "user_id").to_string();
+            let text = s(vars, "text").trim().to_string();
+            if partner.is_empty() || partner == user_id {
+                return Err("invalid conversation".into());
+            }
+            if text.is_empty() || text.chars().count() > 1000 {
+                return Err("Message must be 1–1000 characters".into());
+            }
+            if !dm_is_mutual(store, user_id, &partner).await? {
+                return Err("You need to follow each other before chatting".into());
+            }
+            if hidden_authors(store, user_id).await?.contains(&partner) {
+                return Err("You can't message this user".into());
+            }
+            if let Some(reason) =
+                crate::handlers::auth_api::email_verification_block(store, user_id).await
+            {
+                return Err(reason);
+            }
+            let id = Uuid::new_v4().to_string();
+            let now = Utc::now();
+            let payload = json!({
+                "id": id,
+                "sender_id": user_id,
+                "recipient_id": partner,
+                "text": text,
+                "created_at": crate::db::now_text(),
+                "ts_ms": now.timestamp_millis(),
+            });
+            store
+                .put(
+                    &dm_pair_partition(user_id, &partner),
+                    &DynamoStore::key_for_id(&id),
+                    &payload,
+                    None,
+                )
+                .await
+                .map_err(failure)?;
+            let _ = notify(store, &partner, user_id, "", "dm").await;
+            Ok(json!({ "message": {
+                "id": id,
+                "sender_id": user_id,
+                "recipient_id": partner,
+                "text": payload.get("text").cloned().unwrap_or(Value::Null),
+                "created_at": payload.get("created_at").cloned().unwrap_or(Value::Null),
+                "ts_ms": payload.get("ts_ms").cloned().unwrap_or(json!(0)),
+            }}))
+        }
+        "dmRead" => {
+            let partner = s(vars, "user_id").to_string();
+            let mut updated = 0usize;
+            for row in dm_rows(store, user_id, &partner).await? {
+                if s(&row.payload, "sender_id") == partner && row.payload.get("read_at").is_none() {
+                    let mut payload = row.payload.clone();
+                    payload["read_at"] = json!(crate::db::now_text());
+                    if store
+                        .put(
+                            &dm_pair_partition(user_id, &partner),
+                            &row.key,
+                            &payload,
+                            Some(&row.raw_payload),
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        updated += 1;
+                    }
+                }
+            }
+            Ok(json!({ "ok": true, "updated": updated }))
+        }
         "suggestedUsers" => {
             let following = following_ids(store, user_id).await?;
             let mut agg: HashMap<String, (usize, i64)> = HashMap::new();
@@ -2712,7 +2981,7 @@ pub async fn execute(
                 {
                     continue;
                 }
-                out.push(person_summary(store, &viewer_following, &person_id).await?);
+                out.push(person_summary(store, &viewer_following, user_id, &person_id).await?);
             }
             Ok(json!({ operation: out }))
         }
@@ -2736,7 +3005,7 @@ pub async fn execute(
                 if person_id.is_empty() || !seen.insert(person_id.clone()) {
                     continue;
                 }
-                out.push(person_summary(store, &viewer_following, &person_id).await?);
+                out.push(person_summary(store, &viewer_following, user_id, &person_id).await?);
             }
             Ok(json!({"blockedUsers": out}))
         }
