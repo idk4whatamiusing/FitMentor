@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Camera, ImagePlus, Sparkles, Trash2 } from "lucide-react";
+import { Camera, ImagePlus, Lock, Sparkles, Trash2 } from "lucide-react";
+import { PaywallDialog, useCurrentTier } from "@/components/Paywall";
+import { tierRank } from "@/utils/subscription";
 import { createMeal, deleteMeal, listMeals } from "@/services/meal-entries";
 import { reviewAiMedia, uploadAiBlob } from "@/services/ai-media";
 import { ensureToday, saveLog } from "@/utils/habits";
@@ -122,6 +124,9 @@ export function MealPhotoLog({
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const tier = useCurrentTier();
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const aiLocked = tierRank(tier) < 1;
 
   useEffect(() => {
     let active = true;
@@ -231,6 +236,10 @@ export function MealPhotoLog({
   }
 
   async function estimateFromPhoto() {
+    if (aiLocked) {
+      setPaywallOpen(true);
+      return;
+    }
     if (!draft || estimating) return;
     setEstimating(true);
     setStatus("Estimating with AI… this can take a minute.");
@@ -386,8 +395,12 @@ export function MealPhotoLog({
               onClick={() => void estimateFromPhoto()}
               disabled={estimating || saving || loading || !photo}
             >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              {estimating ? "Estimating…" : "Estimate with AI"}
+              {aiLocked ? (
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              )}
+              {estimating ? "Estimating…" : aiLocked ? "Estimate with AI · Plus" : "Estimate with AI"}
             </button>
             <button
               className="min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
@@ -471,6 +484,11 @@ export function MealPhotoLog({
           </>
         )}
       </div>
+      <PaywallDialog
+        open={paywallOpen}
+        preselected="pro"
+        onClose={() => setPaywallOpen(false)}
+      />
     </section>
   );
 }

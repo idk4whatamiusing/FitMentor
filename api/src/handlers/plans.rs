@@ -75,6 +75,17 @@ pub async fn upsert(state: &AppState, headers: &HeaderMap, table: &str, body: &B
     };
 
     let store = &state.dynamo;
+    // Form & injury advice generation is Pro+ (the tools that produce it are
+    // locked in the UI; this is the server-side backstop).
+    if matches!(table, "form_advice" | "injury_advice") {
+        crate::handlers::quota::require_tier_at_least(
+            store,
+            &auth_user.user_id,
+            "premium",
+            "Form & injury advice",
+        )
+        .await?;
+    }
     let date = plan_date(table);
     let partition = user_date_partition(table, &auth_user.user_id, &date);
     for _ in 0..3 {

@@ -28,6 +28,11 @@ export function isPremium(): boolean {
   return new Date(sub.expiryDate) > new Date();
 }
 
+/** free(0) < pro/Plus(1) < premium/Pro(2) < unlimited/Max(3) — mirrors the API gate. */
+export function tierRank(tier: PlanTier | string | undefined | null): number {
+  return tier === "unlimited" ? 3 : tier === "premium" ? 2 : tier === "pro" ? 1 : 0;
+}
+
 export function getPlanName(tier: PlanTier): string {
   return tier === "pro"
     ? "Plus"

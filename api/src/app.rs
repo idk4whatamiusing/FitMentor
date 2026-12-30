@@ -196,6 +196,15 @@ async fn generate_plans(
             // (Hourly batch generation below is background work and is not
             // charged to individual users.)
             crate::handlers::admin::ensure_not_banned(&state.dynamo, user_id).await?;
+            // On-demand personalized regeneration is a Plus+ feature (the
+            // scheduled batch below only generates for paid tiers).
+            quota::require_tier_at_least(
+                &state.dynamo,
+                user_id,
+                "pro",
+                "Personalized plan regeneration",
+            )
+            .await?;
             let tier = quota::tier_for_user(&state.dynamo, user_id)
                 .await
                 .unwrap_or_else(|_| "free".to_string());

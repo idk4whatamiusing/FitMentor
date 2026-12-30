@@ -765,7 +765,15 @@ pub async fn run_batch(state: &AppState) {
         Ok(users) => {
             for row in users {
                 if let Some(subject) = row.payload.get("cf_access_sub").and_then(Value::as_str) {
-                    run_for_user(state, subject).await;
+                    // Personalized AI plans are a paid-tier promise — Free
+                    // keeps template plans, so the batch skips Free users.
+                    let paid = crate::handlers::quota::tier_for_user(&state.dynamo, subject)
+                        .await
+                        .map(|tier| tier != "free")
+                        .unwrap_or(false);
+                    if paid {
+                        run_for_user(state, subject).await;
+                    }
                 }
             }
         }

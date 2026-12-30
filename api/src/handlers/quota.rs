@@ -169,6 +169,34 @@ pub(crate) async fn tier_for_user(
     Ok(user_and_tier(store, auth_user_id).await?.1)
 }
 
+/// free(0) < pro/Plus(1) < premium/Pro(2) < unlimited/Max(3).
+pub(crate) fn tier_rank(tier: &str) -> i64 {
+    match tier {
+        "unlimited" => 3,
+        "premium" => 2,
+        "pro" => 1,
+        _ => 0,
+    }
+}
+
+/// Feature gate: the API enforces plan promises (UI locks are only a first
+/// line). Returns the caller's tier when allowed, else an upgrade error.
+pub(crate) async fn require_tier_at_least(
+    store: &DynamoStore,
+    auth_user_id: &str,
+    min_tier: &str,
+    feature: &str,
+) -> Result<String, ApiError> {
+    let tier = tier_for_user(store, auth_user_id).await?;
+    if tier_rank(&tier) < tier_rank(min_tier) {
+        let plan_name = if min_tier == "premium" { "Pro" } else { "Plus" };
+        return Err(ApiError::BadRequest(format!(
+            "{feature} is a {plan_name} feature — upgrade to unlock it."
+        )));
+    }
+    Ok(tier)
+}
+
 fn quota_partition(user_id: &str) -> String {
     user_partition("ai_quota_v2", user_id)
 }

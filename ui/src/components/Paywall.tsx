@@ -47,6 +47,24 @@ export function clearPlanIntent() {
   }
 }
 
+/** Current plan tier from the local subscription cache, kept in sync. */
+export function useCurrentTier(): PlanTier {
+  const read = (): PlanTier => {
+    const sub = loadSubscription();
+    return sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date()
+      ? sub.tier
+      : "free";
+  };
+  const [tier, setTier] = useState<PlanTier>(read);
+  useEffect(() => {
+    const onChange = () => setTier(read());
+    onChange();
+    window.addEventListener("fitmentor:subscription", onChange);
+    return () => window.removeEventListener("fitmentor:subscription", onChange);
+  }, []);
+  return tier;
+}
+
 /**
  * Single source of truth for plan display. Limits mirror the API quota
  * windows (5h / week / month) in api/src/handlers/quota.rs — paid tiers
@@ -91,7 +109,7 @@ export const PLANS: {
     features: [
       "AI coach for daily check-ins",
       "Meal & form photo checks",
-      "Plans that adapt to your week",
+      "Regenerate your plan anytime",
       "Progress, streaks & community",
     ],
   },
@@ -155,8 +173,8 @@ function friendlyCheckoutError(message: string): string {
 
 const INCLUDED = [
   "AI coach chat",
-  "Meal & form photo checks",
-  "Workout + meal plans",
+  "Meal photo checks",
+  "Regenerate plans anytime",
   "Progress & streaks",
   "Community",
   "One shared AI pool",
@@ -184,6 +202,18 @@ const FAQS: { q: string; a: string }[] = [
   {
     q: "Is Free really free?",
     a: "Yes. No card, no trial countdown — a monthly AI allowance, forever.",
+  },
+  {
+    q: "What counts as an AI action?",
+    a: "Coach questions, photo checks, and plan regeneration all draw from one shared pool. Logging meals and workouts, streaks, and community never use actions.",
+  },
+  {
+    q: "Can I switch or cancel my plan?",
+    a: "Upgrade anytime from Settings. To downgrade or cancel, use the link in your Polar receipt email — you keep paid access until the period ends, then drop back to Free.",
+  },
+  {
+    q: "Do unused actions roll over?",
+    a: "No — usage refreshes on the 5-hour, weekly, and monthly windows. Fair-use limits keep the coach fast for everyone.",
   },
 ];
 

@@ -598,6 +598,21 @@ async fn process_review(
         ));
     }
     let tier = user_tier(state, auth_user_id).await?;
+    // Tier gates (checked before quota so blocked calls never burn actions):
+    // meal photos need Plus+; posture/form, prescription, and generic photo
+    // analysis are heavy vision work reserved for Pro+.
+    let (required, feature_name) = match purpose {
+        "meal" => ("pro", "Meal photo checks"),
+        "form" => ("premium", "Posture & form checks"),
+        "prescription" => ("premium", "Prescription reading"),
+        _ => ("premium", "Photo analysis"),
+    };
+    if quota::tier_rank(&tier) < quota::tier_rank(required) {
+        let plan_name = if required == "premium" { "Pro" } else { "Plus" };
+        return Err(ApiError::BadRequest(format!(
+            "{feature_name} is a {plan_name} feature — upgrade to unlock it."
+        )));
+    }
     let quota = quota::check_and_consume_dynamo(&state.dynamo, auth_user_id, &tier, purpose)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;

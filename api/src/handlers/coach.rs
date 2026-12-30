@@ -366,6 +366,19 @@ pub async fn chat(
         .map_err(|_| coach_error())?
         .ok_or(ApiError::NotFound)?;
 
+    // Attachments run heavy vision/audio analysis before quota — Pro+ only,
+    // so posture/form photos can't bypass the tier gates via chat.
+    if !attachments.is_empty() {
+        let attach_tier = quota::tier_for_user(store, &auth_user.user_id).await?;
+        if quota::tier_rank(&attach_tier) < quota::tier_rank("premium") {
+            let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
+            vision::delete_ai_keys(&state, &keys).await;
+            return Err(ApiError::BadRequest(
+                "Photo attachments are a Pro feature — upgrade to unlock it.".into(),
+            ));
+        }
+    }
+
     // Extract attachment content (vision descriptions, transcripts, PDF
     // text) before quota is consumed; the text model then reasons over it.
     let context = if attachments.is_empty() {

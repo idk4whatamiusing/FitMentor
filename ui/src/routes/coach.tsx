@@ -46,6 +46,7 @@ import {
   getPlanName,
   loadSubscription,
   saveSubscription,
+  tierRank,
   type PlanTier,
 } from "@/utils/subscription";
 import { useProfile, calcTargets, GOAL_LABEL } from "@/utils/profile";
@@ -229,7 +230,13 @@ function Coach() {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [paywallOpen, setPaywallOpen] = useState(false);
+  const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
   const [pillSub, setPillSub] = useState(() => loadSubscription());
+  const attachLocked = tierRank(pillSub?.tier) < 2;
+  const openPaywallPro = () => {
+    setPaywallTier("premium");
+    setPaywallOpen(true);
+  };
   useEffect(() => {
     const onSub = () => setPillSub(loadSubscription());
     onSub();
@@ -743,7 +750,10 @@ function Coach() {
           {quota?.tier ? (
             <button
               type="button"
-              onClick={() => setPaywallOpen(true)}
+              onClick={() => {
+                setPaywallTier(null);
+                setPaywallOpen(true);
+              }}
               title="View plans"
               aria-label="View plans"
               className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink transition-opacity hover:opacity-85"
@@ -1217,7 +1227,13 @@ function Coach() {
                 <label
                   className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
                   aria-label="Attach image, audio or PDF"
-                  title="Attach a photo, voice note or PDF"
+                  title={attachLocked ? "Photo attachments are a Pro feature" : "Attach a photo, voice note or PDF"}
+                  onClick={(event) => {
+                    if (attachLocked) {
+                      event.preventDefault();
+                      openPaywallPro();
+                    }
+                  }}
                 >
                   <Paperclip className="h-4 w-4" />
                   <input
@@ -1238,13 +1254,25 @@ function Coach() {
                 </label>
                 <button
                   type="button"
-                  onClick={() => void toggleRecording()}
+                  onClick={() => {
+                    if (attachLocked) {
+                      openPaywallPro();
+                      return;
+                    }
+                    void toggleRecording();
+                  }}
                   disabled={loading}
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
                     recording ? "bg-orange text-ink" : "text-muted-foreground hover:text-foreground"
                   }`}
-                  aria-label={recording ? "Stop recording" : "Record a voice note"}
-                  title={recording ? "Stop recording" : "Record a voice note"}
+                  aria-label={
+                    attachLocked
+                      ? "Voice notes are a Pro feature"
+                      : recording
+                        ? "Stop recording"
+                        : "Record a voice note"
+                  }
+                  title={attachLocked ? "Voice notes are a Pro feature" : recording ? "Stop recording" : "Record a voice note"}
                 >
                   {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                 </button>
@@ -1327,7 +1355,14 @@ function Coach() {
         />
       ) : null}
 
-      <PaywallDialog open={paywallOpen} onClose={() => setPaywallOpen(false)} />
+      <PaywallDialog
+        open={paywallOpen}
+        preselected={paywallTier}
+        onClose={() => {
+          setPaywallOpen(false);
+          setPaywallTier(null);
+        }}
+      />
     </MobileShell>
   );
 }
