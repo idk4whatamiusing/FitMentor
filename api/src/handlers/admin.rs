@@ -1651,12 +1651,20 @@ const ADMIN_CHALLENGE_TTL_SECS: i64 = 300;
 
 /// POST /v1/admin/unlock — step 1: username + password (Pages server only,
 /// requires the shared API key). Issues a TOTP challenge when 2FA is set.
+fn require_unlock_caller(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+    // Pages proxy (shared API key) or any signed-in session may call unlock.
+    if auth::require_api_key(headers, &state.config).is_ok() {
+        return Ok(());
+    }
+    auth::require_user(headers, &state.config).map(|_| ())
+}
+
 pub async fn admin_unlock(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    auth::require_user(&headers, &state.config)?;
+    require_unlock_caller(&state, &headers)?;
     if state.config.admin_password_hash.is_empty() {
         return Err(ApiError::ServiceUnavailable("admin_not_configured".into()));
     }
@@ -1700,7 +1708,7 @@ pub async fn admin_unlock_verify(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    auth::require_user(&headers, &state.config)?;
+    require_unlock_caller(&state, &headers)?;
     let request: AdminUnlockVerifyRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let subject = auth::verify_token_subject(&state.config, &request.challenge)
@@ -1726,12 +1734,7 @@ pub async fn admin_unlock_verify(
 
 /// POST /v1/admin/unlock/status — is the presented admin token still valid?
 pub async fn admin_unlock_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    // Pages proxy (API key) or any signed-in session may ask.
-    if auth::require_api_key(&headers, &state.config).is_err()
-        && auth::require_user(&headers, &state.config).is_err()
-    {
-        return Err(ApiError::Unauthorized);
-    }
+    require_unlock_caller(&state, &headers)?;
     Ok(Json(
         json!({ "valid": admin_token_valid(&state, &headers) }),
     ))

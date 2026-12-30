@@ -160,12 +160,10 @@ function setAdminCookie(token: string) {
 export const proxyAdminUnlock = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { username: string; password: string })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    if (!session) return { ok: false as const, error: "Not signed in" };
     try {
       const res = await fetch(`${apiUrl()}/v1/admin/unlock`, {
         method: "POST",
-        headers: authHeaders(session.sub, session.email),
+        headers: apiKeyHeaders(),
         body: JSON.stringify(data),
       });
       const body: any = await res.json().catch(() => null);
@@ -191,12 +189,10 @@ export const proxyAdminUnlock = createServerFn({ method: "POST" })
 export const proxyAdminUnlockVerify = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { code: string; challenge: string })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    if (!session) return { ok: false as const, error: "Not signed in" };
     try {
       const res = await fetch(`${apiUrl()}/v1/admin/unlock/verify`, {
         method: "POST",
-        headers: authHeaders(session.sub, session.email),
+        headers: apiKeyHeaders(),
         body: JSON.stringify(data),
       });
       const body: any = await res.json().catch(() => null);
@@ -216,12 +212,10 @@ export const proxyAdminUnlockVerify = createServerFn({ method: "POST" })
 export const proxyAdminUnlockStatus = createServerFn({ method: "GET" }).handler(async () => {
   const token = getCookie(ADMIN_COOKIE);
   if (!token) return { valid: false };
-  const session = await resolveSession();
-  if (!session) return { valid: false };
   try {
     const res = await fetch(`${apiUrl()}/v1/admin/unlock/status`, {
       method: "POST",
-      headers: { ...authHeaders(session.sub, session.email), "X-Admin-Token": token },
+      headers: { ...apiKeyHeaders(), "X-Admin-Token": token },
       body: JSON.stringify({}),
     });
     const body: any = await res.json().catch(() => null);
