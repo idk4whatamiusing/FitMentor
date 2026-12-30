@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Ban,
   Bell,
+  Check,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -477,6 +478,10 @@ function CommunityPage() {
   const [searchResults, setSearchResults] = useState<CommunityPostView[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [weekOpen, setWeekOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [cueOpen, setCueOpen] = useState(false);
   const [notifications, setNotifications] = useState<CommunityNotification[]>([]);
   const [notifLoading, setNotifLoading] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -1530,7 +1535,8 @@ function CommunityPage() {
   const renderAccountRow = (person: SuggestedUser) => (
     <div
       key={person.user_id}
-      className="flex items-center gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-secondary"
+      onClick={() => void openAuthor(person.user_id, person.name)}
+      className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-secondary"
     >
       <button
         type="button"
@@ -1566,7 +1572,7 @@ function CommunityPage() {
       ) : person.followed_by_me ? (
         <button
           type="button"
-          onClick={() => void toggleFollowUser(person.user_id)}
+          onClick={(e) => { e.stopPropagation(); void toggleFollowUser(person.user_id); }}
           className="flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
         >
           <UserCheck className="h-3 w-3" /> Following
@@ -1574,7 +1580,7 @@ function CommunityPage() {
       ) : (
         <button
           type="button"
-          onClick={() => void toggleFollowUser(person.user_id)}
+          onClick={(e) => { e.stopPropagation(); void toggleFollowUser(person.user_id); }}
           className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background transition-opacity hover:opacity-85"
         >
           <UserPlus className="h-3 w-3" /> Follow
@@ -2062,7 +2068,7 @@ function CommunityPage() {
           <aside className="hidden lg:block">
             <div className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col gap-4">
               <div className="min-w-0 flex-1 space-y-4 overflow-y-auto pb-1 pr-1">
-              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your progress">
+              <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Your progress" title="View your progress" onClick={() => setProgressOpen(true)}>
                 <p className="label-micro text-muted-foreground">Your progress</p>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                   <div>
@@ -2128,7 +2134,7 @@ function CommunityPage() {
               </nav>
 
               <div className="space-y-1 rounded-2xl border border-border bg-card p-2">
-                <button type="button" onClick={focusComposer} className={navClass(false)}>
+                <button type="button" onClick={() => setComposeOpen(true)} className={navClass(false)}>
                   <PenLine className="h-4 w-4 shrink-0" /> New post
                 </button>
                 <div className="flex items-center gap-2 rounded-xl px-3 py-2">
@@ -2154,7 +2160,7 @@ function CommunityPage() {
                 </div>
               </div>
 
-              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Your week">
+              <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Your week" title="View your week" onClick={() => setWeekOpen(true)}>
                 <p className="label-micro text-muted-foreground">Your week</p>
                 {weekStats ? (
                   <div className="mt-3 grid grid-cols-2 gap-2 text-center">
@@ -2269,8 +2275,17 @@ function CommunityPage() {
             className="rounded-[2rem] border border-border bg-card p-5 sm:p-6 lg:p-8"
             aria-label="Community feed"
           >
-          {showNotifications ? (
-            <div className="mb-4 rounded-2xl border border-border bg-background p-4">
+          <Dialog
+            open={showNotifications}
+            onOpenChange={(o) => {
+              setShowNotifications(o);
+              if (o) loadNotifications();
+            }}
+          >
+            <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-[2rem]">
+            <div className="p-4 sm:p-5">
+            {showNotifications ? (
+            <div>
               <div className="flex items-center justify-between">
                 <p className="text-sm font-semibold">Notifications</p>
                 <div className="flex items-center gap-2">
@@ -2349,6 +2364,9 @@ function CommunityPage() {
               )}
             </div>
           ) : null}
+            </div>
+            </DialogContent>
+          </Dialog>
 
           <div className="flex gap-2 lg:hidden">
             <div className="flex flex-1 items-center gap-2 rounded-full border border-border bg-background px-4">
@@ -2656,7 +2674,7 @@ function CommunityPage() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => void toggleJoinCommunity(c.id)}
+                            onClick={(e) => { e.stopPropagation(); void toggleJoinCommunity(c.id); }}
                             className={cn(
                               "shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors",
                               c.joined_by_me
@@ -3333,7 +3351,8 @@ function CommunityPage() {
                   {communities.map((c) => (
                     <div
                       key={c.id}
-                      className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
+                      onClick={() => void openCommunity(c.id)}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
                     >
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
                         {(c.name[0] ?? "C").toUpperCase()}
@@ -3352,7 +3371,7 @@ function CommunityPage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => void toggleJoinCommunity(c.id)}
+                        onClick={(e) => { e.stopPropagation(); void toggleJoinCommunity(c.id); }}
                         className={cn(
                           "shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors",
                           c.joined_by_me
@@ -3643,7 +3662,7 @@ function CommunityPage() {
         <aside className="hidden lg:block">
           <div className="sticky top-6 space-y-4">
             {topPost ? (
-              <section className="rounded-2xl border border-border bg-card p-4" aria-label="Top post this week">
+              <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Top post this week" title="Open this post" onClick={() => topPost && void openThread(topPost.id)}>
                 <p className="flex items-center gap-2 text-sm font-semibold">
                   <Flame className="h-4 w-4 text-orange" /> Top post this week
                 </p>
@@ -3677,7 +3696,7 @@ function CommunityPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => scrollToPost(topPost.id)}
+                  onClick={() => void openThread(topPost.id)}
                   className="mt-3 w-full rounded-full bg-foreground py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-85"
                 >
                   View post
@@ -3695,7 +3714,7 @@ function CommunityPage() {
                     <button
                       key={post.id}
                       type="button"
-                      onClick={() => scrollToPost(post.id)}
+                      onClick={() => void openThread(post.id)}
                       className="flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
                     >
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
@@ -3757,7 +3776,7 @@ function CommunityPage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => void toggleJoinCommunity(c.id)}
+                        onClick={(e) => { e.stopPropagation(); void toggleJoinCommunity(c.id); }}
                         className={cn(
                           "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors",
                           c.joined_by_me
@@ -3864,10 +3883,10 @@ function CommunityPage() {
               <p className="flex items-center gap-2 text-sm font-semibold">
                 <Dumbbell className="h-4 w-4 text-orange" /> Exercise cue of the day
               </p>
-              <Link
-                to="/exercise/$name"
-                params={{ name: exerciseCue.name }}
-                className="-mx-2 mt-1 block rounded-xl px-2 py-2 transition-colors hover:bg-secondary"
+              <button
+                type="button"
+                onClick={() => setCueOpen(true)}
+                className="-mx-2 mt-1 block w-full rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
               >
                 <p className="truncate text-sm font-semibold">{exerciseCue.name}</p>
                 <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
@@ -3876,12 +3895,216 @@ function CommunityPage() {
                 <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
                   <span className="font-medium text-foreground">Watch:</span> {exerciseCue.mistakes}
                 </p>
-              </Link>
+              </button>
             </section>
           </div>
         </aside>
         </div>
       </div>
+
+      <Dialog open={progressOpen} onOpenChange={setProgressOpen}>
+        <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-[2rem]">
+          <div className="p-6 sm:p-8">
+            <p className="label-micro text-muted-foreground">Your progress</p>
+            <div className="mt-5 grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-2xl bg-secondary/70 p-4">
+                <p className="text-2xl font-semibold tabular-nums">{myStats?.posts ?? "—"}</p>
+                <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Posts</p>
+              </div>
+              <div className="rounded-2xl bg-secondary/70 p-4">
+                <p className="text-2xl font-semibold tabular-nums">{myStats?.likes ?? "—"}</p>
+                <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Score received</p>
+              </div>
+              <div className="rounded-2xl bg-secondary/70 p-4">
+                <p className="text-2xl font-semibold tabular-nums">{myStats?.replies ?? "—"}</p>
+                <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Replies</p>
+              </div>
+            </div>
+            {profile && targets ? (
+              <p className="mt-5 flex items-center gap-1.5 text-sm text-muted-foreground">
+                <Flame className="h-4 w-4 shrink-0 text-orange" />
+                {GOAL_LABEL[profile.goal]} · {targets.protein}g protein/day
+                {weekStats ? ` · ${weekStats.streak}-day streak` : ""}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                setProgressOpen(false);
+                selectTab("mine");
+              }}
+              className="mt-6 w-full rounded-full bg-foreground py-2.5 text-xs font-semibold text-background"
+            >
+              View your posts
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={weekOpen} onOpenChange={setWeekOpen}>
+        <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-[2rem]">
+          <div className="p-6 sm:p-8">
+            <p className="label-micro text-muted-foreground">Your week</p>
+            {weekStats ? (
+              <>
+                <div className="mt-5 grid grid-cols-2 gap-3 text-center">
+                  <div className="rounded-2xl bg-secondary/70 p-4">
+                    <p className="text-2xl font-semibold tabular-nums">{weekStats.workouts}</p>
+                    <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Workouts</p>
+                  </div>
+                  <div className="rounded-2xl bg-secondary/70 p-4">
+                    <p className="text-2xl font-semibold tabular-nums">{weekStats.loggedDays}/7</p>
+                    <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Days logged</p>
+                  </div>
+                </div>
+                <div className="mt-5 space-y-1">
+                  {[...last7()].reverse().map((log) => (
+                    <div key={log.date} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm hover:bg-secondary">
+                      <span className="w-20 shrink-0 font-medium tabular-nums">{log.date.slice(5)}</span>
+                      <span className={cn("flex items-center gap-1", log.workoutDone ? "text-orange" : "text-muted-foreground")}>
+                        {log.workoutDone ? <Check className="h-4 w-4" /> : <span className="h-4 w-4" />}
+                        Workout
+                      </span>
+                      <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                        {log.proteinG}g protein · {log.water} waters
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Flame className="h-3.5 w-3.5 text-orange" /> {weekStats.streak}-day streak
+                </p>
+              </>
+            ) : (
+              <p className="mt-4 text-sm text-muted-foreground">Log a workout to see your week here.</p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={composeOpen} onOpenChange={setComposeOpen}>
+        <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-[2rem]">
+          <div className="p-6 sm:p-8">
+            <p className="label-micro text-muted-foreground">New post</p>
+            <select
+              value={composerCommunity}
+              onChange={(e) => {
+                setComposerCommunity(e.target.value);
+                setComposerFlair("");
+              }}
+              aria-label="Post to community"
+              className="mt-4 h-10 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-muted-foreground outline-none"
+            >
+              <option value="">General</option>
+              {communities
+                .filter((c) => c.joined_by_me || c.id === composerCommunity)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+            <textarea
+              value={newPost}
+              onChange={(e) => setNewPost(e.target.value)}
+              placeholder={pollMode ? "Ask a question…" : "What happened today?"}
+              rows={5}
+              autoFocus
+              className="mt-3 w-full resize-none rounded-2xl border border-border bg-background p-4 text-sm leading-relaxed outline-none focus:border-orange"
+            />
+            {pollMode ? (
+              <div className="mt-2 space-y-1.5">
+                {pollOptions.map((option, index) => (
+                  <div key={index} className="flex items-center gap-2">
+                    <input
+                      value={option}
+                      onChange={(e) =>
+                        setPollOptions((prev) => prev.map((o, i) => (i === index ? e.target.value : o)))
+                      }
+                      placeholder={`Option ${index + 1}`}
+                      className="h-10 flex-1 rounded-full border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {attachments.length > 0 ? (
+              <p className="mt-3 text-xs text-muted-foreground">{attachments.length} media attached</p>
+            ) : null}
+            <div className="mt-4 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPollMode((prev) => !prev)}
+                aria-pressed={pollMode}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors",
+                  pollMode
+                    ? "border-orange text-orange"
+                    : "border-border text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Vote className="h-3.5 w-3.5" /> Poll
+              </button>
+              <input
+                id="compose-popup-file"
+                type="file"
+                accept="image/*,audio/*,video/*,application/pdf"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  void attachFiles(event.target.files);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <label
+                htmlFor="compose-popup-file"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Paperclip className="h-3.5 w-3.5" /> Media
+              </label>
+              <button
+                type="button"
+                disabled={posting || (!newPost.trim() && attachments.length === 0)}
+                onClick={() => {
+                  void addPost();
+                  setComposeOpen(false);
+                }}
+                className="ml-auto inline-flex min-h-10 items-center rounded-full bg-orange px-6 text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-50"
+              >
+                {pollMode ? "Post poll" : "Post"}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={cueOpen} onOpenChange={setCueOpen}>
+        <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-[2rem]">
+          <div className="p-6 sm:p-8">
+            <p className="label-micro text-muted-foreground">Exercise cue of the day</p>
+            <h3 className="mt-4 text-2xl font-semibold tracking-tight">{exerciseCue.name}</h3>
+            <div className="mt-5 space-y-4 text-sm leading-relaxed">
+              <p>
+                <span className="font-semibold text-orange">Tip:</span>{" "}
+                <span className="text-muted-foreground">{exerciseCue.tips}</span>
+              </p>
+              <p>
+                <span className="font-semibold text-orange">Watch:</span>{" "}
+                <span className="text-muted-foreground">{exerciseCue.mistakes}</span>
+              </p>
+            </div>
+            <Link
+              to="/exercise/$name"
+              params={{ name: exerciseCue.name }}
+              onClick={() => setCueOpen(false)}
+              className="mt-7 inline-flex min-h-11 items-center gap-2 rounded-full bg-foreground px-6 text-sm font-semibold text-background"
+            >
+              Open full exercise page
+            </Link>
+          </div>
+        </DialogContent>
+      </Dialog>
+
     </MobileShell>
   );
 }
