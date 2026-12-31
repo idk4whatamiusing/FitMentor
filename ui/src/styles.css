@@ -171,22 +171,17 @@
       scroll-behavior: auto;
     }
 
-    *,
+    /* Marquee strip is excluded entirely (owner-requested): it keeps its
+       normal infinite animation even under Reduce Motion. Excluding it
+       here works regardless of cascade layers — a separate exemption rule
+       loses to this layered !important rule. */
+    *:not(.marquee-track),
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
-    }
-  }
-
-  /* Marquee strip stays moving even under Reduce Motion (owner-requested):
-     same layer, higher specificity than the universal kill-switch above. */
-  @media (prefers-reduced-motion: reduce) {
-    .marquee-track.animate-marquee {
-      animation-duration: 18s !important;
-      animation-iteration-count: infinite !important;
     }
   }
 }
