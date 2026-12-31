@@ -274,7 +274,7 @@ function Landing() {
 
       {/* Marquee */}
       <div className="overflow-hidden border-y border-white/10 bg-ink py-4 text-cream">
-        <div className="flex w-max animate-marquee items-center gap-10 whitespace-nowrap pr-10">
+        <div className="marquee-track flex w-max animate-marquee items-center gap-10 whitespace-nowrap pr-10">
           {[...MARQUEE, ...MARQUEE, ...MARQUEE, ...MARQUEE].map((word, i) => (
             <span key={i} className="flex items-center gap-10">
               <span className="font-wordmark text-[11px] uppercase tracking-[0.24em] text-cream/80">
