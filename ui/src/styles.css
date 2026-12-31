@@ -180,6 +180,15 @@
       scroll-behavior: auto !important;
     }
   }
+
+  /* Marquee strip stays moving even under Reduce Motion (owner-requested):
+     same layer, higher specificity than the universal kill-switch above. */
+  @media (prefers-reduced-motion: reduce) {
+    .marquee-track.animate-marquee {
+      animation-duration: 18s !important;
+      animation-iteration-count: infinite !important;
+    }
+  }
 }
 
 /* ------------------------------------------------------------------
@@ -317,14 +326,6 @@
   will-change: transform;
 }
 
-/* The marquee strip is a deliberate brand element the owner wants moving —
-   exempt it from the global reduced-motion kill-switch above. */
-@media (prefers-reduced-motion: reduce) {
-  .marquee-track.animate-marquee {
-    animation-duration: 18s !important;
-    animation-iteration-count: infinite !important;
-  }
-}
 
 @utility animate-rise {
   animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
