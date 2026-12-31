@@ -31,7 +31,7 @@ import {
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.jpg";
 import communityImg from "@/assets/photos/community-class.jpg";
-import heroImg from "@/assets/photos/train-ropes.jpg";
+import heroImg from "@/assets/photos/hero-ropes-bright.jpg";
 import trainImg from "@/assets/photos/train-ropes.jpg";
 import fuelImg from "@/assets/photos/fuel-thali.jpg";
 import coachImg from "@/assets/photos/coach-portrait.jpg";
@@ -781,7 +781,7 @@ function Landing() {
             >
               <motion.div
                 className="flex h-full w-[300vw]"
-                style={reduceMotion ? undefined : { x: stripX }}
+                style={{ x: stripX }}
               >
                 {[0, 1, 2].map((tile) => (
                   <div key={tile} className="relative grid h-full w-screen shrink-0 grid-cols-9">
