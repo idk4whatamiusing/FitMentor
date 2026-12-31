@@ -5,6 +5,8 @@ import {
   motion,
   MotionConfig,
   useMotionValue,
+  useMotionValueEvent,
+  type MotionValue,
   useReducedMotion,
   useScroll,
   useSpring,
@@ -97,6 +99,107 @@ function Mask({
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+/**
+ * One giant block letter: an SVG glyph stretched to fill its cell edge to
+ * edge, filled with this block's slice of the hero photo (pattern offset).
+ */
+function BlockLetterSVG({ ch, i, uid }: { ch: string; i: number; uid: string }) {
+  const pid = `${uid}-slice-${i}`;
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      className="h-full w-full"
+      aria-hidden="true"
+    >
+      <defs>
+        <pattern
+          id={pid}
+          patternUnits="userSpaceOnUse"
+          width="900"
+          height="100"
+          x={-i * 100}
+          y="0"
+        >
+          <image
+            href={heroImg}
+            width="900"
+            height="100"
+            preserveAspectRatio="xMidYMid slice"
+          />
+        </pattern>
+      </defs>
+      <text
+        x="50"
+        y="54"
+        textAnchor="middle"
+        dominantBaseline="central"
+        textLength="100"
+        lengthAdjust="spacingAndGlyphs"
+        fontSize="108"
+        fontWeight={900}
+        fontFamily="Onest, sans-serif"
+        fill={`url(#${pid})`}
+      >
+        {ch}
+      </text>
+    </svg>
+  );
+}
+
+/** Fixed stage letter: photo fill brightens as overall progress passes it. */
+function StageLetter({
+  ch,
+  i,
+  progress,
+}: {
+  ch: string;
+  i: number;
+  progress: MotionValue<number>;
+}) {
+  const opacity = useTransform(
+    progress,
+    [i / 9, Math.min(1, (i + 1) / 9)],
+    [0.3, 1],
+  );
+  return (
+    <div className="relative overflow-hidden border-r border-white/20 bg-[#0E1506]/95 shadow-[inset_0_0_44px_rgba(0,0,0,0.65)] last:border-r-0">
+      <motion.div className="h-full w-full" style={{ opacity }}>
+        <BlockLetterSVG ch={ch} i={i} uid="stage" />
+      </motion.div>
+    </div>
+  );
+}
+
+/** Panel photo with sideways counter-drift inside its segment of the journey. */
+function PanelPhoto({
+  src,
+  alt,
+  index,
+  progress,
+}: {
+  src: string;
+  alt: string;
+  index: number;
+  progress: MotionValue<number>;
+}) {
+  const x = useTransform(
+    progress,
+    [Math.max(0, (index - 1) / 4), Math.min(1, (index + 1) / 4)],
+    [36, -36],
+  );
+  return (
+    <motion.img
+      src={src}
+      alt={alt}
+      loading={index === 0 ? "eager" : "lazy"}
+      decoding="async"
+      style={{ x, scale: 1.15 }}
+      className="absolute inset-0 h-full w-full object-cover will-change-transform"
+    />
+  );
+}
+
 /** Full-screen photo layer with a gentle scroll drift (ends cropped by scale). */
 function ScenePhoto({ src, alt }: { src: string; alt: string }) {
   const ref = useRef<HTMLImageElement>(null);
@@ -187,6 +290,7 @@ function Landing() {
 
   // Hero depth: mouse tilt (desktop) + scroll drift, springs for smoothness.
   const heroRef = useRef<HTMLElement>(null);
+  const lenisRef = useRef<Lenis | null>(null);
   const reduceMotion = useReducedMotion();
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
@@ -211,6 +315,37 @@ function Landing() {
     const r = e.currentTarget.getBoundingClientRect();
     mouseX.set((e.clientX - r.left) / r.width - 0.5);
     mouseY.set((e.clientY - r.top) / r.height - 0.5);
+  };
+
+  // Sideways stage: vertical scroll drives a horizontal track of 5 panels.
+  const stageRef = useRef<HTMLElement>(null);
+  const { scrollYProgress: stageProgress } = useScroll({
+    target: stageRef,
+    offset: ["start start", "end end"],
+  });
+  const smoothStage = useSpring(stageProgress, {
+    stiffness: 120,
+    damping: 30,
+    mass: 0.35,
+  });
+  const trackX = useTransform(smoothStage, (v) =>
+    `${Math.max(-400, Math.min(0, v * -400))}vw`,
+  );
+  const [activeScene, setActiveScene] = useState(0);
+  useMotionValueEvent(smoothStage, "change", (v) => {
+    setActiveScene(Math.min(4, Math.max(0, Math.round(v * 4))));
+  });
+  const scrollToScene = (idx: number) => {
+    const el = stageRef.current;
+    if (!el || reduceMotion) {
+      const ids = ["train", "fuel", "coach"];
+      document.getElementById(ids[idx])?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    const stageTop = el.getBoundingClientRect().top + window.scrollY;
+    const top = stageTop + (idx / 4) * (el.offsetHeight - window.innerHeight);
+    if (lenisRef.current) lenisRef.current.scrollTo(top, { duration: 1.4 });
+    else window.scrollTo({ top, behavior: "smooth" });
   };
 
   useEffect(() => {
@@ -293,6 +428,7 @@ function Landing() {
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const lenis = new Lenis({ lerp: 0.08, smoothWheel: true });
+    lenisRef.current = lenis;
     let raf = 0;
     const loop = (time: number) => {
       lenis.raf(time);
@@ -302,10 +438,261 @@ function Landing() {
     return () => {
       cancelAnimationFrame(raf);
       lenis.destroy();
+      lenisRef.current = null;
     };
   }, []);
 
   const startTo = loggedIn ? "/home" : "/signup";
+
+  const trainContent = (
+    <>
+      <motion.div variants={staggerItem}>
+        <motion.h2
+          variants={staggerContainer}
+          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+        >
+          <Mask>Carve the physique.</Mask>
+          <Mask>Week by week.</Mask>
+        </motion.h2>
+        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+          Tell us your equipment, schedule, and experience. FitMentor builds the week around
+          what you actually have — and adapts when life gets in the way.
+        </motion.p>
+      </motion.div>
+      <motion.div variants={staggerContainer}>
+        <motion.ul variants={staggerContainer} className="divide-y divide-white/15 border-y border-white/15">
+          {[
+            ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
+            ["02", "Adapts to missed days", "Skip a session and the plan reshuffles instead of guilt-tripping."],
+            ["03", "Form-first cues", "Every move includes a setup note, tempo, and a simpler swap."],
+          ].map(([n, title, body]) => (
+            <motion.li variants={staggerItem} key={n} className="flex gap-5 py-4">
+              <span className="label-micro pt-1 text-orange">{n}</span>
+              <div>
+                <p className="text-base font-semibold">{title}</p>
+                <p className="mt-1 text-sm leading-relaxed text-white/70">{body}</p>
+              </div>
+            </motion.li>
+          ))}
+        </motion.ul>
+        <motion.div variants={staggerContainer} className="mt-4 grid grid-cols-2 gap-4">
+          {[
+            ["Session length", "35", "min", "Typical day"],
+            ["Equipment", "Minimal", "", "Dumbbells or bands"],
+          ].map(([label, value, unit, hint]) => (
+            <motion.div variants={staggerItem} key={label} className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur">
+              <p className="label-micro text-white/60">{label}</p>
+              <p className="mt-3 text-3xl font-medium leading-none tabular-nums">
+                {value}
+                {unit ? <span className="ml-1 text-sm text-white/60">{unit}</span> : null}
+              </p>
+              <p className="mt-2 text-xs text-white/60">{hint}</p>
+            </motion.div>
+          ))}
+        </motion.div>
+      </motion.div>
+    </>
+  );
+
+  const fuelContent = (
+    <>
+      <motion.div variants={staggerItem}>
+        <motion.h2
+          variants={staggerContainer}
+          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+        >
+          <Mask>Fuel the body</Mask>
+          <Mask>you're building.</Mask>
+        </motion.h2>
+        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+          No imported superfoods. Meals are built from local staples, your budget, and your
+          protein target — with vegetarian and eggetarian options that still hit the number.
+        </motion.p>
+      </motion.div>
+      <motion.div variants={staggerContainer}>
+        <motion.div variants={staggerContainer} className="grid grid-cols-3 gap-3 sm:gap-4">
+          {[
+            ["148g", "Protein"],
+            ["2,100", "kcal"],
+            ["₹180", "per day"],
+          ].map(([value, label]) => (
+            <motion.div variants={staggerItem} key={label} className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur">
+              <p className="text-2xl font-medium tabular-nums sm:text-3xl">{value}</p>
+              <p className="label-micro mt-2 text-white/60">{label}</p>
+            </motion.div>
+          ))}
+        </motion.div>
+        <motion.p variants={staggerItem} className="mt-3 text-[11px] text-white/60">
+          Example targets for a 70 kg beginner. Your plan is calculated from your body and goal.
+        </motion.p>
+        <motion.div variants={staggerItem} className="mt-6">
+          <PrimaryLink to={startTo} arrow="right" className="bg-white text-ink">
+            Build my meal plan
+          </PrimaryLink>
+        </motion.div>
+      </motion.div>
+    </>
+  );
+
+  const coachContent = (
+    <>
+      <motion.div variants={staggerItem}>
+        <motion.h2
+          variants={staggerContainer}
+          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+        >
+          <Mask>A coach that keeps</Mask>
+          <Mask>you transforming.</Mask>
+        </motion.h2>
+        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+          The coach sees your profile, targets, and training history. Ask about a missed week, a
+          sore knee, or what to eat before a late shift.
+        </motion.p>
+        <motion.ul variants={staggerContainer} className="mt-7 space-y-3">
+          {[
+            "Injury-aware substitutions",
+            "Budget meals and local ingredients",
+            "In your language, your call",
+          ].map((item) => (
+            <motion.li variants={staggerItem} key={item} className="flex items-center gap-3 text-sm text-white/85">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange text-white">
+                <Check className="h-3.5 w-3.5" />
+              </span>
+              {item}
+            </motion.li>
+          ))}
+        </motion.ul>
+        <motion.div variants={staggerItem} className="mt-8">
+          <Link
+            to={loggedIn ? "/coach" : "/signup"}
+            className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5"
+          >
+            Ask the coach
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-white transition-transform group-hover:translate-x-0.5">
+              <ArrowRight className="h-4 w-4" />
+            </span>
+          </Link>
+        </motion.div>
+      </motion.div>
+      <motion.div variants={staggerItem}>
+        <div className="rounded-3xl border border-white/15 bg-[#141A0B]/80 p-5 shadow-2xl backdrop-blur">
+          <p className="label-micro text-[#FF7AB0]">FitMentor coach</p>
+          <p className="mt-3 text-sm leading-relaxed text-white/90">
+            "I missed three days. Should I restart the week?"
+          </p>
+          <div className="my-4 h-px bg-white/10" />
+          <p className="text-sm leading-relaxed text-white/70">
+            No. Keep the rotation and drop the missed sessions. Your next push day is today —
+            start with the dumbbell press, leave two reps in reserve.
+          </p>
+          <div className="mt-4 flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-orange" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">
+              Using your week 2 plan
+            </span>
+          </div>
+        </div>
+      </motion.div>
+    </>
+  );
+
+  const timetableContent = (
+    <>
+      <motion.div variants={staggerItem}>
+        <motion.h2
+          variants={staggerContainer}
+          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+        >
+          <Mask>This is what transformation</Mask>
+          <Mask>looks like, day to day.</Mask>
+        </motion.h2>
+        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+          See your workout and meal plan on one timetable, with suggested times for each.
+        </motion.p>
+        <motion.div variants={staggerItem} className="mt-7">
+          <PrimaryLink to={loggedIn ? "/train" : "/signup"} arrow="right" className="bg-white text-ink">
+            {loggedIn ? "Open Train" : "Start free"}
+          </PrimaryLink>
+        </motion.div>
+      </motion.div>
+      <motion.div variants={staggerItem} className="overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl">
+        <img
+          src={trainImg}
+          alt="Athlete training with battle ropes"
+          loading="lazy"
+          decoding="async"
+          className="aspect-[3/1] w-full object-cover"
+        />
+        <div className="space-y-2 p-5">
+          <p className="text-sm font-medium text-ink/60">Sample timetable</p>
+          {[
+            ["08:00", "Breakfast", "bg-secondary"],
+            ["18:00", "Full-body strength", "bg-orange/15"],
+            ["20:00", "Dinner", "bg-secondary"],
+          ].map(([time, label, tone]) => (
+            <div key={time} className="flex items-center gap-4 text-sm">
+              <time dateTime={time} className="w-12 shrink-0 font-semibold tabular-nums text-ink/50">
+                {time}
+              </time>
+              <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium shadow-sm ring-1 ring-black/5", tone)}>{label}</p>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+    </>
+  );
+
+  const progressContent = (
+    <>
+      <motion.div variants={staggerItem}>
+        <motion.h2
+          variants={staggerContainer}
+          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+        >
+          <Mask>Proof you're</Mask>
+          <Mask>becoming different.</Mask>
+        </motion.h2>
+        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+          Water, steps, protein, workouts, streaks. One place, no spreadsheet. Build it, then
+          keep it — when life gets busy, your plan adapts so the progress you make doesn't
+          evaporate. Export a clean report when you want to show your progress to a trainer.
+        </motion.p>
+        <motion.div variants={staggerItem} className="mt-7">
+          <PrimaryLink to={startTo} arrow="right" className="bg-white text-ink">
+            Track my first week
+          </PrimaryLink>
+        </motion.div>
+      </motion.div>
+      <motion.div variants={staggerContainer}>
+        <motion.div variants={staggerItem} className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur">
+          <p className="label-micro text-white/60">Current streak</p>
+          <p className="mt-3 text-6xl font-semibold leading-none tabular-nums">
+            12<span className="ml-2 text-2xl font-medium text-white/60">days</span>
+          </p>
+          <p className="mt-2 text-sm text-white/70">Habit, not motivation</p>
+        </motion.div>
+        <motion.div variants={staggerItem} className="mt-4 flex flex-wrap gap-3">
+          <Pill tone="cream">
+            <Flame className="h-3 w-3 text-orange" /> Streaks
+          </Pill>
+          <Pill tone="cream">
+            <Dumbbell className="h-3 w-3 text-orange" /> Completions
+          </Pill>
+          <Pill tone="cream">
+            <Sparkles className="h-3 w-3 text-orange" /> AI insights
+          </Pill>
+        </motion.div>
+      </motion.div>
+    </>
+  );
+
+  const panels = [
+    { id: "train", photo: gymImg, alt: "Strength training equipment", label: "01 — Train", content: trainContent },
+    { id: "fuel", photo: fuelImg, alt: "A home-cooked meal spread", label: "02 — Fuel", content: fuelContent },
+    { id: "coach", photo: coachImg, alt: "Athlete training with free weights", label: "03 — Coach", content: coachContent },
+    { id: "timetable", photo: communityImg, alt: "A group training together", label: "04 — Timetable", content: timetableContent },
+    { id: "progress", photo: progressImg, alt: "Runners on a track", label: "05 — Progress", content: progressContent },
+  ];
 
   return (
     <MotionConfig reducedMotion="user">
@@ -316,17 +703,18 @@ function Landing() {
           <Wordmark href="/" />
           <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
             {[
-              ["#train", "Train"],
-              ["#fuel", "Fuel"],
-              ["#coach", "Coach"],
-            ].map(([href, label]) => (
-              <a
-                key={href}
-                href={href}
+              ["Train", 0],
+              ["Fuel", 1],
+              ["Coach", 2],
+            ].map(([label, idx]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => scrollToScene(idx as number)}
                 className="label-micro text-white/85 transition-colors hover:text-white"
               >
                 {label}
-              </a>
+              </button>
             ))}
             <button
               type="button"
@@ -396,7 +784,7 @@ function Landing() {
               ? undefined
               : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
           }
-          className="relative z-20 mx-auto grid w-full max-w-[1600px] flex-1 items-end gap-10 px-5 pb-[calc(max(19svh,110px)+72px)] pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-12"
+          className="relative z-20 mx-auto grid w-full max-w-[1600px] flex-1 items-end gap-10 px-5 pb-[calc(max(25svh,140px)+72px)] pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-12"
         >
           {/* Headline — left */}
           <div>
@@ -465,7 +853,7 @@ function Landing() {
           animate={{ opacity: 1 }}
           transition={{ delay: 1.7, duration: 0.6 }}
           className="absolute inset-x-0 z-20 flex items-center justify-between gap-4 px-5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.5)] lg:px-8"
-          style={{ bottom: "calc(max(19svh, 110px) + 12px)" }}
+          style={{ bottom: "calc(max(25svh, 140px) + 12px)" }}
         >
           <span>FitMentor® — Transformation coaching system</span>
           <span className="hidden md:inline">Est. 2026 · Train — Fuel — Coach — Become</span>
@@ -475,7 +863,7 @@ function Landing() {
         {/* FITMENTOR letter blocks: photo cut through the glyphs */}
         <div
           aria-hidden
-          className="absolute inset-x-0 bottom-0 z-10 grid h-[19svh] min-h-[110px] grid-cols-9"
+          className="absolute inset-x-0 bottom-0 z-10 grid h-[25svh] min-h-[140px] grid-cols-9"
         >
           {"FITMENTOR".split("").map((ch, i) => (
             <motion.div
@@ -483,273 +871,106 @@ function Landing() {
               initial={{ y: "100%" }}
               animate={{ y: "0%" }}
               transition={{ delay: 1 + i * 0.08, duration: 0.7, ease: EASE }}
-              className="relative flex items-center justify-center overflow-hidden border-r border-white/10 bg-[#141A0B]/88 shadow-[inset_0_0_36px_rgba(0,0,0,0.6)] last:border-r-0"
+              className="relative overflow-hidden border-r border-white/20 bg-[#0E1506]/95 shadow-[inset_0_0_44px_rgba(0,0,0,0.65)] last:border-r-0"
             >
-              <span
-                className="block bg-clip-text font-wordmark text-[6vw] font-bold leading-none text-transparent lg:text-[4.5vw]"
-                style={{
-                  backgroundImage: `url(${heroImg})`,
-                  backgroundSize: "900% 100%",
-                  backgroundPosition: `${(i / 8) * 100}% 50%`,
-                }}
-              >
-                {ch}
-              </span>
+              <BlockLetterSVG ch={ch} i={i} uid="hero" />
             </motion.div>
           ))}
         </div>
       </section>
 
-      {/* Train — full-screen photo scene */}
-      <PhotoScene id="train" photo={gymImg} alt="Strength training equipment" sceneLabel="01 — Train">
-        <motion.div variants={staggerItem}>
-          <motion.h2
-            variants={staggerContainer}
-            className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-          >
-            <Mask>Carve the physique.</Mask>
-            <Mask>Week by week.</Mask>
-          </motion.h2>
-          <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-            Tell us your equipment, schedule, and experience. FitMentor builds the week around
-            what you actually have — and adapts when life gets in the way.
-          </motion.p>
-        </motion.div>
-        <motion.div variants={staggerContainer}>
-          <motion.ul variants={staggerContainer} className="divide-y divide-white/15 border-y border-white/15">
-            {[
-              ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
-              ["02", "Adapts to missed days", "Skip a session and the plan reshuffles instead of guilt-tripping."],
-              ["03", "Form-first cues", "Every move includes a setup note, tempo, and a simpler swap."],
-            ].map(([n, title, body]) => (
-              <motion.li variants={staggerItem} key={n} className="flex gap-5 py-4">
-                <span className="label-micro pt-1 text-orange">{n}</span>
-                <div>
-                  <p className="text-base font-semibold">{title}</p>
-                  <p className="mt-1 text-sm leading-relaxed text-white/70">{body}</p>
-                </div>
-              </motion.li>
-            ))}
-          </motion.ul>
-          <motion.div variants={staggerContainer} className="mt-4 grid grid-cols-2 gap-4">
-            {[
-              ["Session length", "35", "min", "Typical day"],
-              ["Equipment", "Minimal", "", "Dumbbells or bands"],
-            ].map(([label, value, unit, hint]) => (
-              <motion.div
-                variants={staggerItem}
-                key={label}
-                className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur"
-              >
-                <p className="label-micro text-white/60">{label}</p>
-                <p className="mt-3 text-3xl font-medium leading-none tabular-nums">
-                  {value}
-                  {unit ? <span className="ml-1 text-sm text-white/60">{unit}</span> : null}
-                </p>
-                <p className="mt-2 text-xs text-white/60">{hint}</p>
-              </motion.div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </PhotoScene>
-
-      {/* Fuel — full-screen photo scene */}
-      <PhotoScene id="fuel" photo={fuelImg} alt="A home-cooked meal spread" sceneLabel="02 — Fuel">
-        <motion.div variants={staggerItem}>
-          <motion.h2
-            variants={staggerContainer}
-            className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-          >
-            <Mask>Fuel the body</Mask>
-            <Mask>you're building.</Mask>
-          </motion.h2>
-          <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-            No imported superfoods. Meals are built from local staples, your budget, and your
-            protein target — with vegetarian and eggetarian options that still hit the number.
-          </motion.p>
-        </motion.div>
-        <motion.div variants={staggerContainer}>
-          <motion.div variants={staggerContainer} className="grid grid-cols-3 gap-3 sm:gap-4">
-            {[
-              ["148g", "Protein"],
-              ["2,100", "kcal"],
-              ["₹180", "per day"],
-            ].map(([value, label]) => (
-              <motion.div
-                variants={staggerItem}
-                key={label}
-                className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur"
-              >
-                <p className="text-2xl font-medium tabular-nums sm:text-3xl">{value}</p>
-                <p className="label-micro mt-2 text-white/60">{label}</p>
-              </motion.div>
-            ))}
-          </motion.div>
-          <motion.p variants={staggerItem} className="mt-3 text-[11px] text-white/60">
-            Example targets for a 70 kg beginner. Your plan is calculated from your body and goal.
-          </motion.p>
-          <motion.div variants={staggerItem} className="mt-6">
-            <PrimaryLink to={startTo} arrow="right" className="bg-white text-ink">
-              Build my meal plan
-            </PrimaryLink>
-          </motion.div>
-        </motion.div>
-      </PhotoScene>
-
-      {/* Coach — full-screen photo scene */}
-      <PhotoScene id="coach" photo={coachImg} alt="Athlete training with free weights" sceneLabel="03 — Coach">
-        <motion.div variants={staggerItem}>
-          <motion.h2
-            variants={staggerContainer}
-            className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-          >
-            <Mask>A coach that keeps</Mask>
-            <Mask>you transforming.</Mask>
-          </motion.h2>
-          <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-            The coach sees your profile, targets, and training history. Ask about a missed week, a
-            sore knee, or what to eat before a late shift.
-          </motion.p>
-          <motion.ul variants={staggerContainer} className="mt-7 space-y-3">
-            {[
-              "Injury-aware substitutions",
-              "Budget meals and local ingredients",
-              "In your language, your call",
-            ].map((item) => (
-              <motion.li variants={staggerItem} key={item} className="flex items-center gap-3 text-sm text-white/85">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange text-white">
-                  <Check className="h-3.5 w-3.5" />
-                </span>
-                {item}
-              </motion.li>
-            ))}
-          </motion.ul>
-          <motion.div variants={staggerItem} className="mt-8">
-            <Link
-              to={loggedIn ? "/coach" : "/signup"}
-              className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5"
+      {/* Sideways photo stage: vertical scroll drives panels sideways.
+          Reduced motion falls back to stacked full-screen sections. */}
+      {reduceMotion ? (
+        <>
+          {panels.map((panel) => (
+            <PhotoScene
+              key={panel.id}
+              id={panel.id}
+              photo={panel.photo}
+              alt={panel.alt}
+              sceneLabel={panel.label}
             >
-              Ask the coach
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-white transition-transform group-hover:translate-x-0.5">
-                <ArrowRight className="h-4 w-4" />
-              </span>
-            </Link>
-          </motion.div>
-        </motion.div>
-        <motion.div variants={staggerItem}>
-          <div className="rounded-3xl border border-white/15 bg-[#141A0B]/80 p-5 shadow-2xl backdrop-blur">
-            <p className="label-micro text-[#FF7AB0]">FitMentor coach</p>
-            <p className="mt-3 text-sm leading-relaxed text-white/90">
-              "I missed three days. Should I restart the week?"
-            </p>
-            <div className="my-4 h-px bg-white/10" />
-            <p className="text-sm leading-relaxed text-white/70">
-              No. Keep the rotation and drop the missed sessions. Your next push day is today —
-              start with the dumbbell press, leave two reps in reserve.
-            </p>
-            <div className="mt-4 flex items-center gap-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-orange" />
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">
-                Using your week 2 plan
+              {panel.content}
+            </PhotoScene>
+          ))}
+        </>
+      ) : (
+        <section
+          ref={stageRef}
+          aria-label="FitMentor scenes"
+          className="relative h-[500svh] bg-[#141A0B]"
+        >
+          <div className="sticky top-0 h-svh overflow-hidden">
+            <motion.div className="flex h-full w-[500vw]" style={{ x: trackX }}>
+              {panels.map((panel, i) => (
+                <div
+                  key={panel.id}
+                  id={panel.id}
+                  className="relative h-full w-screen shrink-0 overflow-hidden"
+                >
+                  <PanelPhoto
+                    src={panel.photo}
+                    alt={panel.alt}
+                    index={i}
+                    progress={smoothStage}
+                  />
+                  <div
+                    aria-hidden
+                    className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/38 to-[#141A0B]/30"
+                  />
+                  <div
+                    aria-hidden
+                    className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
+                  />
+                  <p className="absolute left-5 top-24 z-20 font-mono text-[10px] uppercase tracking-[0.22em] text-white/70 lg:left-8">
+                    {panel.label}
+                  </p>
+                  <div className="relative z-10 mx-auto flex h-full w-full max-w-7xl flex-col justify-end px-5 pb-[calc(max(25svh,140px)+64px)] pt-28 lg:px-8">
+                    <motion.div
+                      initial="hidden"
+                      animate={activeScene === i ? "show" : "hidden"}
+                      variants={staggerContainer}
+                      className="grid items-end gap-10 lg:grid-cols-2 lg:gap-16"
+                    >
+                      {panel.content}
+                    </motion.div>
+                  </div>
+                </div>
+              ))}
+            </motion.div>
+
+            {/* Progress hairline */}
+            <motion.div
+              aria-hidden
+              className="absolute left-0 top-0 z-30 h-[3px] w-full origin-left bg-orange"
+              style={{ scaleX: smoothStage }}
+            />
+
+            {/* Mono scene line above the fixed blocks */}
+            <div
+              className="absolute inset-x-0 z-30 flex items-center justify-between gap-4 px-5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/75 lg:px-8"
+              style={{ bottom: "calc(max(25svh, 140px) + 12px)" }}
+            >
+              <span>{panels[activeScene].label}</span>
+              <span className="hidden md:inline">Keep scrolling →</span>
+              <span>
+                {String(activeScene + 1).padStart(2, "0")} / 05
               </span>
             </div>
-          </div>
-        </motion.div>
-      </PhotoScene>
 
-      {/* Timetable — full-screen photo scene */}
-      <PhotoScene id="timetable" photo={communityImg} alt="A group training together" sceneLabel="04 — Timetable">
-        <motion.div variants={staggerItem}>
-          <motion.h2
-            variants={staggerContainer}
-            className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-          >
-            <Mask>This is what transformation</Mask>
-            <Mask>looks like, day to day.</Mask>
-          </motion.h2>
-          <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-            See your workout and meal plan on one timetable, with suggested times for each.
-          </motion.p>
-          <motion.div variants={staggerItem} className="mt-7">
-            <PrimaryLink to={loggedIn ? "/train" : "/signup"} arrow="right" className="bg-white text-ink">
-              {loggedIn ? "Open Train" : "Start free"}
-            </PrimaryLink>
-          </motion.div>
-        </motion.div>
-        <motion.div
-          variants={staggerItem}
-          className="overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl"
-        >
-          <img
-            src={trainImg}
-            alt="Athlete training with battle ropes"
-            loading="lazy"
-            decoding="async"
-            className="aspect-[3/1] w-full object-cover"
-          />
-          <div className="space-y-2 p-5">
-            <p className="text-sm font-medium text-ink/60">Sample timetable</p>
-            {[
-              ["08:00", "Breakfast", "bg-secondary"],
-              ["18:00", "Full-body strength", "bg-orange/15"],
-              ["20:00", "Dinner", "bg-secondary"],
-            ].map(([time, label, tone]) => (
-              <div key={time} className="flex items-center gap-4 text-sm">
-                <time dateTime={time} className="w-12 shrink-0 font-semibold tabular-nums text-ink/50">
-                  {time}
-                </time>
-                <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium shadow-sm ring-1 ring-black/5", tone)}>{label}</p>
-              </div>
-            ))}
+            {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
+            <div
+              aria-hidden
+              className="absolute inset-x-0 bottom-0 z-30 grid h-[25svh] min-h-[140px] grid-cols-9"
+            >
+              {"FITMENTOR".split("").map((ch, i) => (
+                <StageLetter key={i} ch={ch} i={i} progress={smoothStage} />
+              ))}
+            </div>
           </div>
-        </motion.div>
-      </PhotoScene>
-
-      {/* Progress — full-screen photo scene */}
-      <PhotoScene id="progress" photo={progressImg} alt="Runners on a track" sceneLabel="05 — Progress">
-        <motion.div variants={staggerItem}>
-          <motion.h2
-            variants={staggerContainer}
-            className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-          >
-            <Mask>Proof you're</Mask>
-            <Mask>becoming different.</Mask>
-          </motion.h2>
-          <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-            Water, steps, protein, workouts, streaks. One place, no spreadsheet. Build it, then
-            keep it — when life gets busy, your plan adapts so the progress you make doesn't
-            evaporate. Export a clean report when you want to show your progress to a trainer.
-          </motion.p>
-          <motion.div variants={staggerItem} className="mt-7">
-            <PrimaryLink to={startTo} arrow="right" className="bg-white text-ink">
-              Track my first week
-            </PrimaryLink>
-          </motion.div>
-        </motion.div>
-        <motion.div variants={staggerContainer}>
-          <motion.div
-            variants={staggerItem}
-            className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur"
-          >
-            <p className="label-micro text-white/60">Current streak</p>
-            <p className="mt-3 text-6xl font-semibold leading-none tabular-nums">
-              12<span className="ml-2 text-2xl font-medium text-white/60">days</span>
-            </p>
-            <p className="mt-2 text-sm text-white/70">Habit, not motivation</p>
-          </motion.div>
-          <motion.div variants={staggerItem} className="mt-4 flex flex-wrap gap-3">
-            <Pill tone="cream">
-              <Flame className="h-3 w-3 text-orange" /> Streaks
-            </Pill>
-            <Pill tone="cream">
-              <Dumbbell className="h-3 w-3 text-orange" /> Completions
-            </Pill>
-            <Pill tone="cream">
-              <Sparkles className="h-3 w-3 text-orange" /> AI insights
-            </Pill>
-          </motion.div>
-        </motion.div>
-      </PhotoScene>
+        </section>
+      )}
 
       {/* Pricing — soft light card on the continuous background; full paywall lives in the popup */}
       <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
