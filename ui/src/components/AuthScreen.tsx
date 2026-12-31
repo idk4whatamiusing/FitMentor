@@ -270,7 +270,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
           <div className="flex items-center gap-4">
             <Link
               to={isSignup ? "/signin" : "/signup"}
-              className="hidden text-xs font-medium text-muted-foreground transition-colors hover:text-foreground sm:block"
+              className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               {isSignup ? "I have an account" : "Create account"}
             </Link>

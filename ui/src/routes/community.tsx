@@ -1714,7 +1714,7 @@ function CommunityPage() {
         aria-pressed={post.myVote === 1}
         onClick={() => void vote(post.id, post.myVote === 1 ? 0 : 1)}
         className={cn(
-          "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+          "flex h-11 w-11 items-center justify-center rounded-full transition-colors sm:h-6 sm:w-6",
           post.myVote === 1
             ? "text-orange"
             : "text-muted-foreground hover:text-foreground",
@@ -1737,7 +1737,7 @@ function CommunityPage() {
         aria-pressed={post.myVote === -1}
         onClick={() => void vote(post.id, post.myVote === -1 ? 0 : -1)}
         className={cn(
-          "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+          "flex h-11 w-11 items-center justify-center rounded-full transition-colors sm:h-6 sm:w-6",
           post.myVote === -1
             ? "text-sky-400"
             : "text-muted-foreground hover:text-foreground",
@@ -1760,7 +1760,7 @@ function CommunityPage() {
   const renderCommentNode = (node: ThreadNode): React.ReactNode => {
     const collapsed = collapsedComments.has(node.id);
     return (
-      <div key={node.id} className={node.depth > 1 ? "ml-3 border-l border-border pl-3 sm:ml-4" : ""}>
+      <div key={node.id} className={node.depth > 1 ? "ml-1.5 border-l border-border pl-2 sm:ml-4 sm:pl-3" : ""}>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1798,7 +1798,7 @@ function CommunityPage() {
           ) : null}
         </div>
         {node.text ? (
-          <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">{node.text}</p>
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed">{node.text}</p>
         ) : null}
         {renderMedia(node)}
         <div className="mt-2 flex items-center gap-3">
@@ -1807,7 +1807,7 @@ function CommunityPage() {
             <button
               type="button"
               onClick={() => setReplyTo(replyTo === node.id ? null : node.id)}
-              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              className="flex min-h-11 items-center gap-1 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-0 sm:px-0"
             >
               <MessageCircle className="h-3.5 w-3.5" /> Reply
             </button>
@@ -1816,7 +1816,7 @@ function CommunityPage() {
             <button
               type="button"
               onClick={() => void deletePost(node.id)}
-              className="text-xs text-muted-foreground hover:text-destructive"
+              className="inline-flex min-h-11 items-center px-2 text-xs text-muted-foreground hover:text-destructive sm:min-h-0 sm:px-0"
             >
               Delete
             </button>
@@ -1829,7 +1829,7 @@ function CommunityPage() {
               placeholder="Write a reply…"
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
-              className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-xs outline-none focus:border-orange"
+              className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-4 text-base outline-none sm:text-xs focus:border-orange"
               onKeyDown={(e) => {
                 if (e.key === "Enter") void addReply(node.id, replyText);
               }}
@@ -2015,7 +2015,7 @@ function CommunityPage() {
                 {post.card ? <ShareCardView card={post.card} className="mt-4" /> : null}
 
                 {post.text ? (
-                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">
+                  <p className="mt-4 whitespace-pre-wrap break-words text-[15px] leading-relaxed">
                     {post.text}
                   </p>
                 ) : null}
@@ -2027,7 +2027,7 @@ function CommunityPage() {
                   {renderVoteBar(post)}
                   <button
                     onClick={() => void openThread(post.rootId || post.id)}
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-0 sm:px-0"
                   >
                     <MessageCircle className="h-4 w-4" />
                     {post.replyCount}
@@ -2036,7 +2036,7 @@ function CommunityPage() {
                     <button
                       onClick={() => reshare(post.id)}
                       disabled={resharing === post.id}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-0 sm:px-0"
                     >
                       {resharing === post.id ? (
                         <Loader className="h-4 w-4 animate-spin" />
@@ -2164,7 +2164,7 @@ function CommunityPage() {
                         setIsSearching(false);
                       }
                     }}
-                    className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                    className="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm placeholder:text-muted-foreground"
                   />
                 </div>
               </div>
@@ -2395,7 +2395,7 @@ function CommunityPage() {
                     setIsSearching(false);
                   }
                 }}
-                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                className="h-10 min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm placeholder:text-muted-foreground"
               />
             </div>
             <button
@@ -2528,7 +2528,7 @@ function CommunityPage() {
                         )
                       }
                       placeholder={`Option ${index + 1}`}
-                      className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-3.5 text-xs outline-none focus:border-orange"
+                      className="h-9 min-w-0 flex-1 rounded-full border border-border bg-card px-3.5 text-base outline-none sm:text-xs focus:border-orange"
                     />
                     {pollOptions.length > 2 ? (
                       <button
@@ -2757,7 +2757,7 @@ function CommunityPage() {
                             mine ? "bg-orange text-ink" : "bg-secondary text-foreground",
                           )}
                         >
-                          <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.text}</p>
+                          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{m.text}</p>
                           <p
                             className={cn(
                               "mt-1 text-right text-[10px] tabular-nums",
@@ -2790,7 +2790,7 @@ function CommunityPage() {
                     maxLength={1000}
                     placeholder="Message…"
                     aria-label="Message"
-                    className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-sm outline-none focus:border-orange"
+                    className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-base outline-none sm:text-sm focus:border-orange"
                   />
                   <button
                     type="submit"
@@ -3033,7 +3033,7 @@ function CommunityPage() {
                     onChange={(e) => setRulesDraft(e.target.value)}
                     rows={3}
                     maxLength={2000}
-                    className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-orange"
+                    className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-base outline-none sm:text-xs focus:border-orange"
                     placeholder={"Be kind\nNo spam"}
                   />
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -3044,7 +3044,7 @@ function CommunityPage() {
                     value={flairsDraft}
                     onChange={(e) => setFlairsDraft(e.target.value)}
                     maxLength={300}
-                    className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-xs outline-none focus:border-orange"
+                    className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-base outline-none sm:text-xs focus:border-orange"
                     placeholder="Form check, PR, Question"
                   />
                   <div className="flex gap-2">
@@ -3368,7 +3368,7 @@ function CommunityPage() {
                   onChange={(e) => setNewCommunityName(e.target.value)}
                   placeholder="Community name"
                   maxLength={60}
-                  className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-xs outline-none focus:border-orange"
+                  className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-base outline-none sm:text-xs focus:border-orange"
                 />
                 <input
                   type="text"
@@ -3376,7 +3376,7 @@ function CommunityPage() {
                   onChange={(e) => setNewCommunityDesc(e.target.value)}
                   placeholder="What is this community about? (optional)"
                   maxLength={240}
-                  className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-xs outline-none focus:border-orange"
+                  className="h-9 w-full rounded-full border border-border bg-background px-3.5 text-base outline-none sm:text-xs focus:border-orange"
                 />
                 <button
                   type="button"
@@ -3606,7 +3606,7 @@ function CommunityPage() {
                 </div>
                 {threadPost.card ? <ShareCardView card={threadPost.card} className="mt-4" /> : null}
                 {threadPost.text ? (
-                  <p className="mt-4 whitespace-pre-wrap text-[15px] leading-relaxed">{threadPost.text}</p>
+                  <p className="mt-4 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{threadPost.text}</p>
                 ) : null}
                 {renderMedia(threadPost)}
                 {renderPoll(threadPost)}
@@ -3619,7 +3619,7 @@ function CommunityPage() {
                     <button
                       onClick={() => void reshare(threadPost.id)}
                       disabled={resharing === threadPost.id}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-0 sm:px-0"
                     >
                       {resharing === threadPost.id ? (
                         <Loader className="h-4 w-4 animate-spin" />
@@ -3637,7 +3637,7 @@ function CommunityPage() {
                   placeholder="Join the conversation…"
                   value={rootReplyText}
                   onChange={(e) => setRootReplyText(e.target.value)}
-                  className="h-10 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-sm outline-none focus:border-orange"
+                  className="h-10 min-w-0 flex-1 rounded-full border border-border bg-background px-4 text-base outline-none sm:text-sm focus:border-orange"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void addReply(threadPost.id, rootReplyText);
                   }}

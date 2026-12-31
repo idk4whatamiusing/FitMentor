@@ -1061,7 +1061,7 @@ function Coach() {
                   <History className="h-3.5 w-3.5" /> Recents
                 </button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-80 p-0">
+              <SheetContent side="left" className="w-[85vw] max-w-80 p-0">
                 <SheetHeader className="border-b border-border px-5 py-4">
                   <SheetTitle className="flex items-center gap-2 text-base">
                     <History className="h-4 w-4" /> Recents
@@ -1088,7 +1088,7 @@ function Coach() {
             <div className="mt-4">{sessionList}</div>
           </aside>
 
-          <section className="flex min-h-[540px] flex-col overflow-hidden rounded-[2rem] border border-border bg-card">
+          <section className="flex min-h-[420px] flex-col overflow-hidden rounded-[2rem] border border-border bg-card max-lg:h-[calc(100dvh-15rem)] lg:min-h-[540px]">
             <div className="flex items-center justify-between border-b border-border px-5 py-4 sm:px-6">
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink">
@@ -1106,7 +1106,7 @@ function Coach() {
               </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-6 sm:px-6">
               {messages.length === 0 ? (
                 <div className="mx-auto max-w-lg">
                   <p className="text-2xl font-medium leading-snug tracking-[-0.02em] sm:text-3xl">
@@ -1136,11 +1136,11 @@ function Coach() {
                       className={m.role === "user" ? "flex justify-end" : "flex justify-start"}
                     >
                       {m.role === "assistant" ? (
-                        <div className="max-w-[92%] rounded-2xl rounded-bl-md bg-secondary px-4 py-3 sm:max-w-[85%]">
+                        <div className="min-w-0 max-w-[92%] rounded-2xl rounded-bl-md bg-secondary px-4 py-3 sm:max-w-[85%]">
                           <p className="label-micro mb-2 text-orange">Coach</p>
                           {m.content || !loading ? (
                             <>
-                              <div className="space-y-2 text-sm leading-relaxed [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:leading-relaxed [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5">
+                              <div className="space-y-2 text-sm leading-relaxed [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto [&_img]:max-w-full [&_a]:break-all [&_p]:leading-relaxed [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5">
                                 <ReactMarkdown>{m.content}</ReactMarkdown>
                               </div>
                               <div className="mt-1 flex justify-end">
@@ -1222,10 +1222,10 @@ function Coach() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder="Ask your coach…"
-                  className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                  className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm"
                 />
                 <label
-                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+                  className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground sm:h-9 sm:w-9"
                   aria-label="Attach image, audio or PDF"
                   title={attachLocked ? "Photo attachments are a Pro feature" : "Attach a photo, voice note or PDF"}
                   onClick={(event) => {
@@ -1262,7 +1262,7 @@ function Coach() {
                     void toggleRecording();
                   }}
                   disabled={loading}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
                     recording ? "bg-orange text-ink" : "text-muted-foreground hover:text-foreground"
                   }`}
                   aria-label={
@@ -1279,7 +1279,7 @@ function Coach() {
                 <button
                   type="submit"
                   disabled={loading || uploading || (!input.trim() && attachments.length === 0)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105 disabled:opacity-40"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105 disabled:opacity-40 sm:h-9 sm:w-9"
                   aria-label="Send message"
                 >
                   <ArrowUp className="h-4 w-4" />
@@ -1324,7 +1324,7 @@ function Coach() {
                           if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
                           setAttachments((prev) => prev.filter((_, i) => i !== index));
                         }}
-                        className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+                        className="shrink-0 rounded-full p-2.5 text-muted-foreground hover:text-foreground"
                       >
                         <X className="h-3 w-3" />
                       </button>

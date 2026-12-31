@@ -26,6 +26,7 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
+import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminCommunityRouteImport } from './routes/admin/community'
 import { Route as AdminFeaturesRouteImport } from './routes/admin/features'
 import { Route as AdminOverviewRouteImport } from './routes/admin/overview'
@@ -124,6 +125,11 @@ const WorkoutsRoute = WorkoutsRouteImport.update({
   path: '/workouts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminIndexRoute = AdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminCommunityRoute = AdminCommunityRouteImport.update({
   id: '/community',
   path: '/community',
@@ -214,11 +220,11 @@ export interface FileRoutesByFullPath {
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
+  '/admin/': typeof AdminIndexRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRouteWithChildren
   '/coach': typeof CoachRoute
   '/community': typeof CommunityRoute
   '/dashboard': typeof DashboardRoute
@@ -245,6 +251,7 @@ export interface FileRoutesByTo {
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
+  '/admin': typeof AdminIndexRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
 export interface FileRoutesById {
@@ -277,6 +284,7 @@ export interface FileRoutesById {
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
   '/exercise/$name': typeof ExerciseNameRoute
+  '/admin/': typeof AdminIndexRoute
   '/auth/google/callback': typeof AuthGoogleCallbackRoute
 }
 export interface FileRouteTypes {
@@ -310,11 +318,11 @@ export interface FileRouteTypes {
     | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
+    | '/admin/'
     | '/auth/google/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/admin'
     | '/coach'
     | '/community'
     | '/dashboard'
@@ -341,6 +349,7 @@ export interface FileRouteTypes {
     | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
+    | '/admin'
     | '/auth/google/callback'
   id:
     | '__root__'
@@ -372,6 +381,7 @@ export interface FileRouteTypes {
     | '/auth/second-factor'
     | '/auth/verify'
     | '/exercise/$name'
+    | '/admin/'
     | '/auth/google/callback'
   fileRoutesById: FileRoutesById
 }
@@ -521,6 +531,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkoutsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/': {
+      id: '/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/community': {
       id: '/admin/community'
       path: '/community'
@@ -616,6 +633,7 @@ interface AdminRouteChildren {
   AdminRevenueRoute: typeof AdminRevenueRoute
   AdminTrafficRoute: typeof AdminTrafficRoute
   AdminUsersRoute: typeof AdminUsersRoute
+  AdminIndexRoute: typeof AdminIndexRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
@@ -626,6 +644,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminRevenueRoute: AdminRevenueRoute,
   AdminTrafficRoute: AdminTrafficRoute,
   AdminUsersRoute: AdminUsersRoute,
+  AdminIndexRoute: AdminIndexRoute,
 }
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
