@@ -221,10 +221,17 @@ function Landing() {
     if (!el) return;
     const io = new IntersectionObserver(
       ([entry]) => {
-        setHeaderOnLight(entry.isIntersecting);
-        setTickerHidden(entry.isIntersecting);
+        // Hysteresis: hide only once the footer mostly covers the screen,
+        // show again only once it has clearly left — no flicker mid-slide.
+        if (entry.intersectionRatio >= 0.6) {
+          setHeaderOnLight(true);
+          setTickerHidden(true);
+        } else if (entry.intersectionRatio <= 0.05) {
+          setHeaderOnLight(false);
+          setTickerHidden(false);
+        }
       },
-      { threshold: 0.2 },
+      { threshold: [0.05, 0.6] },
     );
     io.observe(el);
     return () => io.disconnect();
