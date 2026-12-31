@@ -705,7 +705,7 @@ function Landing() {
               </div>
             </div>
           </div>
-          <div aria-hidden className="pointer-events-none mb-5 mt-12 select-none whitespace-nowrap text-center font-wordmark text-[clamp(2.75rem,9vw,8.5rem)] font-bold leading-none text-ink/[0.07]">
+          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
             FITMENTOR
           </div>
           <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
