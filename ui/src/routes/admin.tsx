@@ -404,7 +404,7 @@ function AdminPage() {
 
   if (unlocked === null) {
     return (
-      <MobileShell wide>
+      <MobileShell wide bare>
         <div className="flex min-h-[60vh] items-center justify-center">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader className="h-4 w-4 animate-spin text-orange" /> Checking admin session…
@@ -415,7 +415,7 @@ function AdminPage() {
   }
   if (!unlocked) {
     return (
-      <MobileShell wide>
+      <MobileShell wide bare>
         <div className="flex min-h-[70vh] items-center justify-center px-5">
           <form
             onSubmit={submitUnlock}
@@ -481,7 +481,7 @@ function AdminPage() {
   };
 
   return (
-    <MobileShell wide>
+    <MobileShell wide bare>
       <div className="mx-auto w-full max-w-6xl px-5 pb-10 pt-8 lg:px-8">
         <div className="flex flex-wrap items-center gap-3">
           <Link

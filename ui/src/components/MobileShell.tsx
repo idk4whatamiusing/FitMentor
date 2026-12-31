@@ -29,7 +29,16 @@ function daysAgo(days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-export function MobileShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
+export function MobileShell({
+  children,
+  wide,
+  bare = false,
+}: {
+  children: ReactNode;
+  wide?: boolean;
+  /** Console-style pages (admin): no app header/dock chrome or log sync. */
+  bare?: boolean;
+}) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const fetchRange = useServerFn(fetchLogRange);
@@ -51,7 +60,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
   );
 
   useEffect(() => {
-    if (logsHydrated) return;
+    if (bare || logsHydrated) return;
     logsHydrated = true;
     const local = allLogs();
     syncLogs({ data: { logs: local } })
@@ -63,6 +72,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
   }, [syncLogs, fetchRange, announceAwards]);
 
   useEffect(() => {
+    if (bare) return;
     const syncToday = () => {
       const log = ensureToday();
       if (!log.water && !log.sleep && !log.steps && !log.proteinG && !log.workoutDone) return;
@@ -76,6 +86,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
 
   return (
     <div className="relative min-h-screen bg-background text-foreground">
+      {bare ? null : (
       <header className="sticky top-[env(safe-area-inset-top,0px)] z-40 bg-background/80 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-6 px-5 lg:h-16 lg:px-8">
           <Wordmark href="/home" />
@@ -107,11 +118,19 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
 
         </div>
       </header>
+      )}
 
-      <main className={cn("mx-auto w-full", wide ? "max-w-7xl" : "max-w-6xl", "pb-28 md:pb-16")}>
+      <main
+        className={cn(
+          "mx-auto w-full",
+          wide ? "max-w-7xl" : "max-w-6xl",
+          bare ? "pb-16" : "pb-28 md:pb-16",
+        )}
+      >
         {children}
       </main>
 
+      {bare ? null : (
       <nav
         className="fixed inset-x-0 bottom-0 z-50 px-4 pb-[max(0.9rem,env(safe-area-inset-bottom))] md:hidden"
         aria-label="Primary"
@@ -153,6 +172,7 @@ export function MobileShell({ children, wide }: { children: ReactNode; wide?: bo
           })}
         </div>
       </nav>
+      )}
     </div>
   );
 }
