@@ -427,7 +427,7 @@ function Landing() {
       </section>
 
       {/* Coach */}
-      <section id="coach" className="coach-glow scroll-mt-20 border-t border-orange/15 text-ink dark:text-cream">
+      <section id="coach" className="fuel-glow scroll-mt-20 text-ink dark:bg-graphite dark:text-cream">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-2 lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp}>
             <SectionLabel index="04" className="text-ink/55 dark:text-cream/50">
@@ -488,7 +488,7 @@ function Landing() {
               alt="Athlete training with free weights"
               className="h-56 w-full rounded-[2rem] object-cover object-[center_30%] sm:h-64"
             />
-            <div className="-mt-10 ml-4 mr-4 rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-2xl ring-1 ring-orange/20 backdrop-blur-sm dark:border-white/12 dark:bg-[#26262A] dark:ring-white/10 sm:ml-8 sm:mr-0">
+            <div className="mt-5 w-full rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-xl ring-1 ring-orange/20 backdrop-blur-sm dark:border-white/12 dark:bg-[#26262A] dark:ring-white/10">
               <p className="label-micro text-burnt dark:text-orange">FitMentor coach</p>
               <p className="mt-3 text-sm leading-relaxed text-ink/85 dark:text-cream/85">
                 "I missed three days. Should I restart the week?"
