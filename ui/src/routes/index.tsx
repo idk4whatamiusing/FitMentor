@@ -99,63 +99,58 @@ function Mask({
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-/**
- * One giant block letter: an SVG glyph stretched to fill its cell edge to
- * edge, solid whitewash fill — the photo shows around the letterforms.
- */
-function BlockLetterSVG({ ch }: { ch: string }) {
+/** One solid white block letter, typeset at a uniform size. */
+function BlockLetter({ ch }: { ch: string }) {
   return (
-    <svg
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-      className="h-full w-full drop-shadow-[0_2px_14px_rgba(0,0,0,0.35)]"
-      aria-hidden="true"
+    <span
+      aria-hidden
+      className="flex h-full w-full items-center justify-center font-sans text-[clamp(64px,11vw,168px)] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)]"
     >
-      <text
-        x="50"
-        y="54"
-        textAnchor="middle"
-        dominantBaseline="central"
-        textLength="100"
-        lengthAdjust="spacingAndGlyphs"
-        fontSize="108"
-        fontWeight={900}
-        fontFamily="Onest, sans-serif"
-        fill="#FBFAF6"
-      >
-        {ch}
-      </text>
-    </svg>
+      {ch}
+    </span>
   );
 }
 
 /** Panel photo with sideways counter-drift inside its segment of the journey. */
-function PanelPhoto({
-  src,
-  alt,
-  index,
-  progress,
+/** Full-screen stack card: sticks at top; the next card covers it while it
+ *  scales down + dims — the deck-of-pages depth cue. */
+function StackCard({
+  id,
+  style,
+  children,
 }: {
-  src: string;
-  alt: string;
-  index: number;
-  progress: MotionValue<number>;
+  id: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
-  const x = useTransform(
-    progress,
-    [Math.max(0, (index - 1) / 6), Math.min(1, (index + 1) / 6)],
-    reduce ? [0, 0] : [36, -36],
-  );
+  const { scrollYProgress } = useScroll({
+    target: ref,
+    offset: ["start start", "end start"],
+  });
+  const scale = useTransform(scrollYProgress, [0, 1], [1, 0.96]);
+  const shade = useTransform(scrollYProgress, [0, 1], [0, 0.35]);
+  const backgroundColor = useTransform(shade, (v) => `rgba(0,0,0,${v})`);
   return (
-    <motion.img
-      src={src}
-      alt={alt}
-      loading={index === 0 ? "eager" : "lazy"}
-      decoding="async"
-      style={{ x, scale: 1.15 }}
-      className="absolute inset-0 h-full w-full object-cover will-change-transform"
-    />
+    <div
+      ref={ref}
+      id={id}
+      style={style}
+      className="sticky top-0 flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]"
+    >
+      <motion.div
+        style={reduce ? undefined : { scale }}
+        className="absolute inset-0 origin-center"
+      >
+        {children}
+      </motion.div>
+      <motion.div
+        aria-hidden
+        style={reduce ? undefined : { backgroundColor }}
+        className="pointer-events-none absolute inset-0"
+      />
+    </div>
   );
 }
 
@@ -207,135 +202,7 @@ function Landing() {
     mouseY.set((e.clientY - r.top) / r.height - 0.5);
   };
 
-  // Sideways stage: vertical scroll drives a horizontal track of 5 panels.
-  const stageRef = useRef<HTMLElement>(null);
-  const { scrollYProgress: stageProgress } = useScroll({
-    target: stageRef,
-    offset: ["start start", "end end"],
-  });
-  const smoothStage = useSpring(stageProgress, {
-    stiffness: 120,
-    damping: 30,
-    mass: 0.35,
-  });
-  // Sideways travel is user-paced scroll, so it always renders; reduced
-  // motion drops the spring/drift flourishes instead of the stage itself.
-  const stageDrive = reduceMotion ? stageProgress : smoothStage;
-  const trackX = useTransform(stageDrive, (v) =>
-    `${Math.max(-600, Math.min(0, v * -600))}vw`,
-  );
-  const [activeScene, setActiveScene] = useState(0);
-  useMotionValueEvent(stageDrive, "change", (v) => {
-    setActiveScene(Math.min(6, Math.max(0, Math.round(v * 6))));
-  });
-  const headerOnLight = false;
-  const scrollToScene = (idx: number) => {
-    const el = stageRef.current;
-    if (!el || reduceMotion) {
-      const ids = ["train", "fuel", "coach"];
-      document.getElementById(ids[idx - 1])?.scrollIntoView({ behavior: "smooth" });
-      return;
-    }
-    const stageTop = el.getBoundingClientRect().top + window.scrollY;
-    const top = stageTop + (idx / 6) * (el.offsetHeight - window.innerHeight);
-    if (lenisRef.current) lenisRef.current.scrollTo(top, { duration: 1.4 });
-    else window.scrollTo({ top, behavior: "smooth" });
-  };
-
-  useEffect(() => {
-    checkSession().then((s) => setLoggedIn(s.ok));
-    try {
-      const utm = new URLSearchParams(window.location.search).get("utm_source");
-      if (utm) localStorage.setItem("fitmentor.utmSource", utm.slice(0, 60));
-      if (!sessionStorage.getItem("fitmentor.landingCounted")) {
-        sessionStorage.setItem("fitmentor.landingCounted", "1");
-        void recordLandingVisit({ data: { source: utm ?? undefined } }).catch(() => undefined);
-      }
-    } catch {
-      // storage unavailable — attribution/analytics just stay blank
-    }
-    try {
-      const ua = navigator.userAgent;
-      const uaData = (navigator as any).userAgentData?.platform as string | undefined;
-      if (/android/i.test(ua) || uaData?.toLowerCase() === "android") {
-        setPlatform("android");
-      } else if (
-        /iphone|ipad|ipod/i.test(ua) ||
-        uaData?.toLowerCase() === "ios" ||
-        (uaData?.toLowerCase() === "macintel" && navigator.maxTouchPoints > 1)
-      ) {
-        setPlatform("ios");
-      }
-      setDlBarDismissed(sessionStorage.getItem("fitmentor.dlBarDismissed") === "1");
-    } catch {
-      // detection unavailable — desktop web experience
-    }
-  }, []);
-
-  // Polar returns here after payment (?checkout=success) — poll until the
-  // webhook lands, then reopen the popup showing the now-active plan.
-  const getSub = useServerFn(fetchSubscription);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("checkout") !== "success") return;
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${window.location.hash}`,
-    );
-    let attempts = 6;
-    const poll = () => {
-      getSub()
-        .then((json: any) => {
-          const srv = json?.data?.subscription;
-          if (srv?.tier && srv.tier !== "free") {
-            const now = new Date();
-            saveSubscription({
-              tier: srv.tier as PlanTier,
-              startDate: now.toISOString(),
-              expiryDate: srv.currentPeriodEnd || now.toISOString(),
-              paymentMethod: "polar",
-            });
-            toast.success(`${getPlanName(srv.tier as PlanTier)} plan activated`);
-            setPaywallTier(srv.tier as PlanTier);
-            setPaywallOpen(true);
-          } else if (attempts > 0) {
-            attempts -= 1;
-            setTimeout(poll, 2000);
-          } else {
-            toast.message(
-              "Payment received — refresh in a moment if your plan hasn't updated.",
-            );
-          }
-        })
-        .catch(() => {
-          if (attempts > 0) {
-            attempts -= 1;
-            setTimeout(poll, 2000);
-          }
-        });
-    };
-    poll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const lenis = new Lenis({ lerp: 0.08, smoothWheel: true });
-    lenisRef.current = lenis;
-    let raf = 0;
-    const loop = (time: number) => {
-      lenis.raf(time);
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => {
-      cancelAnimationFrame(raf);
-      lenis.destroy();
-      lenisRef.current = null;
-    };
-  }, []);
-
+  const headerOnLight = false; // all landing cards are photos; header stays white
   const startTo = loggedIn ? "/home" : "/signup";
 
   const trainContent = (
@@ -605,10 +472,9 @@ function Landing() {
               ["Fuel", 2],
               ["Coach", 3],
             ].map(([label, idx]) => (
-              <button
+              <a
                 key={label}
-                type="button"
-                onClick={() => scrollToScene(idx as number)}
+                href={`#${["train", "fuel", "coach"][idx as number]}`}
                 className={`label-micro transition-colors ${
                   headerOnLight
                     ? "text-ink/70 hover:text-ink"
@@ -616,7 +482,7 @@ function Landing() {
                 }`}
               >
                 {label}
-              </button>
+              </a>
             ))}
             <button
               type="button"
@@ -652,16 +518,9 @@ function Landing() {
 
       {/* Hero */}
 
-      {/* Sideways photo stage: vertical scroll drives panels sideways.
-          Reduced motion falls back to stacked full-screen sections. */}
-      <section
-          ref={stageRef}
-          aria-label="FitMentor scenes"
-          className="relative h-[700svh] bg-[#141A0B]"
-        >
-          <div className="sticky top-0 h-svh overflow-hidden">
-            <motion.div className="flex h-full w-[700vw]" style={{ x: trackX }}>
-      <section id="hero" ref={heroRef} onMouseMove={onHeroMouse} className="relative flex h-full w-screen shrink-0 flex-col justify-end overflow-hidden bg-slate-500 text-white">
+      {/* Card stack: each full-screen card sticks; the next covers it. */}
+      <div className="relative">
+      <section id="hero" ref={heroRef} onMouseMove={onHeroMouse} className="sticky top-0 flex h-svh flex-col justify-end overflow-hidden rounded-t-[2rem] bg-slate-500 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
         <motion.div
           className="absolute inset-0"
           style={reduceMotion ? undefined : { y: photoScrollY }}
@@ -693,7 +552,7 @@ function Landing() {
         </div>
         <motion.div
           initial="hidden"
-          animate={activeScene === 0 ? "show" : "hidden"}
+          animate="show"
           variants={staggerContainer}
           style={
             reduceMotion
@@ -765,16 +624,17 @@ function Landing() {
 
       </section>
               {panels.map((panel, i) => (
-                <div
+                <StackCard
                   key={panel.id}
                   id={panel.id}
-                  className="relative h-full w-screen shrink-0 overflow-hidden"
+                  style={{ top: `${i * 12}px` }}
                 >
-                  <PanelPhoto
+                  <img
                     src={panel.photo}
                     alt={panel.alt}
-                    index={i + 1}
-                    progress={stageDrive}
+                    loading="lazy"
+                    decoding="async"
+                    className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
                   />
                   <div
                     aria-hidden
@@ -787,23 +647,24 @@ function Landing() {
                   <div className="relative z-10 flex h-full w-full flex-col justify-start px-5 pt-28 lg:px-10">
                     <motion.div
                       initial="hidden"
-                      animate={activeScene === i + 1 ? "show" : "hidden"}
+                      animate="show"
                       variants={staggerContainer}
                       className="grid items-start gap-10 lg:grid-cols-2 lg:gap-16"
                     >
                       {panel.content}
                     </motion.div>
                   </div>
-                </div>
+                </StackCard>
               ))}
 
               {/* Pricing panel */}
-              <div id="pricing" className="relative h-full w-screen shrink-0 overflow-hidden bg-[#141A0B] text-white">
-                <PanelPhoto
+              <section id="pricing" className="sticky top-[60px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
+                <img
                   src={trainImg}
                   alt="Athlete training with battle ropes"
-                  index={6}
-                  progress={stageDrive}
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
                 />
                 <div
                   aria-hidden
@@ -812,18 +673,15 @@ function Landing() {
                 <div className="flex h-full flex-col items-center justify-start gap-8 overflow-y-auto px-5 pb-[calc(max(25svh,140px)+24px)] pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
-                    animate={activeScene === 6 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
+                    animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.6, ease: EASE }}
-                    className="relative w-full max-w-5xl shrink-0 overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-10 text-center shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-12"
+                    className="w-full max-w-5xl shrink-0 text-center"
                   >
-                    <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
-                    <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
-                    <div className="relative">
-                      <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
-                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-ink text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+                      <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
+                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
                         Simple plans from ₹99/month.
                       </h2>
-                      <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/65">
+                      <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70">
                         Start free. Upgrade when it sticks — cancel anytime.
                       </p>
                       <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -844,7 +702,6 @@ function Landing() {
                           View plans
                         </button>
                       </div>
-                    </div>
                   </motion.div>
 
                   <div className="mx-auto w-full max-w-5xl shrink-0 border-t border-white/20 pt-5 text-white/85">
@@ -860,19 +717,19 @@ function Landing() {
                           <p className="label-micro text-white/50">Product</p>
                           <ul className="mt-3 space-y-2 text-sm text-white/75">
                             <li>
-                              <button type="button" onClick={() => scrollToScene(1)} className="hover:text-white">
+                              <a href="#train" className="hover:text-white">
                                 Training
-                              </button>
+                              </a>
                             </li>
                             <li>
-                              <button type="button" onClick={() => scrollToScene(2)} className="hover:text-white">
+                              <a href="#fuel" className="hover:text-white">
                                 Nutrition
-                              </button>
+                              </a>
                             </li>
                             <li>
-                              <button type="button" onClick={() => scrollToScene(3)} className="hover:text-white">
+                              <a href="#coach" className="hover:text-white">
                                 Coach
-                              </button>
+                              </a>
                             </li>
                           </ul>
                         </div>
@@ -899,22 +756,20 @@ function Landing() {
                     </div>
                   </div>
                 </div>
-              </div>
-            </motion.div>
+              </section>
+      </div>
 
             {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
             <div
               aria-hidden
-              className="absolute inset-x-0 bottom-0 z-30 grid h-[25svh] min-h-[140px] grid-cols-9"
+              className="fixed inset-x-0 bottom-0 z-40 grid h-[clamp(88px,16svh,150px)] grid-cols-9"
             >
               {"FITMENTOR".split("").map((ch, i) => (
                 <div key={i} className="relative overflow-hidden">
-                  <BlockLetterSVG ch={ch} />
+                  <BlockLetter ch={ch} />
                 </div>
               ))}
             </div>
-          </div>
-      </section>
 
       {downloadUrl && !dlBarDismissed ? (
         <div className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 sm:bottom-5">
