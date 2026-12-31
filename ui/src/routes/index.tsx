@@ -126,6 +126,7 @@ function BlockLetterSVG({ ch, i, uid }: { ch: string; i: number; uid: string }) 
             width="900"
             height="100"
             preserveAspectRatio="xMidYMid slice"
+            style={{ filter: "brightness(0.82) contrast(1.08)" }}
           />
         </pattern>
       </defs>
@@ -163,7 +164,7 @@ function StageLetter({
     [0.3, 1],
   );
   return (
-    <div className="relative overflow-hidden border-r border-white/20 bg-[#0E1506]/95 shadow-[inset_0_0_44px_rgba(0,0,0,0.65)] last:border-r-0">
+    <div className="relative overflow-hidden border-r border-black/10 bg-[#FBFAF6]/95 shadow-[inset_0_0_44px_rgba(20,26,11,0.16)] last:border-r-0">
       <motion.div className="h-full w-full" style={{ opacity }}>
         <BlockLetterSVG ch={ch} i={i} uid="stage" />
       </motion.div>
@@ -183,10 +184,11 @@ function PanelPhoto({
   index: number;
   progress: MotionValue<number>;
 }) {
+  const reduce = useReducedMotion();
   const x = useTransform(
     progress,
     [Math.max(0, (index - 1) / 4), Math.min(1, (index + 1) / 4)],
-    [36, -36],
+    reduce ? [0, 0] : [36, -36],
   );
   return (
     <motion.img
@@ -197,75 +199,6 @@ function PanelPhoto({
       style={{ x, scale: 1.15 }}
       className="absolute inset-0 h-full w-full object-cover will-change-transform"
     />
-  );
-}
-
-/** Full-screen photo layer with a gentle scroll drift (ends cropped by scale). */
-function ScenePhoto({ src, alt }: { src: string; alt: string }) {
-  const ref = useRef<HTMLImageElement>(null);
-  const reduce = useReducedMotion();
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ["start end", "end start"],
-  });
-  const y = useTransform(scrollYProgress, [0, 1], [-34, 34]);
-  return (
-    <motion.img
-      ref={ref}
-      src={src}
-      alt={alt}
-      loading="lazy"
-      decoding="async"
-      style={reduce ? { scale: 1.12 } : { y, scale: 1.12 }}
-      className="absolute inset-0 h-full w-full object-cover will-change-transform"
-    />
-  );
-}
-
-/**
- * One full-screen slide: its photo, its scrim, its text + features — all of
- * it swaps together as the reader scrolls from one scene to the next.
- */
-function PhotoScene({
-  id,
-  photo,
-  alt,
-  sceneLabel,
-  children,
-}: {
-  id: string;
-  photo: string;
-  alt: string;
-  sceneLabel: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section
-      id={id}
-      className="relative flex min-h-svh scroll-mt-0 flex-col justify-end overflow-hidden bg-[#141A0B] text-white"
-    >
-      <ScenePhoto src={photo} alt={alt} />
-      <div
-        aria-hidden
-        className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/38 to-[#141A0B]/30"
-      />
-      <div
-        aria-hidden
-        className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
-      />
-      <p className="absolute left-5 top-24 z-20 font-mono text-[10px] uppercase tracking-[0.22em] text-white/70 lg:left-8">
-        {sceneLabel}
-      </p>
-      <div className="relative z-10 mx-auto w-full max-w-7xl px-5 pb-20 pt-44 lg:px-8 lg:pb-24">
-        <motion.div
-          {...revealProps}
-          variants={staggerContainer}
-          className="grid items-end gap-10 lg:grid-cols-2 lg:gap-16"
-        >
-          {children}
-        </motion.div>
-      </div>
-    </section>
   );
 }
 
@@ -328,11 +261,14 @@ function Landing() {
     damping: 30,
     mass: 0.35,
   });
-  const trackX = useTransform(smoothStage, (v) =>
+  // Sideways travel is user-paced scroll, so it always renders; reduced
+  // motion drops the spring/drift flourishes instead of the stage itself.
+  const stageDrive = reduceMotion ? stageProgress : smoothStage;
+  const trackX = useTransform(stageDrive, (v) =>
     `${Math.max(-400, Math.min(0, v * -400))}vw`,
   );
   const [activeScene, setActiveScene] = useState(0);
-  useMotionValueEvent(smoothStage, "change", (v) => {
+  useMotionValueEvent(stageDrive, "change", (v) => {
     setActiveScene(Math.min(4, Math.max(0, Math.round(v * 4))));
   });
   const scrollToScene = (idx: number) => {
@@ -871,7 +807,7 @@ function Landing() {
               initial={{ y: "100%" }}
               animate={{ y: "0%" }}
               transition={{ delay: 1 + i * 0.08, duration: 0.7, ease: EASE }}
-              className="relative overflow-hidden border-r border-white/20 bg-[#0E1506]/95 shadow-[inset_0_0_44px_rgba(0,0,0,0.65)] last:border-r-0"
+              className="relative overflow-hidden border-r border-black/10 bg-[#FBFAF6]/95 shadow-[inset_0_0_44px_rgba(20,26,11,0.16)] last:border-r-0"
             >
               <BlockLetterSVG ch={ch} i={i} uid="hero" />
             </motion.div>
@@ -881,22 +817,7 @@ function Landing() {
 
       {/* Sideways photo stage: vertical scroll drives panels sideways.
           Reduced motion falls back to stacked full-screen sections. */}
-      {reduceMotion ? (
-        <>
-          {panels.map((panel) => (
-            <PhotoScene
-              key={panel.id}
-              id={panel.id}
-              photo={panel.photo}
-              alt={panel.alt}
-              sceneLabel={panel.label}
-            >
-              {panel.content}
-            </PhotoScene>
-          ))}
-        </>
-      ) : (
-        <section
+      <section
           ref={stageRef}
           aria-label="FitMentor scenes"
           className="relative h-[500svh] bg-[#141A0B]"
@@ -913,7 +834,7 @@ function Landing() {
                     src={panel.photo}
                     alt={panel.alt}
                     index={i}
-                    progress={smoothStage}
+                    progress={stageDrive}
                   />
                   <div
                     aria-hidden
@@ -944,7 +865,7 @@ function Landing() {
             <motion.div
               aria-hidden
               className="absolute left-0 top-0 z-30 h-[3px] w-full origin-left bg-orange"
-              style={{ scaleX: smoothStage }}
+              style={{ scaleX: stageDrive }}
             />
 
             {/* Mono scene line above the fixed blocks */}
@@ -965,12 +886,11 @@ function Landing() {
               className="absolute inset-x-0 bottom-0 z-30 grid h-[25svh] min-h-[140px] grid-cols-9"
             >
               {"FITMENTOR".split("").map((ch, i) => (
-                <StageLetter key={i} ch={ch} i={i} progress={smoothStage} />
+                <StageLetter key={i} ch={ch} i={i} progress={stageDrive} />
               ))}
             </div>
           </div>
-        </section>
-      )}
+      </section>
 
       {/* Pricing — soft light card on the continuous background; full paywall lives in the popup */}
       <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
