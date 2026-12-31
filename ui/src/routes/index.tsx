@@ -427,16 +427,16 @@ function Landing() {
       </section>
 
       {/* Coach */}
-      <section id="coach" className="warm-dark scroll-mt-20 text-cream">
+      <section id="coach" className="coach-glow scroll-mt-20 border-t border-orange/15 text-ink dark:text-cream">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-2 lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp}>
-            <SectionLabel index="04" className="text-cream/45">
+            <SectionLabel index="04" className="text-ink/55 dark:text-cream/50">
               Coach
             </SectionLabel>
             <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
               A coach that keeps you transforming.
             </h2>
-            <p className="mt-6 max-w-md text-sm leading-relaxed text-cream/60">
+            <p className="mt-6 max-w-md text-sm leading-relaxed text-ink/70 dark:text-cream/65">
               The coach sees your profile, targets, and training history. Ask about a missed week, a
               sore knee, or what to eat before a late shift.
             </p>
@@ -446,7 +446,7 @@ function Landing() {
                 "Budget meals and local ingredients",
                 "In your language, your call",
               ].map((item) => (
-                <li key={item} className="flex items-center gap-3 text-sm text-cream/80">
+                <li key={item} className="flex items-center gap-3 text-sm text-ink/80 dark:text-cream/80">
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
                     <Check className="h-3.5 w-3.5" />
                   </span>
@@ -462,17 +462,17 @@ function Landing() {
               ].map(([value, label]) => (
                 <div
                   key={label}
-                  className="rounded-2xl bg-white/5 p-3.5 text-center ring-1 ring-white/10"
+                  className="rounded-2xl bg-white/60 p-3.5 text-center shadow-sm ring-1 ring-ink/5 dark:bg-white/5 dark:ring-white/10"
                 >
-                  <p className="text-sm font-semibold text-cream">{value}</p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-cream/50">{label}</p>
+                  <p className="text-sm font-semibold text-ink dark:text-cream">{value}</p>
+                  <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-ink/60 dark:text-cream/50">{label}</p>
                 </div>
               ))}
             </div>
             <div className="mt-9">
               <Link
                 to={loggedIn ? "/coach" : "/signup"}
-                className="group inline-flex items-center gap-3 rounded-full bg-cream py-2 pl-6 pr-2 text-sm font-semibold text-ink"
+                className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5 dark:bg-cream dark:text-ink"
               >
                 Ask the coach
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink transition-transform group-hover:translate-x-0.5">
@@ -488,19 +488,19 @@ function Landing() {
               alt="Athlete training with free weights"
               className="h-56 w-full rounded-[2rem] object-cover object-[center_30%] sm:h-64"
             />
-            <div className="-mt-10 ml-4 mr-4 rounded-3xl border border-white/12 bg-graphite p-5 shadow-2xl ring-1 ring-white/10 sm:ml-8 sm:mr-0">
-              <p className="label-micro text-orange">FitMentor coach</p>
-              <p className="mt-3 text-sm leading-relaxed text-cream/85">
+            <div className="-mt-10 ml-4 mr-4 rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-2xl ring-1 ring-orange/20 backdrop-blur-sm dark:border-white/12 dark:bg-[#26262A] dark:ring-white/10 sm:ml-8 sm:mr-0">
+              <p className="label-micro text-burnt dark:text-orange">FitMentor coach</p>
+              <p className="mt-3 text-sm leading-relaxed text-ink/85 dark:text-cream/85">
                 "I missed three days. Should I restart the week?"
               </p>
-              <div className="my-4 h-px bg-white/10" />
-              <p className="text-sm leading-relaxed text-cream/60">
+              <div className="my-4 h-px bg-ink/10 dark:bg-white/10" />
+              <p className="text-sm leading-relaxed text-ink/70 dark:text-cream/60">
                 No. Keep the rotation and drop the missed sessions. Your next push day is today —
                 start with the dumbbell press, leave two reps in reserve.
               </p>
               <div className="mt-4 flex items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-orange" />
-                <span className="text-[10px] uppercase tracking-[0.16em] text-cream/40">
+                <span className="text-[10px] uppercase tracking-[0.16em] text-ink/55 dark:text-cream/40">
                   Using your week 2 plan
                 </span>
               </div>
