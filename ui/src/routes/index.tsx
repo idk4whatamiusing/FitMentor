@@ -610,9 +610,11 @@ function Landing() {
         </div>
       </section>
 
-      {/* Pricing — centered block on the continuous background; full paywall lives in the popup */}
+      {/* Pricing — soft light card on the continuous background; full paywall lives in the popup */}
       <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
-        <div className="relative mx-auto max-w-3xl px-6 text-center text-ink sm:px-12">
+        <div className="relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] bg-white/70 px-6 py-16 text-center text-ink shadow-[0_30px_70px_-30px_rgba(185,52,0,0.35)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20">
+          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
           <div className="relative">
             <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
             <h2 className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
@@ -644,7 +646,7 @@ function Landing() {
       </section>
 
       {/* Footer */}
-      <footer className="overflow-hidden px-5 pb-8 pt-16 text-ink lg:px-8">
+      <footer className="overflow-hidden border-t border-ink/10 px-5 pb-8 pt-16 text-ink lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col justify-between gap-10 border-b border-ink/10 pb-10 sm:flex-row">
             <div>
@@ -703,7 +705,7 @@ function Landing() {
               </div>
             </div>
           </div>
-          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
+          <div aria-hidden className="pointer-events-none mb-5 mt-12 select-none whitespace-nowrap text-center font-wordmark text-[clamp(2.75rem,9vw,8.5rem)] font-bold leading-none text-ink/[0.07]">
             FITMENTOR
           </div>
           <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
