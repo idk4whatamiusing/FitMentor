@@ -313,10 +313,16 @@
   animation-play-state: paused;
 }
 
+.marquee-track {
+  will-change: transform;
+}
+
+/* The marquee strip is a deliberate brand element the owner wants moving —
+   exempt it from the global reduced-motion kill-switch above. */
 @media (prefers-reduced-motion: reduce) {
-  .animate-marquee {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
+  .marquee-track.animate-marquee {
+    animation-duration: 18s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 
