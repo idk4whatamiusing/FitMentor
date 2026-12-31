@@ -209,11 +209,22 @@ function Landing() {
     damping: 30,
     mass: 0.35,
   });
-  const stripX = useTransform(smoothPage, (v) => `${v * 100}vw`);
-  const [headerOnLight, setHeaderOnLight] = useState(false);
-  useMotionValueEvent(pageProgress, "change", (v) => {
-    setHeaderOnLight(v >= 0.92);
+  const stripX = useTransform(smoothPage, (v) => {
+    const total = v * 700; // vw of travel across the whole page
+    const wrapped = ((total % 100) + 100) % 100;
+    return `${wrapped}vw`;
   });
+  const [headerOnLight, setHeaderOnLight] = useState(false);
+  useEffect(() => {
+    const el = document.getElementById("footer");
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([entry]) => setHeaderOnLight(entry.isIntersecting),
+      { threshold: 0.35 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   const startTo = loggedIn ? "/home" : "/signup";
 
@@ -731,6 +742,18 @@ function Landing() {
                         <p className="mt-3 max-w-xs text-sm leading-relaxed text-ink/60">
                           Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
                         </p>
+                        <ul className="mt-4 space-y-1.5 text-xs font-semibold text-ink/70">
+                          <li>✓ Workouts that adapt to your equipment</li>
+                          <li>✓ Meals from your own kitchen</li>
+                          <li>✓ A coach that knows your plan</li>
+                          <li>✓ Free to start — no card needed</li>
+                        </ul>
+                        <Link
+                          to={startTo}
+                          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-xs font-semibold uppercase tracking-[0.1em] text-white transition-transform hover:-translate-y-0.5"
+                        >
+                          {loggedIn ? "Open app" : "Start free"} <ArrowRight className="h-4 w-4" />
+                        </Link>
                       </div>
                       <div className="flex gap-12">
                         <div>
@@ -770,15 +793,18 @@ function Landing() {
                         </div>
                       </div>
                     </div>
-                    <div
-                      aria-hidden
-                      className="pointer-events-none mt-8 select-none whitespace-nowrap text-left font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07]"
-                    >
-                      FITMENTOR
-                    </div>
-                    <div className="mt-5 flex flex-col justify-between gap-2 border-t border-ink/10 pt-3 text-[11px] text-ink/50 sm:flex-row">
-                      <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
-                      <p>Train · Fuel · Recover · Repeat</p>
+                  </div>
+                </div>
+                <div aria-hidden className="pointer-events-none select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07] lg:pl-8">
+                  FITMENTOR
+                </div>
+                <div className="mx-auto flex w-full max-w-5xl flex-col pb-[calc(clamp(76px,14svh,150px)+16px)] pt-2">
+                  <div className="border-t border-ink/10 pt-6">
+                    <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
+                      <div>
+                        <p className="text-[11px] text-ink/50">© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
+                      </div>
+                      <p className="text-[11px] text-ink/50">Train · Fuel · Recover · Repeat</p>
                     </div>
                   </div>
                 </div>
@@ -791,10 +817,10 @@ function Landing() {
               className="fixed inset-x-0 bottom-0 z-40 h-[clamp(76px,14svh,150px)] overflow-hidden"
             >
               <motion.div
-                className="flex h-full w-[300vw]"
+                className="flex h-full w-[400vw] -translate-x-[100vw]"
                 style={{ x: stripX }}
               >
-                {[0, 1, 2].map((tile) => (
+                {[-1, 0, 1, 2].map((tile) => (
                   <div key={tile} className="relative grid h-full w-screen shrink-0 grid-cols-9">
                     {"FITMENTOR".split("").map((ch, i) => (
                       <div key={i} className="relative overflow-hidden">
