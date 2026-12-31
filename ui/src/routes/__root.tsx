@@ -15,7 +15,7 @@ import { Toaster } from "../components/ui/sonner";
 import { loadThemeMode, resolveTheme, ensureSystemThemeListener } from "../utils/theme";
 import { isNative } from "../utils/platform";
 import { ensureSession } from "../services/native/oauth";
-import { checkSession, checkAdminSession } from "@/utils/oauth";
+import { checkSession } from "@/utils/oauth";
 import { isPublicPage } from "@/utils/app-paths";
 import { NativeApp, NativeAuthGate } from "../components/NativeApp";
 import { BroadcastBanner } from "../components/BroadcastBanner";
@@ -107,12 +107,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       isNative() ? ensureSession() : checkSession().then((session) => session.ok)
     ).catch(() => false);
     if (allowed) return undefined;
-    // Admin console also opens with a valid admin cookie/token alone.
-    if (location.pathname === "/admin") {
-      const adminOk = await checkAdminSession()
-        .then((r) => Boolean(r?.valid))
-        .catch(() => false);
-      if (adminOk) return undefined;
+    // Admin console gates itself (AdminPage shows the lock screen until a
+    // valid admin token exists; every data endpoint enforces it too), so
+    // admin paths must reach the page without an app user session.
+    if (
+      location.pathname === "/admin" ||
+      location.pathname.startsWith("/admin/")
+    ) {
+      return undefined;
     }
     throw notFound({ routeId: "__root__" });
   },
