@@ -269,6 +269,7 @@ function Coach() {
     };
   }, []);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [todayOpen, setTodayOpen] = useState(false);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [share, setShare] = useState<{ card: ShareCard; caption: string } | null>(null);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
@@ -1024,14 +1025,14 @@ function Coach() {
               e.stopPropagation();
               renameSession(s.id);
             }}
-            className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition hover:text-foreground group-hover:opacity-100"
+            className="shrink-0 rounded p-1 text-muted-foreground transition hover:text-foreground lg:opacity-0 lg:group-hover:opacity-100"
             title="Rename"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={(e) => removeSession(e, s.id)}
-            className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition hover:text-destructive group-hover:opacity-100"
+            className="shrink-0 rounded p-1 text-muted-foreground transition hover:text-destructive lg:opacity-0 lg:group-hover:opacity-100"
             title="Delete"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -1071,6 +1072,21 @@ function Coach() {
                   {sidebarInfo}
                   {sessionList}
                 </div>
+              </SheetContent>
+            </Sheet>
+            <Sheet open={todayOpen} onOpenChange={setTodayOpen}>
+              <SheetTrigger asChild>
+                <button className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground lg:hidden">
+                  <Flame className="h-3.5 w-3.5" /> Today
+                </button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[85vw] max-w-80 overflow-y-auto p-0">
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="flex items-center gap-2 text-base">
+                    <Flame className="h-4 w-4" /> Today
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 p-4">{sidebarInfo}</div>
               </SheetContent>
             </Sheet>
             <button

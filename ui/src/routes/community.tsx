@@ -16,6 +16,7 @@ import {
   Heart,
   Home,
   Loader,
+  Menu,
   MessageCircle,
   MoreHorizontal,
   Paperclip,
@@ -42,6 +43,7 @@ import { PageHeader } from "@/components/editorial";
 import { ShareCardView } from "@/components/ShareCard";
 import { Avatar } from "@/components/Avatar";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { cn } from "@/utils/cn";
 import type {
   CommentSort,
@@ -2053,36 +2055,8 @@ function CommunityPage() {
           </div>
   );
 
-  return (
-    <MobileShell wide>
-      <div className="mx-auto w-full max-w-[1400px] px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
-        <PageHeader
-          title="Community"
-          description="Share your workouts, meals, and milestones."
-          action={
-            <button
-              type="button"
-              onClick={() => {
-                setShowNotifications(!showNotifications);
-                if (!showNotifications) loadNotifications();
-              }}
-              className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-              aria-label="Notifications"
-              aria-expanded={showNotifications}
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange px-1 text-[9px] font-bold text-ink">
-                  {unreadCount > 9 ? "9+" : unreadCount}
-                </span>
-              ) : null}
-            </button>
-          }
-        />
-        <div className="mt-6 grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
-          <aside className="hidden lg:block">
-            <div className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col gap-4">
-              <div className="min-w-0 flex-1 space-y-4 overflow-y-auto pb-1 pr-1">
+  const leftRailBody = (
+    <>
               <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Your progress" title="View your progress" onClick={() => setProgressOpen(true)}>
                 <p className="label-micro text-muted-foreground">Your progress</p>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -2260,6 +2234,281 @@ function CommunityPage() {
                   <p className="mt-2 text-sm text-muted-foreground">No hashtags in recent posts yet.</p>
                 )}
               </section>
+    </>
+  );
+
+  const rightRailBody = (
+    <>
+            {topPost ? (
+              <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Top post this week" title="Open this post" onClick={() => topPost && void openThread(topPost.id)}>
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <Flame className="h-4 w-4 text-orange" /> Top post this week
+                </p>
+                <div className="mt-3 flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                    {(topPost.author[0] ?? "U").toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold">{topPost.author}</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      {new Date(topPost.timestamp).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </span>
+                  </span>
+                </div>
+                <p className="mt-2 line-clamp-3 text-sm leading-relaxed">
+                  {topPost.text || "Media post"}
+                </p>
+                <p className="mt-2 flex items-center gap-4 text-[11px] text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <ArrowUp className="h-3 w-3" /> {formatKarma(topPost.score)}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <MessageCircle className="h-3 w-3" /> {topPost.replyCount}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Repeat2 className="h-3 w-3" /> {topPost.reshareCount}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void openThread(topPost.id)}
+                  className="mt-3 w-full rounded-full bg-foreground py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-85"
+                >
+                  View post
+                </button>
+              </section>
+            ) : null}
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="What's happening today">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <TrendingUp className="h-4 w-4 text-orange" /> What's happening today
+              </p>
+              {trending.length > 0 ? (
+                <div className="mt-3 space-y-1">
+                  {trending.map((post) => (
+                    <button
+                      key={post.id}
+                      type="button"
+                      onClick={() => void openThread(post.id)}
+                      className="flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                        {(post.author[0] ?? "U").toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold">{post.author}</span>
+                        <span className="line-clamp-2 text-xs text-muted-foreground">
+                          {post.text || "Media post"}
+                        </span>
+                        <span className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
+                          <span className="flex items-center gap-1">
+                            <ArrowUp className="h-3 w-3" /> {formatKarma(post.score)}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <MessageCircle className="h-3 w-3" /> {post.replyCount}
+                          </span>
+                          <span>
+                            {new Date(post.timestamp).toLocaleDateString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                            })}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Nothing trending in the last 24 hours yet.
+                </p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Top communities">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Users className="h-4 w-4 text-orange" /> Top communities
+              </p>
+              {topCommunities.length > 0 ? (
+                <div className="mt-3 space-y-1">
+                  {topCommunities.map((c) => (
+                    <div key={c.id} className="flex items-center gap-2.5 px-2 py-2">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                        {(c.name[0] ?? "C").toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => void openCommunity(c.id)}
+                          className="block max-w-full truncate text-xs font-semibold hover:underline"
+                        >
+                          {c.name}
+                        </button>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {c.member_count} {c.member_count === 1 ? "member" : "members"} ·{" "}
+                          {c.week_post_count} posts this week
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); void toggleJoinCommunity(c.id); }}
+                        className={cn(
+                          "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors",
+                          c.joined_by_me
+                            ? "border border-border text-muted-foreground hover:text-foreground"
+                            : "bg-foreground text-background hover:opacity-85",
+                        )}
+                      >
+                        {c.joined_by_me ? "Joined" : "Join"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  No communities yet — create one from Explore.
+                </p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Streak leaderboard">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Flame className="h-4 w-4 text-orange" /> Streak leaderboard
+              </p>
+              <div className="mt-3 space-y-1">
+                {lbRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No streaks yet — log today's workout to get on the board.
+                  </p>
+                ) : (
+                  lbRows.slice(0, 5).map((row) => (
+                    <button
+                      key={row.user_id}
+                      type="button"
+                      onClick={() => openAuthor(row.user_id, row.name)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-secondary",
+                        row.is_me && "bg-orange/10",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-5 text-xs font-bold tabular-nums",
+                          row.rank <= 3 ? "text-orange" : "text-muted-foreground",
+                        )}
+                      >
+                        {row.rank}
+                      </span>
+                      <Avatar
+                        url={row.avatar_url ?? null}
+                        name={row.name}
+                        className="h-7 w-7"
+                        textClassName="text-[10px]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                        {row.name}
+                      </span>
+                      <span className="flex items-center gap-1 text-xs font-semibold tabular-nums">
+                        <Flame className="h-3.5 w-3.5 text-orange" />
+                        {row.streak}d
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+                <p className="text-[11px] text-muted-foreground">
+                  {lbMyRank ? (
+                    <>
+                      Your rank <span className="font-semibold text-foreground">#{lbMyRank}</span>
+                      {" · "}
+                      {lbMyStreak}d streak
+                    </>
+                  ) : (
+                    "Log today to join the board"
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLbDialogOpen(true);
+                    void loadLeaderboard();
+                  }}
+                  className="text-[11px] font-semibold text-orange hover:underline"
+                >
+                  View all
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Who to follow">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <UserPlus className="h-4 w-4 text-orange" /> Who to follow
+              </p>
+              {suggestedUsers.length > 0 ? (
+                <div className="mt-3 space-y-1">{suggestedUsers.slice(0, 4).map(renderAccountRow)}</div>
+              ) : (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  You're following everyone active, or no one's posted yet.
+                </p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Exercise cue of the day">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Dumbbell className="h-4 w-4 text-orange" /> Exercise cue of the day
+              </p>
+              <button
+                type="button"
+                onClick={() => setCueOpen(true)}
+                className="-mx-2 mt-1 block w-full rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
+              >
+                <p className="truncate text-sm font-semibold">{exerciseCue.name}</p>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                  <span className="font-medium text-foreground">Tip:</span> {exerciseCue.tips}
+                </p>
+                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">Watch:</span> {exerciseCue.mistakes}
+                </p>
+              </button>
+            </section>
+    </>
+  );
+
+  return (
+    <MobileShell wide>
+      <div className="mx-auto w-full max-w-[1400px] px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
+        <PageHeader
+          title="Community"
+          description="Share your workouts, meals, and milestones."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifications(!showNotifications);
+                if (!showNotifications) loadNotifications();
+              }}
+              className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+              aria-label="Notifications"
+              aria-expanded={showNotifications}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 ? (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange px-1 text-[9px] font-bold text-ink">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              ) : null}
+            </button>
+          }
+        />
+        <div className="mt-6 grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
+          <aside className="hidden lg:block">
+            <div className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col gap-4">
+              <div className="min-w-0 flex-1 space-y-4 overflow-y-auto pb-1 pr-1">
+              {leftRailBody}
               </div>
 
               <button
@@ -2376,6 +2625,39 @@ function CommunityPage() {
             </div>
             </DialogContent>
           </Dialog>
+
+          <div className="mb-2 flex gap-2 lg:hidden">
+            <Sheet>
+              <SheetTrigger asChild>
+                <button type="button" className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/30 hover:text-foreground">
+                  <Menu className="h-4 w-4" /> Menu
+                </button>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-[85vw] max-w-sm overflow-y-auto p-0">
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="flex items-center gap-2 text-base">
+                    <Menu className="h-4 w-4" /> Community
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 p-4">{leftRailBody}</div>
+              </SheetContent>
+            </Sheet>
+            <Sheet>
+              <SheetTrigger asChild>
+                <button type="button" className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/30 hover:text-foreground">
+                  <Compass className="h-4 w-4" /> Discover
+                </button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[85vw] max-w-sm overflow-y-auto p-0">
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="flex items-center gap-2 text-base">
+                    <Compass className="h-4 w-4" /> Discover
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 p-4">{rightRailBody}</div>
+              </SheetContent>
+            </Sheet>
+          </div>
 
           <div className="flex gap-2 lg:hidden">
             <div className="flex flex-1 items-center gap-2 rounded-full border border-border bg-background px-4">
@@ -3695,242 +3977,7 @@ function CommunityPage() {
 
         <aside className="hidden lg:block">
           <div className="sticky top-6 space-y-4">
-            {topPost ? (
-              <section className="cursor-pointer rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/30" aria-label="Top post this week" title="Open this post" onClick={() => topPost && void openThread(topPost.id)}>
-                <p className="flex items-center gap-2 text-sm font-semibold">
-                  <Flame className="h-4 w-4 text-orange" /> Top post this week
-                </p>
-                <div className="mt-3 flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                    {(topPost.author[0] ?? "U").toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold">{topPost.author}</span>
-                    <span className="block text-[11px] text-muted-foreground">
-                      {new Date(topPost.timestamp).toLocaleDateString("en-IN", {
-                        day: "numeric",
-                        month: "short",
-                      })}
-                    </span>
-                  </span>
-                </div>
-                <p className="mt-2 line-clamp-3 text-sm leading-relaxed">
-                  {topPost.text || "Media post"}
-                </p>
-                <p className="mt-2 flex items-center gap-4 text-[11px] text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <ArrowUp className="h-3 w-3" /> {formatKarma(topPost.score)}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <MessageCircle className="h-3 w-3" /> {topPost.replyCount}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Repeat2 className="h-3 w-3" /> {topPost.reshareCount}
-                  </span>
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void openThread(topPost.id)}
-                  className="mt-3 w-full rounded-full bg-foreground py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-85"
-                >
-                  View post
-                </button>
-              </section>
-            ) : null}
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="What's happening today">
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <TrendingUp className="h-4 w-4 text-orange" /> What's happening today
-              </p>
-              {trending.length > 0 ? (
-                <div className="mt-3 space-y-1">
-                  {trending.map((post) => (
-                    <button
-                      key={post.id}
-                      type="button"
-                      onClick={() => void openThread(post.id)}
-                      className="flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
-                    >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                        {(post.author[0] ?? "U").toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-semibold">{post.author}</span>
-                        <span className="line-clamp-2 text-xs text-muted-foreground">
-                          {post.text || "Media post"}
-                        </span>
-                        <span className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <ArrowUp className="h-3 w-3" /> {formatKarma(post.score)}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <MessageCircle className="h-3 w-3" /> {post.replyCount}
-                          </span>
-                          <span>
-                            {new Date(post.timestamp).toLocaleDateString("en-IN", {
-                              day: "numeric",
-                              month: "short",
-                            })}
-                          </span>
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Nothing trending in the last 24 hours yet.
-                </p>
-              )}
-            </section>
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Top communities">
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <Users className="h-4 w-4 text-orange" /> Top communities
-              </p>
-              {topCommunities.length > 0 ? (
-                <div className="mt-3 space-y-1">
-                  {topCommunities.map((c) => (
-                    <div key={c.id} className="flex items-center gap-2.5 px-2 py-2">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
-                        {(c.name[0] ?? "C").toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => void openCommunity(c.id)}
-                          className="block max-w-full truncate text-xs font-semibold hover:underline"
-                        >
-                          {c.name}
-                        </button>
-                        <span className="block text-[11px] text-muted-foreground">
-                          {c.member_count} {c.member_count === 1 ? "member" : "members"} ·{" "}
-                          {c.week_post_count} posts this week
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); void toggleJoinCommunity(c.id); }}
-                        className={cn(
-                          "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors",
-                          c.joined_by_me
-                            ? "border border-border text-muted-foreground hover:text-foreground"
-                            : "bg-foreground text-background hover:opacity-85",
-                        )}
-                      >
-                        {c.joined_by_me ? "Joined" : "Join"}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  No communities yet — create one from Explore.
-                </p>
-              )}
-            </section>
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Streak leaderboard">
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <Flame className="h-4 w-4 text-orange" /> Streak leaderboard
-              </p>
-              <div className="mt-3 space-y-1">
-                {lbRows.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No streaks yet — log today's workout to get on the board.
-                  </p>
-                ) : (
-                  lbRows.slice(0, 5).map((row) => (
-                    <button
-                      key={row.user_id}
-                      type="button"
-                      onClick={() => openAuthor(row.user_id, row.name)}
-                      className={cn(
-                        "flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-secondary",
-                        row.is_me && "bg-orange/10",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "w-5 text-xs font-bold tabular-nums",
-                          row.rank <= 3 ? "text-orange" : "text-muted-foreground",
-                        )}
-                      >
-                        {row.rank}
-                      </span>
-                      <Avatar
-                        url={row.avatar_url ?? null}
-                        name={row.name}
-                        className="h-7 w-7"
-                        textClassName="text-[10px]"
-                      />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                        {row.name}
-                      </span>
-                      <span className="flex items-center gap-1 text-xs font-semibold tabular-nums">
-                        <Flame className="h-3.5 w-3.5 text-orange" />
-                        {row.streak}d
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-              <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
-                <p className="text-[11px] text-muted-foreground">
-                  {lbMyRank ? (
-                    <>
-                      Your rank <span className="font-semibold text-foreground">#{lbMyRank}</span>
-                      {" · "}
-                      {lbMyStreak}d streak
-                    </>
-                  ) : (
-                    "Log today to join the board"
-                  )}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLbDialogOpen(true);
-                    void loadLeaderboard();
-                  }}
-                  className="text-[11px] font-semibold text-orange hover:underline"
-                >
-                  View all
-                </button>
-              </div>
-            </section>
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Who to follow">
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <UserPlus className="h-4 w-4 text-orange" /> Who to follow
-              </p>
-              {suggestedUsers.length > 0 ? (
-                <div className="mt-3 space-y-1">{suggestedUsers.slice(0, 4).map(renderAccountRow)}</div>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  You're following everyone active, or no one's posted yet.
-                </p>
-              )}
-            </section>
-
-            <section className="rounded-2xl border border-border bg-card p-4" aria-label="Exercise cue of the day">
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <Dumbbell className="h-4 w-4 text-orange" /> Exercise cue of the day
-              </p>
-              <button
-                type="button"
-                onClick={() => setCueOpen(true)}
-                className="-mx-2 mt-1 block w-full rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
-              >
-                <p className="truncate text-sm font-semibold">{exerciseCue.name}</p>
-                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                  <span className="font-medium text-foreground">Tip:</span> {exerciseCue.tips}
-                </p>
-                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">Watch:</span> {exerciseCue.mistakes}
-                </p>
-              </button>
-            </section>
+            {rightRailBody}
           </div>
         </aside>
         </div>
