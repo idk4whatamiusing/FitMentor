@@ -99,21 +99,6 @@ function Mask({
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-/** One solid white block letter, typeset at a uniform size. */
-function BlockLetter({ ch }: { ch: string }) {
-  return (
-    <span
-      aria-hidden
-      className="flex h-full w-full items-center justify-center font-sans text-[19vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] [-webkit-text-stroke:2px_#FBFAF6] sm:text-[clamp(90px,17vw,280px)]"
-    >
-      {ch}
-    </span>
-  );
-}
-
-/** Panel photo with sideways counter-drift inside its segment of the journey. */
-/** Full-screen stack card: sticks at top; the next card covers it while it
- *  scales down + dims — the deck-of-pages depth cue. */
 function StackCard({
   id,
   style,
@@ -202,20 +187,8 @@ function Landing() {
     mouseY.set((e.clientY - r.top) / r.height - 0.5);
   };
 
-  // FITMENTOR ticker: page scroll progress drives the strip rightward.
-  const { scrollYProgress: pageProgress } = useScroll();
-  const smoothPage = useSpring(pageProgress, {
-    stiffness: 120,
-    damping: 30,
-    mass: 0.35,
-  });
-  const stripX = useTransform(smoothPage, (v) => {
-    const total = v * 28; // gentle rightward creep across the whole page
-    const wrapped = ((total % 100) + 100) % 100;
-    return `${wrapped}vw`;
-  });
+
   const [headerOnLight, setHeaderOnLight] = useState(false);
-  const [tickerHidden, setTickerHidden] = useState(false);
   useEffect(() => {
     const el = document.getElementById("footer");
     if (!el) return;
@@ -225,10 +198,8 @@ function Landing() {
         // again once it drops below a third — no flicker mid-slide.
         if (entry.intersectionRatio >= 0.6) {
           setHeaderOnLight(true);
-          setTickerHidden(true);
         } else if (entry.intersectionRatio <= 0.35) {
           setHeaderOnLight(false);
-          setTickerHidden(false);
         }
       },
       { threshold: [0.35, 0.6] },
@@ -678,7 +649,7 @@ function Landing() {
                     aria-hidden
                     className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
                   />
-                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-[calc(clamp(110px,20svh,220px)+16px)] pt-24 sm:pt-28 lg:px-10 lg:pb-0">
+                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-10 lg:pb-0">
                     <motion.div
                       initial="hidden"
                       animate="show"
@@ -704,7 +675,7 @@ function Landing() {
                   aria-hidden
                   className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/88 via-[#141A0B]/82 to-[#141A0B]/92"
                 />
-                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(clamp(110px,20svh,220px)+24px)] pt-24 sm:pt-28 lg:px-8">
+                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -809,7 +780,7 @@ function Landing() {
                 <div aria-hidden className="pointer-events-none select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07] lg:pl-8">
                   FITMENTOR
                 </div>
-                <div className="mx-auto flex w-full max-w-5xl flex-col pb-[calc(clamp(110px,20svh,220px)+16px)] pt-2">
+                <div className="mx-auto flex w-full max-w-5xl flex-col pb-16 pt-2">
                   <div className="border-t border-ink/10 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
@@ -822,31 +793,9 @@ function Landing() {
               </section>
       </div>
 
-            {/* FITMENTOR ticker: scroll-synced rightward drift, seamless loop */}
-            <div
-              aria-hidden
-              className={`fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden transition-all duration-500 ${
-                tickerHidden ? "translate-y-full opacity-0" : "translate-y-0 opacity-100"
-              }`}
-            >
-              <motion.div
-                className="flex h-full w-[400vw] -translate-x-[100vw]"
-                style={{ x: stripX }}
-              >
-                {[-1, 0, 1, 2].map((tile) => (
-                  <div key={tile} className="relative grid h-full w-screen shrink-0 grid-cols-9">
-                    {"FITMENTOR".split("").map((ch, i) => (
-                      <div key={i} className="relative overflow-hidden">
-                        <BlockLetter ch={ch} />
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </motion.div>
-            </div>
 
       {downloadUrl && !dlBarDismissed ? (
-        <div className="fixed inset-x-3 bottom-[calc(clamp(110px,20svh,220px)+12px)] z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
+        <div className="fixed inset-x-3 bottom-5 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
