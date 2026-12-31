@@ -104,7 +104,7 @@ function BlockLetter({ ch }: { ch: string }) {
   return (
     <span
       aria-hidden
-      className="flex h-full w-full items-center justify-center font-sans text-[clamp(64px,11vw,168px)] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)]"
+      className="flex h-full w-full items-center justify-center font-sans text-[15vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] sm:text-[clamp(64px,11vw,168px)]"
     >
       {ch}
     </span>
@@ -210,7 +210,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
         >
           <Mask>Carve the physique.</Mask>
           <Mask>Week by week.</Mask>
@@ -220,7 +220,7 @@ function Landing() {
           what you actually have — and adapts when life gets in the way.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
+      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
         <motion.ul variants={staggerContainer} className="divide-y divide-white/15 border-y border-white/15">
           {[
             ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
@@ -260,7 +260,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
         >
           <Mask>Fuel the body</Mask>
           <Mask>you're building.</Mask>
@@ -270,7 +270,7 @@ function Landing() {
           protein target — with vegetarian and eggetarian options that still hit the number.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
+      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
         <motion.div variants={staggerContainer} className="grid grid-cols-3 gap-3 sm:gap-4">
           {[
             ["148g", "Protein"],
@@ -300,7 +300,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
         >
           <Mask>A coach that keeps</Mask>
           <Mask>you transforming.</Mask>
@@ -335,7 +335,7 @@ function Landing() {
           </Link>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerItem} className="w-full max-w-[560px] justify-self-end">
+      <motion.div variants={staggerItem} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
         <div className="rounded-3xl border border-white/15 bg-[#141A0B]/80 p-5 shadow-2xl backdrop-blur">
           <p className="label-micro text-[#FF7AB0]">FitMentor coach</p>
           <p className="mt-3 text-sm leading-relaxed text-white/90">
@@ -362,7 +362,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
         >
           <Mask>This is what transformation</Mask>
           <Mask>looks like, day to day.</Mask>
@@ -382,9 +382,9 @@ function Landing() {
           alt="Athlete training with battle ropes"
           loading="lazy"
           decoding="async"
-          className="aspect-[3/1] w-full object-cover"
+          className="aspect-[16/9] w-full object-cover sm:aspect-[3/1]"
         />
-        <div className="space-y-2 p-5">
+        <div className="space-y-2 p-4 sm:p-5">
           <p className="text-sm font-medium text-ink/60">Sample timetable</p>
           {[
             ["08:00", "Breakfast", "bg-secondary"],
@@ -408,7 +408,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
         >
           <Mask>Proof you're</Mask>
           <Mask>becoming different.</Mask>
@@ -424,7 +424,7 @@ function Landing() {
           </PrimaryLink>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
+      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
         <motion.div variants={staggerItem} className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur">
           <p className="label-micro text-white/60">Current streak</p>
           <p className="mt-3 text-6xl font-semibold leading-none tabular-nums">
@@ -559,7 +559,7 @@ function Landing() {
               ? undefined
               : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
           }
-          className="relative z-20 grid w-full flex-1 items-start gap-10 px-5 pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-10"
+          className="relative z-20 grid w-full flex-1 grid-cols-1 items-start gap-6 px-5 pt-24 sm:px-8 sm:pt-32 lg:grid-cols-2 lg:gap-16 lg:px-10"
         >
           {/* Headline — left */}
           <div>
@@ -575,7 +575,7 @@ function Landing() {
             >
               <motion.h1
                 variants={staggerContainer}
-                className="max-w-full text-balance text-white text-[clamp(2.9rem,6.5vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em]"
+                className="max-w-full text-balance text-white text-[clamp(2.4rem,11vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em] sm:text-[clamp(2.9rem,6.5vw,6.75rem)]"
               >
                 <Mask>Train like a god.</Mask>
                 <Mask innerClassName="bg-gradient-to-r from-[#D81B7A] to-[#FF7AB0] bg-clip-text text-transparent">
@@ -644,12 +644,12 @@ function Landing() {
                     aria-hidden
                     className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
                   />
-                  <div className="relative z-10 flex h-full w-full flex-col justify-start px-5 pt-28 lg:px-10">
+                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+16px)] pt-24 sm:pt-28 lg:px-10 lg:pb-0">
                     <motion.div
                       initial="hidden"
                       animate="show"
                       variants={staggerContainer}
-                      className="grid items-start gap-10 lg:grid-cols-2 lg:gap-16"
+                      className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-16"
                     >
                       {panel.content}
                     </motion.div>
@@ -670,7 +670,7 @@ function Landing() {
                   aria-hidden
                   className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/70 via-[#141A0B]/30 to-[#141A0B]/40"
                 />
-                <div className="flex h-full flex-col items-center justify-start gap-8 overflow-y-auto px-5 pb-[calc(max(25svh,140px)+24px)] pt-28 lg:px-8">
+                <div className="flex h-full flex-col items-center justify-start gap-6 overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+20px)] pt-24 sm:pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -678,7 +678,7 @@ function Landing() {
                     className="w-full max-w-5xl shrink-0 text-center"
                   >
                       <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
-                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl">
                         Simple plans from ₹99/month.
                       </h2>
                       <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70">
@@ -762,7 +762,7 @@ function Landing() {
             {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
             <div
               aria-hidden
-              className="fixed inset-x-0 bottom-0 z-40 grid h-[clamp(88px,16svh,150px)] grid-cols-9"
+              className="fixed inset-x-0 bottom-0 z-40 grid h-[clamp(76px,14svh,150px)] grid-cols-9"
             >
               {"FITMENTOR".split("").map((ch, i) => (
                 <div key={i} className="relative overflow-hidden">
@@ -772,7 +772,7 @@ function Landing() {
             </div>
 
       {downloadUrl && !dlBarDismissed ? (
-        <div className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 sm:bottom-5">
+        <div className="fixed inset-x-3 bottom-[calc(clamp(76px,14svh,150px)+12px)] z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
