@@ -144,7 +144,7 @@ function PanelPhoto({
   const reduce = useReducedMotion();
   const x = useTransform(
     progress,
-    [Math.max(0, (index - 1) / 7), Math.min(1, (index + 1) / 7)],
+    [Math.max(0, (index - 1) / 6), Math.min(1, (index + 1) / 6)],
     reduce ? [0, 0] : [36, -36],
   );
   return (
@@ -222,11 +222,11 @@ function Landing() {
   // motion drops the spring/drift flourishes instead of the stage itself.
   const stageDrive = reduceMotion ? stageProgress : smoothStage;
   const trackX = useTransform(stageDrive, (v) =>
-    `${Math.max(-700, Math.min(0, v * -700))}vw`,
+    `${Math.max(-600, Math.min(0, v * -600))}vw`,
   );
   const [activeScene, setActiveScene] = useState(0);
   useMotionValueEvent(stageDrive, "change", (v) => {
-    setActiveScene(Math.min(7, Math.max(0, Math.round(v * 7))));
+    setActiveScene(Math.min(6, Math.max(0, Math.round(v * 6))));
   });
   const headerOnLight = activeScene >= 6;
   const scrollToScene = (idx: number) => {
@@ -237,7 +237,7 @@ function Landing() {
       return;
     }
     const stageTop = el.getBoundingClientRect().top + window.scrollY;
-    const top = stageTop + (idx / 7) * (el.offsetHeight - window.innerHeight);
+    const top = stageTop + (idx / 6) * (el.offsetHeight - window.innerHeight);
     if (lenisRef.current) lenisRef.current.scrollTo(top, { duration: 1.4 });
     else window.scrollTo({ top, behavior: "smooth" });
   };
@@ -657,10 +657,10 @@ function Landing() {
       <section
           ref={stageRef}
           aria-label="FitMentor scenes"
-          className="relative h-[800svh] bg-[#141A0B]"
+          className="relative h-[700svh] bg-[#141A0B]"
         >
           <div className="sticky top-0 h-svh overflow-hidden">
-            <motion.div className="flex h-full w-[800vw]" style={{ x: trackX }}>
+            <motion.div className="flex h-full w-[700vw]" style={{ x: trackX }}>
       <section id="hero" ref={heroRef} onMouseMove={onHeroMouse} className="relative flex h-full w-screen shrink-0 flex-col justify-end overflow-hidden bg-slate-500 text-white">
         <motion.div
           className="absolute inset-0"
@@ -798,7 +798,7 @@ function Landing() {
               ))}
 
               {/* Pricing panel */}
-              <div id="pricing" className="relative h-full w-screen shrink-0 overflow-hidden bg-[#141A0B] text-ink">
+              <div id="pricing" className="relative h-full w-screen shrink-0 overflow-hidden bg-[#141A0B] text-white">
                 <PanelPhoto
                   src={trainImg}
                   alt="Athlete training with battle ropes"
@@ -809,7 +809,7 @@ function Landing() {
                   aria-hidden
                   className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/70 via-[#141A0B]/30 to-[#141A0B]/40"
                 />
-                <div className="flex h-full items-center justify-center px-5 pb-[calc(max(25svh,140px)+48px)] pt-24 lg:px-8">
+                <div className="flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(max(25svh,140px)+32px)] pt-24 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={activeScene === 6 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
@@ -846,9 +846,60 @@ function Landing() {
                       </div>
                     </div>
                   </motion.div>
+
+                  <div className="mx-auto w-full max-w-5xl border-t border-white/20 pt-6 text-white/85">
+                    <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
+                      <div>
+                        <Wordmark className="text-white" />
+                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/65">
+                          Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
+                        </p>
+                      </div>
+                      <div className="flex gap-12">
+                        <div>
+                          <p className="label-micro text-white/50">Product</p>
+                          <ul className="mt-3 space-y-2 text-sm text-white/75">
+                            <li>
+                              <button type="button" onClick={() => scrollToScene(1)} className="hover:text-white">
+                                Training
+                              </button>
+                            </li>
+                            <li>
+                              <button type="button" onClick={() => scrollToScene(2)} className="hover:text-white">
+                                Nutrition
+                              </button>
+                            </li>
+                            <li>
+                              <button type="button" onClick={() => scrollToScene(3)} className="hover:text-white">
+                                Coach
+                              </button>
+                            </li>
+                          </ul>
+                        </div>
+                        <div>
+                          <p className="label-micro text-white/50">Account</p>
+                          <ul className="mt-3 space-y-2 text-sm text-white/75">
+                            <li>
+                              <Link to={startTo} className="hover:text-white">
+                                {loggedIn ? "Dashboard" : "Create account"}
+                              </Link>
+                            </li>
+                            <li>
+                              <Link to="/signin" className="hover:text-white">
+                                Sign in
+                              </Link>
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-6 flex flex-col justify-between gap-2 border-t border-white/15 pt-4 text-[11px] text-white/55 sm:flex-row">
+                      <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
+                      <p>Train · Fuel · Recover · Repeat</p>
+                    </div>
+                  </div>
                 </div>
               </div>
-
             </motion.div>
 
             {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
