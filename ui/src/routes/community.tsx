@@ -2480,7 +2480,7 @@ function CommunityPage() {
 
   return (
     <MobileShell wide>
-      <div className="mx-auto w-full max-w-[1400px] px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
+      <div className="mx-auto w-full min-w-0 max-w-[1400px] overflow-x-clip px-5 pb-6 pt-8 lg:px-8 lg:pt-12">
         <PageHeader
           title="Community"
           description="Share your workouts, meals, and milestones."
@@ -2529,8 +2529,41 @@ function CommunityPage() {
             </div>
           </aside>
 
+          <div className="mb-3 grid grid-cols-2 gap-2 lg:hidden">
+            <Sheet>
+              <SheetTrigger asChild>
+                <button type="button" className="flex h-11 w-full min-w-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
+                  <Menu className="h-4 w-4" /> Menu
+                </button>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-[85vw] max-w-sm overflow-y-auto p-0">
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="flex items-center gap-2 text-base">
+                    <Menu className="h-4 w-4" /> Community
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 p-4">{leftRailBody}</div>
+              </SheetContent>
+            </Sheet>
+            <Sheet>
+              <SheetTrigger asChild>
+                <button type="button" className="flex h-11 w-full min-w-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
+                  <Compass className="h-4 w-4" /> Discover
+                </button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[85vw] max-w-sm overflow-y-auto p-0">
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="flex items-center gap-2 text-base">
+                    <Compass className="h-4 w-4" /> Discover
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 p-4">{rightRailBody}</div>
+              </SheetContent>
+            </Sheet>
+          </div>
+
           <section
-            className="rounded-[2rem] border border-border bg-card p-5 sm:p-6 lg:p-8"
+            className="min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-border bg-card p-5 sm:p-6 lg:p-8"
             aria-label="Community feed"
           >
           <Dialog
@@ -2625,39 +2658,6 @@ function CommunityPage() {
             </div>
             </DialogContent>
           </Dialog>
-
-          <div className="mb-2 flex gap-2 lg:hidden">
-            <Sheet>
-              <SheetTrigger asChild>
-                <button type="button" className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
-                  <Menu className="h-4 w-4" /> Menu
-                </button>
-              </SheetTrigger>
-              <SheetContent side="left" className="w-[85vw] max-w-sm overflow-y-auto p-0">
-                <SheetHeader className="border-b border-border px-5 py-4">
-                  <SheetTitle className="flex items-center gap-2 text-base">
-                    <Menu className="h-4 w-4" /> Community
-                  </SheetTitle>
-                </SheetHeader>
-                <div className="space-y-4 p-4">{leftRailBody}</div>
-              </SheetContent>
-            </Sheet>
-            <Sheet>
-              <SheetTrigger asChild>
-                <button type="button" className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
-                  <Compass className="h-4 w-4" /> Discover
-                </button>
-              </SheetTrigger>
-              <SheetContent side="right" className="w-[85vw] max-w-sm overflow-y-auto p-0">
-                <SheetHeader className="border-b border-border px-5 py-4">
-                  <SheetTitle className="flex items-center gap-2 text-base">
-                    <Compass className="h-4 w-4" /> Discover
-                  </SheetTitle>
-                </SheetHeader>
-                <div className="space-y-4 p-4">{rightRailBody}</div>
-              </SheetContent>
-            </Sheet>
-          </div>
 
           <div className="flex gap-2 lg:hidden">
             <div className="flex flex-1 items-center gap-2 rounded-full border border-border bg-background px-4">
