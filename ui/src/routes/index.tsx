@@ -104,7 +104,7 @@ function BlockLetter({ ch }: { ch: string }) {
   return (
     <span
       aria-hidden
-      className="flex h-full w-full items-center justify-center font-sans text-[15vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] sm:text-[clamp(64px,11vw,168px)]"
+      className="flex h-full w-full items-center justify-center font-sans text-[19vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] [-webkit-text-stroke:2px_#FBFAF6] sm:text-[clamp(90px,17vw,280px)]"
     >
       {ch}
     </span>
@@ -210,7 +210,7 @@ function Landing() {
     mass: 0.35,
   });
   const stripX = useTransform(smoothPage, (v) => {
-    const total = v * 700; // vw of travel across the whole page
+    const total = v * 28; // gentle rightward creep across the whole page
     const wrapped = ((total % 100) + 100) % 100;
     return `${wrapped}vw`;
   });
@@ -667,7 +667,7 @@ function Landing() {
                     aria-hidden
                     className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
                   />
-                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+16px)] pt-24 sm:pt-28 lg:px-10 lg:pb-0">
+                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-[calc(clamp(110px,20svh,220px)+16px)] pt-24 sm:pt-28 lg:px-10 lg:pb-0">
                     <motion.div
                       initial="hidden"
                       animate="show"
@@ -693,7 +693,7 @@ function Landing() {
                   aria-hidden
                   className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/88 via-[#141A0B]/82 to-[#141A0B]/92"
                 />
-                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+24px)] pt-24 sm:pt-28 lg:px-8">
+                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(clamp(110px,20svh,220px)+24px)] pt-24 sm:pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -734,7 +734,7 @@ function Landing() {
               </section>
 
               <section id="footer" className="landing-bg sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-ink shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
-                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-[calc(clamp(76px,14svh,150px)+20px)] pt-4">
+                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-[calc(clamp(110px,20svh,220px)+20px)] pt-4">
                   <div className="border-t border-ink/10 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
@@ -798,7 +798,7 @@ function Landing() {
                 <div aria-hidden className="pointer-events-none select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07] lg:pl-8">
                   FITMENTOR
                 </div>
-                <div className="mx-auto flex w-full max-w-5xl flex-col pb-[calc(clamp(76px,14svh,150px)+16px)] pt-2">
+                <div className="mx-auto flex w-full max-w-5xl flex-col pb-[calc(clamp(110px,20svh,220px)+16px)] pt-2">
                   <div className="border-t border-ink/10 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
@@ -814,7 +814,7 @@ function Landing() {
             {/* FITMENTOR ticker: scroll-synced rightward drift, seamless loop */}
             <div
               aria-hidden
-              className="fixed inset-x-0 bottom-0 z-40 h-[clamp(76px,14svh,150px)] overflow-hidden"
+              className="fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden"
             >
               <motion.div
                 className="flex h-full w-[400vw] -translate-x-[100vw]"
@@ -833,7 +833,7 @@ function Landing() {
             </div>
 
       {downloadUrl && !dlBarDismissed ? (
-        <div className="fixed inset-x-3 bottom-[calc(clamp(76px,14svh,150px)+12px)] z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
+        <div className="fixed inset-x-3 bottom-[calc(clamp(110px,20svh,220px)+12px)] z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
