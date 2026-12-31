@@ -228,6 +228,7 @@ function Landing() {
   useMotionValueEvent(stageDrive, "change", (v) => {
     setActiveScene(Math.min(7, Math.max(0, Math.round(v * 7))));
   });
+  const headerOnLight = activeScene >= 6;
   const scrollToScene = (idx: number) => {
     const el = stageRef.current;
     if (!el || reduceMotion) {
@@ -591,7 +592,11 @@ function Landing() {
     <MotionConfig reducedMotion="user">
     <div className="landing-bg relative min-h-screen text-ink [color-scheme:light]">
       <div aria-hidden className="grain-overlay" />
-      <header className="absolute inset-x-0 top-0 z-50 text-white">
+      <header
+        className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${
+          headerOnLight ? "text-ink" : "text-white"
+        }`}
+      >
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
           <Wordmark href="/" />
           <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
@@ -604,7 +609,11 @@ function Landing() {
                 key={label}
                 type="button"
                 onClick={() => scrollToScene(idx as number)}
-                className="label-micro text-white/85 transition-colors hover:text-white"
+                className={`label-micro transition-colors ${
+                  headerOnLight
+                    ? "text-ink/70 hover:text-ink"
+                    : "text-white/85 hover:text-white"
+                }`}
               >
                 {label}
               </button>
@@ -623,7 +632,11 @@ function Landing() {
           <div className="flex items-center gap-2">
             <Link
               to={startTo}
-              className="hidden min-h-11 items-center rounded-full border border-white/70 px-5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-ink sm:inline-flex"
+              className={`hidden min-h-11 items-center rounded-full border px-5 text-xs font-semibold transition-colors sm:inline-flex ${
+                  headerOnLight
+                    ? "border-ink/30 text-ink hover:bg-ink hover:text-cream"
+                    : "border-white/70 text-white hover:bg-white hover:text-ink"
+                }`}
             >
               {loggedIn ? "Open app" : "Start free"}
             </Link>
@@ -687,7 +700,7 @@ function Landing() {
               ? undefined
               : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
           }
-          className="relative z-20 grid w-full flex-1 items-end gap-10 px-5 pb-[calc(max(25svh,140px)+72px)] pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-10"
+          className="relative z-20 grid w-full flex-1 items-start gap-10 px-5 pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-10"
         >
           {/* Headline — left */}
           <div>
@@ -765,18 +778,18 @@ function Landing() {
                   />
                   <div
                     aria-hidden
-                    className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/38 to-[#141A0B]/30"
+                    className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/45 to-[#141A0B]/55"
                   />
                   <div
                     aria-hidden
                     className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
                   />
-                  <div className="relative z-10 flex h-full w-full flex-col justify-end px-5 pb-[calc(max(25svh,140px)+64px)] pt-28 lg:px-10">
+                  <div className="relative z-10 flex h-full w-full flex-col justify-start px-5 pt-28 lg:px-10">
                     <motion.div
                       initial="hidden"
                       animate={activeScene === i + 1 ? "show" : "hidden"}
                       variants={staggerContainer}
-                      className="grid items-end gap-10 lg:grid-cols-2 lg:gap-16"
+                      className="grid items-start gap-10 lg:grid-cols-2 lg:gap-16"
                     >
                       {panel.content}
                     </motion.div>
@@ -785,7 +798,17 @@ function Landing() {
               ))}
 
               {/* Pricing panel */}
-              <div id="pricing" className="landing-bg relative h-full w-screen shrink-0 overflow-hidden text-ink">
+              <div id="pricing" className="relative h-full w-screen shrink-0 overflow-hidden bg-[#141A0B] text-ink">
+                <PanelPhoto
+                  src={trainImg}
+                  alt="Athlete training with battle ropes"
+                  index={6}
+                  progress={stageDrive}
+                />
+                <div
+                  aria-hidden
+                  className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/70 via-[#141A0B]/30 to-[#141A0B]/40"
+                />
                 <div className="flex h-full items-center justify-center px-5 pb-[calc(max(25svh,140px)+48px)] pt-24 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
@@ -885,9 +908,6 @@ function Landing() {
                     </div>
                   </div>
                   <div>
-                    <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
-                      FITMENTOR
-                    </div>
                     <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
                       <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       <p>Train · Fuel · Recover · Repeat</p>
@@ -896,13 +916,6 @@ function Landing() {
                 </motion.div>
               </div>
             </motion.div>
-
-            {/* Progress hairline */}
-            <motion.div
-              aria-hidden
-              className="absolute left-0 top-0 z-30 h-[3px] w-full origin-left bg-orange"
-              style={{ scaleX: stageDrive }}
-            />
 
             {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
             <div
