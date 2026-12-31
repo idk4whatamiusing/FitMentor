@@ -1,10 +1,11 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Lenis from "lenis";
 import { motion } from "framer-motion";
 import { Apple, ArrowRight, Check, Dumbbell, Flame, Play, Sparkles, X } from "lucide-react";
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
+import { restoreSavedTheme } from "@/utils/theme";
 import { PaywallDialog } from "@/components/Paywall";
 import { fetchSubscription } from "@/services/sync";
 import { recordLandingVisit } from "@/services/api-proxy";
@@ -56,6 +57,9 @@ const fadeUp = {
 
 const MARQUEE = ["Carve", "Fuel", "Train", "Become", "Show up", "Stay sharp"];
 
+const useIsoLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function Landing() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [paywallOpen, setPaywallOpen] = useState(false);
@@ -65,6 +69,15 @@ function Landing() {
   const iosUrl = import.meta.env.VITE_IOS_DOWNLOAD_URL as string | undefined;
   const downloadUrl = platform === "android" ? androidUrl : platform === "ios" ? iosUrl : undefined;
   const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
+
+  // Landing is always light: drop any dark class on mount (before paint),
+  // restore the user's saved theme when leaving so the app is unaffected.
+  useIsoLayoutEffect(() => {
+    document.documentElement.classList.remove("dark");
+    return () => {
+      restoreSavedTheme();
+    };
+  }, []);
 
   useEffect(() => {
     checkSession().then((s) => setLoggedIn(s.ok));
@@ -161,7 +174,7 @@ function Landing() {
   const startTo = loggedIn ? "/home" : "/signup";
 
   return (
-    <div className="relative min-h-screen bg-background text-foreground">
+    <div className="relative min-h-screen bg-[#F7F3ED] text-ink [color-scheme:light]">
       <header className="absolute inset-x-0 top-0 z-50 text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
           <Wordmark href="/" />
@@ -220,6 +233,10 @@ function Landing() {
           aria-hidden="true"
         />
         <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent to-[#F7F3ED]"
+        />
+        <div
           className="pointer-events-none absolute inset-0 hidden lg:grid lg:grid-cols-3"
           aria-hidden="true"
         >
@@ -273,11 +290,11 @@ function Landing() {
       </section>
 
       {/* Marquee */}
-      <div className="overflow-hidden border-y border-white/10 bg-ink py-4 text-cream">
+      <div className="overflow-hidden py-4 text-ink">
         <div className="marquee-track flex w-max animate-marquee items-center gap-10 whitespace-nowrap pr-10">
           {[...MARQUEE, ...MARQUEE, ...MARQUEE, ...MARQUEE].map((word, i) => (
             <span key={i} className="flex items-center gap-10">
-              <span className="font-wordmark text-[11px] uppercase tracking-[0.24em] text-cream/80">
+              <span className="font-wordmark text-[11px] uppercase tracking-[0.24em] text-ink/70">
                 {word}
               </span>
               <span className="h-1.5 w-1.5 rounded-full bg-orange" aria-hidden />
@@ -379,11 +396,9 @@ function Landing() {
         </div>
       </section>
 
-      {/* Fuel */}
-      <section
-        id="fuel"
-        className="fuel-glow scroll-mt-20 text-ink dark:bg-graphite dark:text-cream"
-      >
+      {/* Fuel + Coach share ONE uninterrupted Fuel Glow block (no seam) */}
+      <div className="fuel-glow">
+        <section id="fuel" className="scroll-mt-20 text-ink">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp} className="order-2 lg:order-1">
             <MediaCard src={fuelImg} alt="A home-cooked meal spread" className="aspect-[4/3]">
@@ -392,13 +407,13 @@ function Landing() {
             </MediaCard>
           </motion.div>
           <motion.div {...fadeUp} className="order-1 lg:order-2">
-            <SectionLabel index="03" className="text-ink/50 dark:text-cream/50">
+            <SectionLabel index="03" className="text-ink/50">
               Fuel
             </SectionLabel>
             <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
               Fuel the body you're building.
             </h2>
-            <p className="mt-6 max-w-lg text-sm leading-relaxed text-ink/65 dark:text-cream/65">
+            <p className="mt-6 max-w-lg text-sm leading-relaxed text-ink/65">
               No imported superfoods. Meals are built from local staples, your budget, and your
               protein target — with vegetarian and eggetarian options that still hit the number.
             </p>
@@ -408,13 +423,13 @@ function Landing() {
                 ["2,100", "kcal"],
                 ["₹180", "per day"],
               ].map(([value, label]) => (
-                <div key={label} className="rounded-2xl bg-card/70 p-4 shadow-sm ring-1 ring-ink/5 dark:bg-white/5">
+                <div key={label} className="rounded-2xl bg-card/70 p-4 shadow-sm ring-1 ring-ink/5">
                   <p className="text-2xl font-medium tabular-nums sm:text-3xl">{value}</p>
-                  <p className="label-micro mt-2 text-ink/50 dark:text-cream/50">{label}</p>
+                  <p className="label-micro mt-2 text-ink/50">{label}</p>
                 </div>
               ))}
             </div>
-            <p className="mt-3 text-[11px] text-ink/45 dark:text-cream/45">
+            <p className="mt-3 text-[11px] text-ink/45">
               Example targets for a 70 kg beginner. Your plan is calculated from your body and goal.
             </p>
             <div className="mt-8">
@@ -427,16 +442,16 @@ function Landing() {
       </section>
 
       {/* Coach */}
-      <section id="coach" className="fuel-glow scroll-mt-20 text-ink dark:bg-graphite dark:text-cream">
+      <section id="coach" className="scroll-mt-20 text-ink">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-2 lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp}>
-            <SectionLabel index="04" className="text-ink/55 dark:text-cream/50">
+            <SectionLabel index="04" className="text-ink/55">
               Coach
             </SectionLabel>
             <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
               A coach that keeps you transforming.
             </h2>
-            <p className="mt-6 max-w-md text-sm leading-relaxed text-ink/70 dark:text-cream/65">
+            <p className="mt-6 max-w-md text-sm leading-relaxed text-ink/70">
               The coach sees your profile, targets, and training history. Ask about a missed week, a
               sore knee, or what to eat before a late shift.
             </p>
@@ -446,7 +461,7 @@ function Landing() {
                 "Budget meals and local ingredients",
                 "In your language, your call",
               ].map((item) => (
-                <li key={item} className="flex items-center gap-3 text-sm text-ink/80 dark:text-cream/80">
+                <li key={item} className="flex items-center gap-3 text-sm text-ink/80">
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
                     <Check className="h-3.5 w-3.5" />
                   </span>
@@ -462,17 +477,17 @@ function Landing() {
               ].map(([value, label]) => (
                 <div
                   key={label}
-                  className="rounded-2xl bg-white/60 p-3.5 text-center shadow-sm ring-1 ring-ink/5 dark:bg-white/5 dark:ring-white/10"
+                  className="rounded-2xl bg-white/60 p-3.5 text-center shadow-sm ring-1 ring-ink/5"
                 >
-                  <p className="text-sm font-semibold text-ink dark:text-cream">{value}</p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-ink/60 dark:text-cream/50">{label}</p>
+                  <p className="text-sm font-semibold text-ink">{value}</p>
+                  <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-ink/60">{label}</p>
                 </div>
               ))}
             </div>
             <div className="mt-9">
               <Link
                 to={loggedIn ? "/coach" : "/signup"}
-                className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5 dark:bg-cream dark:text-ink"
+                className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5"
               >
                 Ask the coach
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink transition-transform group-hover:translate-x-0.5">
@@ -488,19 +503,19 @@ function Landing() {
               alt="Athlete training with free weights"
               className="h-56 w-full rounded-[2rem] object-cover object-[center_30%] sm:h-64"
             />
-            <div className="mt-5 w-full rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-xl ring-1 ring-orange/20 backdrop-blur-sm dark:border-white/12 dark:bg-[#26262A] dark:ring-white/10">
-              <p className="label-micro text-burnt dark:text-orange">FitMentor coach</p>
-              <p className="mt-3 text-sm leading-relaxed text-ink/85 dark:text-cream/85">
+            <div className="mt-5 w-full rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-xl ring-1 ring-orange/20 backdrop-blur-sm">
+              <p className="label-micro text-burnt">FitMentor coach</p>
+              <p className="mt-3 text-sm leading-relaxed text-ink/85">
                 "I missed three days. Should I restart the week?"
               </p>
-              <div className="my-4 h-px bg-ink/10 dark:bg-white/10" />
-              <p className="text-sm leading-relaxed text-ink/70 dark:text-cream/60">
+              <div className="my-4 h-px bg-ink/10" />
+              <p className="text-sm leading-relaxed text-ink/70">
                 No. Keep the rotation and drop the missed sessions. Your next push day is today —
                 start with the dumbbell press, leave two reps in reserve.
               </p>
               <div className="mt-4 flex items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-orange" />
-                <span className="text-[10px] uppercase tracking-[0.16em] text-ink/55 dark:text-cream/40">
+                <span className="text-[10px] uppercase tracking-[0.16em] text-ink/55">
                   Using your week 2 plan
                 </span>
               </div>
@@ -508,6 +523,7 @@ function Landing() {
           </motion.div>
         </div>
       </section>
+      </div>
 
       {/* Progress */}
       <section className="mx-auto grid max-w-7xl items-center gap-8 px-5 py-16 lg:grid-cols-2 lg:px-8">
@@ -594,17 +610,15 @@ function Landing() {
         </div>
       </section>
 
-      {/* Pricing — dark premium panel; full paywall lives in the popup */}
+      {/* Pricing — centered block on the continuous background; full paywall lives in the popup */}
       <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
-        <div className="warm-dark relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] px-6 py-16 text-center text-cream shadow-2xl sm:px-12 lg:py-20">
-          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/25 blur-3xl" />
-          <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl" />
+        <div className="relative mx-auto max-w-3xl px-6 text-center text-ink sm:px-12">
           <div className="relative">
-            <SectionLabel className="justify-center text-cream/50">Plans</SectionLabel>
+            <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
             <h2 className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
               Simple plans from ₹99/month.
             </h2>
-            <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-cream/60">
+            <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/65">
               Start free. Upgrade when it sticks — cancel anytime.
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -620,7 +634,7 @@ function Landing() {
                   setPaywallTier("premium");
                   setPaywallOpen(true);
                 }}
-                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-cream/30 px-7 text-sm font-semibold text-cream transition-colors hover:bg-cream hover:text-ink"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-ink/25 px-7 text-sm font-semibold text-ink transition-colors hover:bg-ink hover:text-cream"
               >
                 View plans
               </button>
@@ -630,31 +644,31 @@ function Landing() {
       </section>
 
       {/* Footer */}
-      <footer className="warm-dark overflow-hidden px-5 pb-8 pt-16 text-cream lg:px-8">
+      <footer className="overflow-hidden px-5 pb-8 pt-16 text-ink lg:px-8">
         <div className="mx-auto max-w-7xl">
-          <div className="flex flex-col justify-between gap-10 border-b border-white/10 pb-10 sm:flex-row">
+          <div className="flex flex-col justify-between gap-10 border-b border-ink/10 pb-10 sm:flex-row">
             <div>
-              <Wordmark className="text-cream" />
-              <p className="mt-4 max-w-xs text-sm leading-relaxed text-cream/50">
+              <Wordmark className="text-ink" />
+              <p className="mt-4 max-w-xs text-sm leading-relaxed text-ink/60">
                 Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-10 sm:gap-16">
               <div>
-                <p className="label-micro text-cream/35">Product</p>
-                <ul className="mt-4 space-y-2 text-sm text-cream/70">
+                <p className="label-micro text-ink/50">Product</p>
+                <ul className="mt-4 space-y-2 text-sm text-ink/70">
                   <li>
-                    <a href="#train" className="hover:text-cream">
+                    <a href="#train" className="hover:text-ink">
                       Training
                     </a>
                   </li>
                   <li>
-                    <a href="#fuel" className="hover:text-cream">
+                    <a href="#fuel" className="hover:text-ink">
                       Nutrition
                     </a>
                   </li>
                   <li>
-                    <a href="#coach" className="hover:text-cream">
+                    <a href="#coach" className="hover:text-ink">
                       Coach
                     </a>
                   </li>
@@ -665,7 +679,7 @@ function Landing() {
                         setPaywallTier("premium");
                         setPaywallOpen(true);
                       }}
-                      className="hover:text-cream"
+                      className="hover:text-ink"
                     >
                       Pricing
                     </button>
@@ -673,15 +687,15 @@ function Landing() {
                 </ul>
               </div>
               <div>
-                <p className="label-micro text-cream/35">Account</p>
-                <ul className="mt-4 space-y-2 text-sm text-cream/70">
+                <p className="label-micro text-ink/50">Account</p>
+                <ul className="mt-4 space-y-2 text-sm text-ink/70">
                   <li>
-                    <Link to={startTo} className="hover:text-cream">
+                    <Link to={startTo} className="hover:text-ink">
                       {loggedIn ? "Dashboard" : "Create account"}
                     </Link>
                   </li>
                   <li>
-                    <Link to="/signin" className="hover:text-cream">
+                    <Link to="/signin" className="hover:text-ink">
                       Sign in
                     </Link>
                   </li>
@@ -689,10 +703,10 @@ function Landing() {
               </div>
             </div>
           </div>
-          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-cream/5">
+          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
             FITMENTOR
           </div>
-          <div className="flex flex-col justify-between gap-3 border-t border-white/10 pt-6 text-[11px] text-cream/35 sm:flex-row">
+          <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
             <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
             <p>Train · Fuel · Recover · Repeat</p>
           </div>
@@ -700,7 +714,7 @@ function Landing() {
       </footer>
 
       {downloadUrl && !dlBarDismissed ? (
-        <div className="warm-dark fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-white/10 py-2.5 pl-5 pr-2.5 text-cream shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5">
+        <div className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 sm:bottom-5">
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
@@ -720,7 +734,7 @@ function Landing() {
                 // storage unavailable
               }
             }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-cream/70 transition-colors hover:bg-white/10 hover:text-cream"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink/60 transition-colors hover:bg-ink/5 hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>

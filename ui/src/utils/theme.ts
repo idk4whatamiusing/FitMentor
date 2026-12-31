@@ -2,6 +2,7 @@ const KEY = "fitmentor.theme.v1";
 
 export type { Theme } from "@fitmentor/shared";
 import type { Theme } from "@fitmentor/shared";
+import { isNative } from "./platform";
 
 /** What the user picked: an explicit theme, or follow the OS appearance. */
 export type ThemeMode = Theme | "system";
@@ -20,13 +21,41 @@ export function resolveTheme(mode: ThemeMode = loadThemeMode()): Theme {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
+/**
+ * The marketing landing page is always light, whatever the saved/OS theme.
+ * Web only: in the native shell "/" redirects to sign-in before render, and
+ * forcing light there would strand the app in light mode after redirect.
+ */
+function isForcedLightLanding(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    !isNative() &&
+    window.location.pathname === "/"
+  );
+}
+
+/** Re-apply the user's saved/system theme, bypassing the landing guard.
+ *  Called when leaving the landing page so the app gets its real theme back. */
+export function restoreSavedTheme(): Theme {
+  const resolved = resolveTheme(loadThemeMode());
+  if (typeof document !== "undefined") {
+    document.documentElement.classList.toggle("dark", resolved === "dark");
+    window.dispatchEvent(
+      new CustomEvent("fitmentor:theme", {
+        detail: { mode: loadThemeMode(), resolved },
+      }),
+    );
+  }
+  return resolved;
+}
+
 /** Back-compat: the currently resolved theme. */
 export function loadTheme(): Theme {
   return resolveTheme();
 }
 
 export function applyTheme(mode: ThemeMode): Theme {
-  const resolved = resolveTheme(mode);
+  const resolved = isForcedLightLanding() ? "light" : resolveTheme(mode);
   if (typeof document !== "undefined") {
     document.documentElement.classList.toggle("dark", resolved === "dark");
     window.dispatchEvent(

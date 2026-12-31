@@ -339,10 +339,6 @@ html[data-platform="android"] * {
   backdrop-filter: none !important;
 }
 
-/* Warm dark surface (espresso gradient) — replaces flat black in light mode. */
-.warm-dark {
-  background-image: linear-gradient(160deg, #2b1e13 0%, #17100b 55%, #100a06 100%);
-}
 
 /* Warm ivory glow for the Fuel section. */
 .fuel-glow {

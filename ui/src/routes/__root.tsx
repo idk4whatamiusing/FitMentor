@@ -24,9 +24,13 @@ import appCss from "../styles.css?url";
 
 function initTheme() {
   if (typeof document !== "undefined") {
+    const forcedLight =
+      typeof window !== "undefined" &&
+      !isNative() &&
+      window.location.pathname === "/";
     document.documentElement.classList.toggle(
       "dark",
-      resolveTheme(loadThemeMode()) === "dark",
+      !forcedLight && resolveTheme(loadThemeMode()) === "dark",
     );
     ensureSystemThemeListener();
   }
