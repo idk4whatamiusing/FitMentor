@@ -101,35 +101,16 @@ const useIsoLayoutEffect =
 
 /**
  * One giant block letter: an SVG glyph stretched to fill its cell edge to
- * edge, filled with this block's slice of the hero photo (pattern offset).
+ * edge, solid whitewash fill — the photo shows around the letterforms.
  */
-function BlockLetterSVG({ ch, i, uid }: { ch: string; i: number; uid: string }) {
-  const pid = `${uid}-slice-${i}`;
+function BlockLetterSVG({ ch }: { ch: string }) {
   return (
     <svg
       viewBox="0 0 100 100"
       preserveAspectRatio="none"
-      className="h-full w-full"
+      className="h-full w-full drop-shadow-[0_2px_14px_rgba(0,0,0,0.35)]"
       aria-hidden="true"
     >
-      <defs>
-        <pattern
-          id={pid}
-          patternUnits="userSpaceOnUse"
-          width="900"
-          height="100"
-          x={-i * 100}
-          y="0"
-        >
-          <image
-            href={heroImg}
-            width="900"
-            height="100"
-            preserveAspectRatio="xMidYMid slice"
-            style={{ filter: "brightness(0.82) contrast(1.08)" }}
-          />
-        </pattern>
-      </defs>
       <text
         x="50"
         y="54"
@@ -140,35 +121,11 @@ function BlockLetterSVG({ ch, i, uid }: { ch: string; i: number; uid: string }) 
         fontSize="108"
         fontWeight={900}
         fontFamily="Onest, sans-serif"
-        fill={`url(#${pid})`}
+        fill="#FBFAF6"
       >
         {ch}
       </text>
     </svg>
-  );
-}
-
-/** Fixed stage letter: photo fill brightens as overall progress passes it. */
-function StageLetter({
-  ch,
-  i,
-  progress,
-}: {
-  ch: string;
-  i: number;
-  progress: MotionValue<number>;
-}) {
-  const opacity = useTransform(
-    progress,
-    [i / 9, Math.min(1, (i + 1) / 9)],
-    [0.3, 1],
-  );
-  return (
-    <div className="relative overflow-hidden border-r border-black/10 bg-[#FBFAF6]/95 shadow-[inset_0_0_44px_rgba(20,26,11,0.16)] last:border-r-0">
-      <motion.div className="h-full w-full" style={{ opacity }}>
-        <BlockLetterSVG ch={ch} i={i} uid="stage" />
-      </motion.div>
-    </div>
   );
 }
 
@@ -187,7 +144,7 @@ function PanelPhoto({
   const reduce = useReducedMotion();
   const x = useTransform(
     progress,
-    [Math.max(0, (index - 1) / 4), Math.min(1, (index + 1) / 4)],
+    [Math.max(0, (index - 1) / 7), Math.min(1, (index + 1) / 7)],
     reduce ? [0, 0] : [36, -36],
   );
   return (
@@ -265,21 +222,21 @@ function Landing() {
   // motion drops the spring/drift flourishes instead of the stage itself.
   const stageDrive = reduceMotion ? stageProgress : smoothStage;
   const trackX = useTransform(stageDrive, (v) =>
-    `${Math.max(-400, Math.min(0, v * -400))}vw`,
+    `${Math.max(-700, Math.min(0, v * -700))}vw`,
   );
   const [activeScene, setActiveScene] = useState(0);
   useMotionValueEvent(stageDrive, "change", (v) => {
-    setActiveScene(Math.min(4, Math.max(0, Math.round(v * 4))));
+    setActiveScene(Math.min(7, Math.max(0, Math.round(v * 7))));
   });
   const scrollToScene = (idx: number) => {
     const el = stageRef.current;
     if (!el || reduceMotion) {
       const ids = ["train", "fuel", "coach"];
-      document.getElementById(ids[idx])?.scrollIntoView({ behavior: "smooth" });
+      document.getElementById(ids[idx - 1])?.scrollIntoView({ behavior: "smooth" });
       return;
     }
     const stageTop = el.getBoundingClientRect().top + window.scrollY;
-    const top = stageTop + (idx / 4) * (el.offsetHeight - window.innerHeight);
+    const top = stageTop + (idx / 7) * (el.offsetHeight - window.innerHeight);
     if (lenisRef.current) lenisRef.current.scrollTo(top, { duration: 1.4 });
     else window.scrollTo({ top, behavior: "smooth" });
   };
@@ -630,6 +587,13 @@ function Landing() {
     { id: "progress", photo: progressImg, alt: "Runners on a track", label: "05 — Progress", content: progressContent },
   ];
 
+  const sceneLabels = [
+    "00 — Hero",
+    ...panels.map((panel) => panel.label),
+    "06 — Pricing",
+    "07 — Footer",
+  ];
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="landing-bg relative min-h-screen text-ink [color-scheme:light]">
@@ -639,9 +603,9 @@ function Landing() {
           <Wordmark href="/" />
           <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
             {[
-              ["Train", 0],
-              ["Fuel", 1],
-              ["Coach", 2],
+              ["Train", 1],
+              ["Fuel", 2],
+              ["Coach", 3],
             ].map(([label, idx]) => (
               <button
                 key={label}
@@ -681,7 +645,17 @@ function Landing() {
       </header>
 
       {/* Hero */}
-      <section ref={heroRef} onMouseMove={onHeroMouse} className="relative flex min-h-svh flex-col justify-end overflow-hidden bg-slate-500 text-white">
+
+      {/* Sideways photo stage: vertical scroll drives panels sideways.
+          Reduced motion falls back to stacked full-screen sections. */}
+      <section
+          ref={stageRef}
+          aria-label="FitMentor scenes"
+          className="relative h-[800svh] bg-[#141A0B]"
+        >
+          <div className="sticky top-0 h-svh overflow-hidden">
+            <motion.div className="flex h-full w-[800vw]" style={{ x: trackX }}>
+      <section id="hero" ref={heroRef} onMouseMove={onHeroMouse} className="relative flex h-full w-screen shrink-0 flex-col justify-end overflow-hidden bg-slate-500 text-white">
         <motion.div
           className="absolute inset-0"
           style={reduceMotion ? undefined : { y: photoScrollY }}
@@ -713,7 +687,7 @@ function Landing() {
         </div>
         <motion.div
           initial="hidden"
-          animate="show"
+          animate={activeScene === 0 ? "show" : "hidden"}
           variants={staggerContainer}
           style={
             reduceMotion
@@ -783,47 +757,7 @@ function Landing() {
           </motion.div>
         </motion.div>
 
-        {/* Tiny mono project details, just above the letter blocks */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.7, duration: 0.6 }}
-          className="absolute inset-x-0 z-20 flex items-center justify-between gap-4 px-5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.5)] lg:px-8"
-          style={{ bottom: "calc(max(25svh, 140px) + 12px)" }}
-        >
-          <span>FitMentor® — Transformation coaching system</span>
-          <span className="hidden md:inline">Est. 2026 · Train — Fuel — Coach — Become</span>
-          <span>Scroll ↓</span>
-        </motion.div>
-
-        {/* FITMENTOR letter blocks: photo cut through the glyphs */}
-        <div
-          aria-hidden
-          className="absolute inset-x-0 bottom-0 z-10 grid h-[25svh] min-h-[140px] grid-cols-9"
-        >
-          {"FITMENTOR".split("").map((ch, i) => (
-            <motion.div
-              key={i}
-              initial={{ y: "100%" }}
-              animate={{ y: "0%" }}
-              transition={{ delay: 1 + i * 0.08, duration: 0.7, ease: EASE }}
-              className="relative overflow-hidden border-r border-black/10 bg-[#FBFAF6]/95 shadow-[inset_0_0_44px_rgba(20,26,11,0.16)] last:border-r-0"
-            >
-              <BlockLetterSVG ch={ch} i={i} uid="hero" />
-            </motion.div>
-          ))}
-        </div>
       </section>
-
-      {/* Sideways photo stage: vertical scroll drives panels sideways.
-          Reduced motion falls back to stacked full-screen sections. */}
-      <section
-          ref={stageRef}
-          aria-label="FitMentor scenes"
-          className="relative h-[500svh] bg-[#141A0B]"
-        >
-          <div className="sticky top-0 h-svh overflow-hidden">
-            <motion.div className="flex h-full w-[500vw]" style={{ x: trackX }}>
               {panels.map((panel, i) => (
                 <div
                   key={panel.id}
@@ -833,7 +767,7 @@ function Landing() {
                   <PanelPhoto
                     src={panel.photo}
                     alt={panel.alt}
-                    index={i}
+                    index={i + 1}
                     progress={stageDrive}
                   />
                   <div
@@ -850,7 +784,7 @@ function Landing() {
                   <div className="relative z-10 mx-auto flex h-full w-full max-w-7xl flex-col justify-end px-5 pb-[calc(max(25svh,140px)+64px)] pt-28 lg:px-8">
                     <motion.div
                       initial="hidden"
-                      animate={activeScene === i ? "show" : "hidden"}
+                      animate={activeScene === i + 1 ? "show" : "hidden"}
                       variants={staggerContainer}
                       className="grid items-end gap-10 lg:grid-cols-2 lg:gap-16"
                     >
@@ -859,6 +793,124 @@ function Landing() {
                   </div>
                 </div>
               ))}
+
+              {/* Pricing panel */}
+              <div id="pricing" className="landing-bg relative h-full w-screen shrink-0 overflow-hidden text-ink">
+                <p className="absolute left-5 top-24 z-20 font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60 lg:left-8">
+                  06 — Pricing
+                </p>
+                <div className="flex h-full items-center justify-center px-5 pb-[calc(max(25svh,140px)+48px)] pt-24 lg:px-8">
+                  <motion.div
+                    initial={{ opacity: 0, y: 40 }}
+                    animate={activeScene === 6 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
+                    transition={{ duration: 0.6, ease: EASE }}
+                    className="relative w-full max-w-5xl overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-14 text-center shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20"
+                  >
+                    <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
+                    <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
+                    <div className="relative">
+                      <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
+                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+                        Simple plans from ₹99/month.
+                      </h2>
+                      <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/65">
+                        Start free. Upgrade when it sticks — cancel anytime.
+                      </p>
+                      <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                        <Link
+                          to={startTo}
+                          className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
+                        >
+                          Start free
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaywallTier("premium");
+                            setPaywallOpen(true);
+                          }}
+                          className="inline-flex min-h-12 items-center gap-2 rounded-full border border-ink/25 px-7 text-sm font-semibold text-ink transition-colors hover:bg-ink hover:text-cream"
+                        >
+                          View plans
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                </div>
+              </div>
+
+              {/* Footer panel */}
+              <div id="footer" className="landing-bg relative flex h-full w-screen shrink-0 flex-col overflow-hidden px-5 pt-24 text-ink lg:px-8">
+                <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60">
+                  07 — Footer
+                </p>
+                <motion.div
+                  initial={{ opacity: 0, y: 40 }}
+                  animate={activeScene === 7 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
+                  transition={{ duration: 0.6, ease: EASE }}
+                  className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between pb-[calc(max(25svh,140px)+20px)] pt-10"
+                >
+                  <div className="flex flex-col justify-between gap-10 border-b border-ink/10 pb-10 sm:flex-row">
+                    <div>
+                      <Wordmark className="text-ink" />
+                      <p className="mt-4 max-w-xs text-sm leading-relaxed text-ink/60">
+                        Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-10 sm:gap-16">
+                      <div>
+                        <p className="label-micro text-ink/50">Product</p>
+                        <ul className="mt-4 space-y-2 text-sm text-ink/70">
+                          <li>
+                            <button type="button" onClick={() => scrollToScene(1)} className="hover:text-ink">
+                              Training
+                            </button>
+                          </li>
+                          <li>
+                            <button type="button" onClick={() => scrollToScene(2)} className="hover:text-ink">
+                              Nutrition
+                            </button>
+                          </li>
+                          <li>
+                            <button type="button" onClick={() => scrollToScene(3)} className="hover:text-ink">
+                              Coach
+                            </button>
+                          </li>
+                          <li>
+                            <button type="button" onClick={() => scrollToScene(6)} className="hover:text-ink">
+                              Pricing
+                            </button>
+                          </li>
+                        </ul>
+                      </div>
+                      <div>
+                        <p className="label-micro text-ink/50">Account</p>
+                        <ul className="mt-4 space-y-2 text-sm text-ink/70">
+                          <li>
+                            <Link to={startTo} className="hover:text-ink">
+                              {loggedIn ? "Dashboard" : "Create account"}
+                            </Link>
+                          </li>
+                          <li>
+                            <Link to="/signin" className="hover:text-ink">
+                              Sign in
+                            </Link>
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
+                      FITMENTOR
+                    </div>
+                    <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
+                      <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
+                      <p>Train · Fuel · Recover · Repeat</p>
+                    </div>
+                  </div>
+                </motion.div>
+              </div>
             </motion.div>
 
             {/* Progress hairline */}
@@ -873,10 +925,10 @@ function Landing() {
               className="absolute inset-x-0 z-30 flex items-center justify-between gap-4 px-5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/75 lg:px-8"
               style={{ bottom: "calc(max(25svh, 140px) + 12px)" }}
             >
-              <span>{panels[activeScene].label}</span>
-              <span className="hidden md:inline">Keep scrolling →</span>
+              <span>{sceneLabels[activeScene]}</span>
+              {activeScene === 0 ? (<span className="hidden md:inline">Keep scrolling →</span>) : null}
               <span>
-                {String(activeScene + 1).padStart(2, "0")} / 05
+                {String(activeScene + 1).padStart(2, "0")} / 08
               </span>
             </div>
 
@@ -886,128 +938,13 @@ function Landing() {
               className="absolute inset-x-0 bottom-0 z-30 grid h-[25svh] min-h-[140px] grid-cols-9"
             >
               {"FITMENTOR".split("").map((ch, i) => (
-                <StageLetter key={i} ch={ch} i={i} progress={stageDrive} />
+                <div key={i} className="relative overflow-hidden">
+                  <BlockLetterSVG ch={ch} />
+                </div>
               ))}
             </div>
           </div>
       </section>
-
-      {/* Pricing — soft light card on the continuous background; full paywall lives in the popup */}
-      <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
-        <div className="relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-16 text-center text-ink shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20">
-          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
-          <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
-          <motion.div {...revealProps} variants={staggerContainer} className="relative">
-            <motion.div variants={staggerItem}>
-              <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
-            </motion.div>
-            <motion.h2
-              variants={staggerContainer}
-              className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
-            >
-              <Mask>Simple plans from</Mask>
-              <Mask>₹99/month.</Mask>
-            </motion.h2>
-            <motion.p
-              variants={staggerItem}
-              className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/65"
-            >
-              Start free. Upgrade when it sticks — cancel anytime.
-            </motion.p>
-            <motion.div
-              variants={staggerItem}
-              className="mt-8 flex flex-wrap items-center justify-center gap-3"
-            >
-              <Link
-                to={startTo}
-                className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
-              >
-                Start free
-              </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaywallTier("premium");
-                  setPaywallOpen(true);
-                }}
-                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-ink/25 px-7 text-sm font-semibold text-ink transition-colors hover:bg-ink hover:text-cream"
-              >
-                View plans
-              </button>
-            </motion.div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="overflow-hidden border-t border-ink/10 px-5 pb-8 pt-16 text-ink lg:px-8">
-        <div className="mx-auto max-w-7xl">
-          <div className="flex flex-col justify-between gap-10 border-b border-ink/10 pb-10 sm:flex-row">
-            <div>
-              <Wordmark className="text-ink" />
-              <p className="mt-4 max-w-xs text-sm leading-relaxed text-ink/60">
-                Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-10 sm:gap-16">
-              <div>
-                <p className="label-micro text-ink/50">Product</p>
-                <ul className="mt-4 space-y-2 text-sm text-ink/70">
-                  <li>
-                    <a href="#train" className="hover:text-ink">
-                      Training
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#fuel" className="hover:text-ink">
-                      Nutrition
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#coach" className="hover:text-ink">
-                      Coach
-                    </a>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaywallTier("premium");
-                        setPaywallOpen(true);
-                      }}
-                      className="hover:text-ink"
-                    >
-                      Pricing
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <div>
-                <p className="label-micro text-ink/50">Account</p>
-                <ul className="mt-4 space-y-2 text-sm text-ink/70">
-                  <li>
-                    <Link to={startTo} className="hover:text-ink">
-                      {loggedIn ? "Dashboard" : "Create account"}
-                    </Link>
-                  </li>
-                  <li>
-                    <Link to="/signin" className="hover:text-ink">
-                      Sign in
-                    </Link>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-ink/5">
-            FITMENTOR
-          </div>
-          <div className="flex flex-col justify-between gap-3 border-t border-ink/10 pt-6 text-[11px] text-ink/50 sm:flex-row">
-            <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
-            <p>Train · Fuel · Recover · Repeat</p>
-          </div>
-        </div>
-      </footer>
 
       {downloadUrl && !dlBarDismissed ? (
         <div className="fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 sm:bottom-5">
