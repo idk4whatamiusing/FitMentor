@@ -2,7 +2,6 @@ const KEY = "fitmentor.theme.v1";
 
 export type { Theme } from "@fitmentor/shared";
 import type { Theme } from "@fitmentor/shared";
-import { isNative } from "./platform";
 
 /** What the user picked: an explicit theme, or follow the OS appearance. */
 export type ThemeMode = Theme | "system";
@@ -27,11 +26,16 @@ export function resolveTheme(mode: ThemeMode = loadThemeMode()): Theme {
  * forcing light there would strand the app in light mode after redirect.
  */
 function isForcedLightLanding(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    !isNative() &&
-    window.location.pathname === "/"
-  );
+  if (typeof window === "undefined") return false;
+  // Inline native check (no platform import: node tests load this module
+  // directly and cannot resolve Capacitor or extensionless imports).
+  const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } })
+    .Capacitor;
+  const native =
+    cap?.isNativePlatform?.() ||
+    (import.meta as { env?: Record<string, string> }).env?.VITE_FORCE_NATIVE ===
+      "1";
+  return !native && window.location?.pathname === "/";
 }
 
 /** Re-apply the user's saved/system theme, bypassing the landing guard.
