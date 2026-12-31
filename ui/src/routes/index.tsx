@@ -207,7 +207,7 @@ function Landing() {
     damping: 30,
     mass: 0.35,
   });
-  const stripX = useTransform(smoothPage, (v) => `${v * 28}vw`);
+  const stripX = useTransform(smoothPage, (v) => `${-6 + v * 12}vw`);
   const [headerOnLight, setHeaderOnLight] = useState(false);
   useEffect(() => {
     const el = document.getElementById("footer");
@@ -820,7 +820,7 @@ function Landing() {
         className="fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden"
       >
         <motion.div
-          className="flex h-full w-[140vw]"
+          className="flex h-full w-[112vw]"
           style={{ x: stripX }}
         >
           {"FITMENTOR".split("").map((ch, i) => (
