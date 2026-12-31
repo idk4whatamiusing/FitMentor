@@ -202,6 +202,15 @@ function Landing() {
     mouseY.set((e.clientY - r.top) / r.height - 0.5);
   };
 
+  // FITMENTOR ticker: page scroll progress drives the strip rightward.
+  const { scrollYProgress: pageProgress } = useScroll();
+  const smoothPage = useSpring(pageProgress, {
+    stiffness: 120,
+    damping: 30,
+    mass: 0.35,
+  });
+  const stripX = useTransform(smoothPage, (v) => `${v * 100}vw`);
+
   const headerOnLight = false; // all landing cards are photos; header stays white
   const startTo = loggedIn ? "/home" : "/signup";
 
@@ -532,14 +541,14 @@ function Landing() {
             fetchPriority="high"
             style={
               reduceMotion
-                ? undefined
-                : { x: photoX, y: photoY, scale: 1.12 }
+                ? { filter: "brightness(1.12) saturate(1.05)" }
+                : { x: photoX, y: photoY, scale: 1.12, filter: "brightness(1.12) saturate(1.05)" }
             }
             className="absolute inset-0 h-full w-full object-cover object-[62%_center] will-change-transform"
           />
         </motion.div>
         <div
-          className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/50 via-[#141A0B]/20 to-[#141A0B]/85"
+          className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/35 via-[#141A0B]/10 to-[#141A0B]/55"
           aria-hidden="true"
         />
         <div
@@ -750,6 +759,12 @@ function Landing() {
                         </div>
                       </div>
                     </div>
+                    <div
+                      aria-hidden
+                      className="pointer-events-none mt-8 select-none whitespace-nowrap text-left font-wordmark text-[13vw] font-bold leading-none text-white/[0.12]"
+                    >
+                      FITMENTOR
+                    </div>
                     <div className="mt-5 flex flex-col justify-between gap-2 border-t border-white/15 pt-3 text-[11px] text-white/55 sm:flex-row">
                       <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       <p>Train · Fuel · Recover · Repeat</p>
@@ -759,16 +774,25 @@ function Landing() {
               </section>
       </div>
 
-            {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
+            {/* FITMENTOR ticker: scroll-synced rightward drift, seamless loop */}
             <div
               aria-hidden
-              className="fixed inset-x-0 bottom-0 z-40 grid h-[clamp(76px,14svh,150px)] grid-cols-9"
+              className="fixed inset-x-0 bottom-0 z-40 h-[clamp(76px,14svh,150px)] overflow-hidden"
             >
-              {"FITMENTOR".split("").map((ch, i) => (
-                <div key={i} className="relative overflow-hidden">
-                  <BlockLetter ch={ch} />
-                </div>
-              ))}
+              <motion.div
+                className="flex h-full w-[300vw]"
+                style={reduceMotion ? undefined : { x: stripX }}
+              >
+                {[0, 1, 2].map((tile) => (
+                  <div key={tile} className="relative grid h-full w-screen shrink-0 grid-cols-9">
+                    {"FITMENTOR".split("").map((ch, i) => (
+                      <div key={i} className="relative overflow-hidden">
+                        <BlockLetter ch={ch} />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </motion.div>
             </div>
 
       {downloadUrl && !dlBarDismissed ? (
