@@ -228,7 +228,7 @@ function Landing() {
   useMotionValueEvent(stageDrive, "change", (v) => {
     setActiveScene(Math.min(6, Math.max(0, Math.round(v * 6))));
   });
-  const headerOnLight = activeScene >= 6;
+  const headerOnLight = false;
   const scrollToScene = (idx: number) => {
     const el = stageRef.current;
     if (!el || reduceMotion) {
@@ -809,18 +809,18 @@ function Landing() {
                   aria-hidden
                   className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/70 via-[#141A0B]/30 to-[#141A0B]/40"
                 />
-                <div className="flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(max(25svh,140px)+32px)] pt-24 lg:px-8">
+                <div className="flex h-full flex-col items-center justify-start gap-8 overflow-y-auto px-5 pb-[calc(max(25svh,140px)+24px)] pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={activeScene === 6 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
                     transition={{ duration: 0.6, ease: EASE }}
-                    className="relative w-full max-w-5xl overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-14 text-center shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20"
+                    className="relative w-full max-w-5xl shrink-0 overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-10 text-center shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-12"
                   >
                     <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
                     <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
                     <div className="relative">
                       <SectionLabel className="justify-center text-ink/55">Plans</SectionLabel>
-                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-ink text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
                         Simple plans from ₹99/month.
                       </h2>
                       <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/65">
@@ -847,7 +847,7 @@ function Landing() {
                     </div>
                   </motion.div>
 
-                  <div className="mx-auto w-full max-w-5xl border-t border-white/20 pt-6 text-white/85">
+                  <div className="mx-auto w-full max-w-5xl shrink-0 border-t border-white/20 pt-5 text-white/85">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
                         <Wordmark className="text-white" />
@@ -893,7 +893,7 @@ function Landing() {
                         </div>
                       </div>
                     </div>
-                    <div className="mt-6 flex flex-col justify-between gap-2 border-t border-white/15 pt-4 text-[11px] text-white/55 sm:flex-row">
+                    <div className="mt-5 flex flex-col justify-between gap-2 border-t border-white/15 pt-3 text-[11px] text-white/55 sm:flex-row">
                       <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       <p>Train · Fuel · Recover · Repeat</p>
                     </div>
