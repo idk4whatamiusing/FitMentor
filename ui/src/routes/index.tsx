@@ -215,12 +215,16 @@ function Landing() {
     return `${wrapped}vw`;
   });
   const [headerOnLight, setHeaderOnLight] = useState(false);
+  const [tickerHidden, setTickerHidden] = useState(false);
   useEffect(() => {
     const el = document.getElementById("footer");
     if (!el) return;
     const io = new IntersectionObserver(
-      ([entry]) => setHeaderOnLight(entry.isIntersecting),
-      { threshold: 0.35 },
+      ([entry]) => {
+        setHeaderOnLight(entry.isIntersecting);
+        setTickerHidden(entry.isIntersecting);
+      },
+      { threshold: 0.2 },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -734,7 +738,7 @@ function Landing() {
               </section>
 
               <section id="footer" className="landing-bg sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-ink shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
-                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-[calc(clamp(110px,20svh,220px)+20px)] pt-4">
+                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-10 pt-4">
                   <div className="border-t border-ink/10 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
@@ -814,7 +818,9 @@ function Landing() {
             {/* FITMENTOR ticker: scroll-synced rightward drift, seamless loop */}
             <div
               aria-hidden
-              className="fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden"
+              className={`fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden transition-all duration-500 ${
+                tickerHidden ? "translate-y-full opacity-0" : "translate-y-0 opacity-100"
+              }`}
             >
               <motion.div
                 className="flex h-full w-[400vw] -translate-x-[100vw]"
