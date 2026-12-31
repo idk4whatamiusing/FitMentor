@@ -210,8 +210,11 @@ function Landing() {
     mass: 0.35,
   });
   const stripX = useTransform(smoothPage, (v) => `${v * 100}vw`);
+  const [headerOnLight, setHeaderOnLight] = useState(false);
+  useMotionValueEvent(pageProgress, "change", (v) => {
+    setHeaderOnLight(v >= 0.92);
+  });
 
-  const headerOnLight = false; // all landing cards are photos; header stays white
   const startTo = loggedIn ? "/home" : "/signup";
 
   const trainContent = (
@@ -667,7 +670,7 @@ function Landing() {
               ))}
 
               {/* Pricing panel */}
-              <section id="pricing" className="sticky top-[60px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
+              <section id="pricing" className="sticky top-[48px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
                 <img
                   src={trainImg}
                   alt="Athlete training with battle ropes"
@@ -677,15 +680,18 @@ function Landing() {
                 />
                 <div
                   aria-hidden
-                  className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/70 via-[#141A0B]/30 to-[#141A0B]/40"
+                  className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/88 via-[#141A0B]/82 to-[#141A0B]/92"
                 />
-                <div className="flex h-full flex-col items-center justify-start gap-6 overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+20px)] pt-24 sm:pt-28 lg:px-8">
+                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-[calc(clamp(76px,14svh,150px)+24px)] pt-24 sm:pt-28 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.6, ease: EASE }}
-                    className="w-full max-w-5xl shrink-0 text-center"
+                    className="relative w-full max-w-5xl shrink-0 overflow-hidden rounded-[2.5rem] px-2 py-6 text-center sm:px-8"
                   >
+                    <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/25 blur-3xl" />
+                    <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl" />
+                    <div className="relative">
                       <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
                       <h2 className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl">
                         Simple plans from ₹99/month.
@@ -711,47 +717,52 @@ function Landing() {
                           View plans
                         </button>
                       </div>
+                    </div>
                   </motion.div>
+                </div>
+              </section>
 
-                  <div className="mx-auto w-full max-w-5xl shrink-0 border-t border-white/20 pt-5 text-white/85">
+              <section id="footer" className="landing-bg sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-ink shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
+                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-[calc(clamp(76px,14svh,150px)+20px)] pt-4">
+                  <div className="border-t border-ink/10 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
-                        <Wordmark className="text-white" />
-                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/65">
+                        <Wordmark className="text-ink" />
+                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-ink/60">
                           Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
                         </p>
                       </div>
                       <div className="flex gap-12">
                         <div>
-                          <p className="label-micro text-white/50">Product</p>
-                          <ul className="mt-3 space-y-2 text-sm text-white/75">
+                          <p className="label-micro text-ink/50">Product</p>
+                          <ul className="mt-3 space-y-2 text-sm text-ink/70">
                             <li>
-                              <a href="#train" className="hover:text-white">
+                              <a href="#train" className="hover:text-ink">
                                 Training
                               </a>
                             </li>
                             <li>
-                              <a href="#fuel" className="hover:text-white">
+                              <a href="#fuel" className="hover:text-ink">
                                 Nutrition
                               </a>
                             </li>
                             <li>
-                              <a href="#coach" className="hover:text-white">
+                              <a href="#coach" className="hover:text-ink">
                                 Coach
                               </a>
                             </li>
                           </ul>
                         </div>
                         <div>
-                          <p className="label-micro text-white/50">Account</p>
-                          <ul className="mt-3 space-y-2 text-sm text-white/75">
+                          <p className="label-micro text-ink/50">Account</p>
+                          <ul className="mt-3 space-y-2 text-sm text-ink/70">
                             <li>
-                              <Link to={startTo} className="hover:text-white">
+                              <Link to={startTo} className="hover:text-ink">
                                 {loggedIn ? "Dashboard" : "Create account"}
                               </Link>
                             </li>
                             <li>
-                              <Link to="/signin" className="hover:text-white">
+                              <Link to="/signin" className="hover:text-ink">
                                 Sign in
                               </Link>
                             </li>
@@ -761,11 +772,11 @@ function Landing() {
                     </div>
                     <div
                       aria-hidden
-                      className="pointer-events-none mt-8 select-none whitespace-nowrap text-left font-wordmark text-[13vw] font-bold leading-none text-white/[0.12]"
+                      className="pointer-events-none mt-8 select-none whitespace-nowrap text-left font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07]"
                     >
                       FITMENTOR
                     </div>
-                    <div className="mt-5 flex flex-col justify-between gap-2 border-t border-white/15 pt-3 text-[11px] text-white/55 sm:flex-row">
+                    <div className="mt-5 flex flex-col justify-between gap-2 border-t border-ink/10 pt-3 text-[11px] text-ink/50 sm:flex-row">
                       <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       <p>Train · Fuel · Recover · Repeat</p>
                     </div>
