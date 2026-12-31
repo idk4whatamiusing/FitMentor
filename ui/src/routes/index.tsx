@@ -342,7 +342,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
         >
           <Mask>Carve the physique.</Mask>
           <Mask>Week by week.</Mask>
@@ -352,7 +352,7 @@ function Landing() {
           what you actually have — and adapts when life gets in the way.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer}>
+      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
         <motion.ul variants={staggerContainer} className="divide-y divide-white/15 border-y border-white/15">
           {[
             ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
@@ -392,7 +392,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
         >
           <Mask>Fuel the body</Mask>
           <Mask>you're building.</Mask>
@@ -402,7 +402,7 @@ function Landing() {
           protein target — with vegetarian and eggetarian options that still hit the number.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer}>
+      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
         <motion.div variants={staggerContainer} className="grid grid-cols-3 gap-3 sm:gap-4">
           {[
             ["148g", "Protein"],
@@ -432,7 +432,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
         >
           <Mask>A coach that keeps</Mask>
           <Mask>you transforming.</Mask>
@@ -467,7 +467,7 @@ function Landing() {
           </Link>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerItem}>
+      <motion.div variants={staggerItem} className="w-full max-w-[560px] justify-self-end">
         <div className="rounded-3xl border border-white/15 bg-[#141A0B]/80 p-5 shadow-2xl backdrop-blur">
           <p className="label-micro text-[#FF7AB0]">FitMentor coach</p>
           <p className="mt-3 text-sm leading-relaxed text-white/90">
@@ -494,7 +494,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
         >
           <Mask>This is what transformation</Mask>
           <Mask>looks like, day to day.</Mask>
@@ -508,7 +508,7 @@ function Landing() {
           </PrimaryLink>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerItem} className="overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl">
+      <motion.div variants={staggerItem} className="w-full max-w-[560px] justify-self-end overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl">
         <img
           src={trainImg}
           alt="Athlete training with battle ropes"
@@ -540,7 +540,7 @@ function Landing() {
       <motion.div variants={staggerItem}>
         <motion.h2
           variants={staggerContainer}
-          className="text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
+          className="text-white text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl"
         >
           <Mask>Proof you're</Mask>
           <Mask>becoming different.</Mask>
@@ -556,7 +556,7 @@ function Landing() {
           </PrimaryLink>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerContainer}>
+      <motion.div variants={staggerContainer} className="w-full max-w-[560px] justify-self-end">
         <motion.div variants={staggerItem} className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur">
           <p className="label-micro text-white/60">Current streak</p>
           <p className="mt-3 text-6xl font-semibold leading-none tabular-nums">
@@ -580,18 +580,11 @@ function Landing() {
   );
 
   const panels = [
-    { id: "train", photo: gymImg, alt: "Strength training equipment", label: "01 — Train", content: trainContent },
-    { id: "fuel", photo: fuelImg, alt: "A home-cooked meal spread", label: "02 — Fuel", content: fuelContent },
-    { id: "coach", photo: coachImg, alt: "Athlete training with free weights", label: "03 — Coach", content: coachContent },
-    { id: "timetable", photo: communityImg, alt: "A group training together", label: "04 — Timetable", content: timetableContent },
-    { id: "progress", photo: progressImg, alt: "Runners on a track", label: "05 — Progress", content: progressContent },
-  ];
-
-  const sceneLabels = [
-    "00 — Hero",
-    ...panels.map((panel) => panel.label),
-    "06 — Pricing",
-    "07 — Footer",
+    { id: "train", photo: gymImg, alt: "Strength training equipment", content: trainContent },
+    { id: "fuel", photo: fuelImg, alt: "A home-cooked meal spread", content: fuelContent },
+    { id: "coach", photo: coachImg, alt: "Athlete training with free weights", content: coachContent },
+    { id: "timetable", photo: communityImg, alt: "A group training together", content: timetableContent },
+    { id: "progress", photo: progressImg, alt: "Runners on a track", content: progressContent },
   ];
 
   return (
@@ -694,7 +687,7 @@ function Landing() {
               ? undefined
               : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
           }
-          className="relative z-20 mx-auto grid w-full max-w-[1600px] flex-1 items-end gap-10 px-5 pb-[calc(max(25svh,140px)+72px)] pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-12"
+          className="relative z-20 grid w-full flex-1 items-end gap-10 px-5 pb-[calc(max(25svh,140px)+72px)] pt-32 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-10"
         >
           {/* Headline — left */}
           <div>
@@ -710,7 +703,7 @@ function Landing() {
             >
               <motion.h1
                 variants={staggerContainer}
-                className="max-w-full text-balance text-[clamp(2.9rem,6.5vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em]"
+                className="max-w-full text-balance text-white text-[clamp(2.9rem,6.5vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em]"
               >
                 <Mask>Train like a god.</Mask>
                 <Mask innerClassName="bg-gradient-to-r from-[#D81B7A] to-[#FF7AB0] bg-clip-text text-transparent">
@@ -778,10 +771,7 @@ function Landing() {
                     aria-hidden
                     className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
                   />
-                  <p className="absolute left-5 top-24 z-20 font-mono text-[10px] uppercase tracking-[0.22em] text-white/70 lg:left-8">
-                    {panel.label}
-                  </p>
-                  <div className="relative z-10 mx-auto flex h-full w-full max-w-7xl flex-col justify-end px-5 pb-[calc(max(25svh,140px)+64px)] pt-28 lg:px-8">
+                  <div className="relative z-10 flex h-full w-full flex-col justify-end px-5 pb-[calc(max(25svh,140px)+64px)] pt-28 lg:px-10">
                     <motion.div
                       initial="hidden"
                       animate={activeScene === i + 1 ? "show" : "hidden"}
@@ -796,9 +786,6 @@ function Landing() {
 
               {/* Pricing panel */}
               <div id="pricing" className="landing-bg relative h-full w-screen shrink-0 overflow-hidden text-ink">
-                <p className="absolute left-5 top-24 z-20 font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60 lg:left-8">
-                  06 — Pricing
-                </p>
                 <div className="flex h-full items-center justify-center px-5 pb-[calc(max(25svh,140px)+48px)] pt-24 lg:px-8">
                   <motion.div
                     initial={{ opacity: 0, y: 40 }}
@@ -841,14 +828,11 @@ function Landing() {
 
               {/* Footer panel */}
               <div id="footer" className="landing-bg relative flex h-full w-screen shrink-0 flex-col overflow-hidden px-5 pt-24 text-ink lg:px-8">
-                <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60">
-                  07 — Footer
-                </p>
                 <motion.div
                   initial={{ opacity: 0, y: 40 }}
                   animate={activeScene === 7 ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
                   transition={{ duration: 0.6, ease: EASE }}
-                  className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between pb-[calc(max(25svh,140px)+20px)] pt-10"
+                  className="flex w-full flex-1 flex-col justify-between pb-[calc(max(25svh,140px)+20px)] pt-10"
                 >
                   <div className="flex flex-col justify-between gap-10 border-b border-ink/10 pb-10 sm:flex-row">
                     <div>
@@ -919,18 +903,6 @@ function Landing() {
               className="absolute left-0 top-0 z-30 h-[3px] w-full origin-left bg-orange"
               style={{ scaleX: stageDrive }}
             />
-
-            {/* Mono scene line above the fixed blocks */}
-            <div
-              className="absolute inset-x-0 z-30 flex items-center justify-between gap-4 px-5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/75 lg:px-8"
-              style={{ bottom: "calc(max(25svh, 140px) + 12px)" }}
-            >
-              <span>{sceneLabels[activeScene]}</span>
-              {activeScene === 0 ? (<span className="hidden md:inline">Keep scrolling →</span>) : null}
-              <span>
-                {String(activeScene + 1).padStart(2, "0")} / 08
-              </span>
-            </div>
 
             {/* Fixed FITMENTOR blocks: letters fill with overall progress */}
             <div
