@@ -122,7 +122,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         name: "description",
         content:
-          "AI fitness coaching for India. Personalized workouts, Indian meal plans, and a coach that knows your plan.",
+          "Transform your body with personalized workouts, meals from your own kitchen, and an AI coach that knows your plan — anywhere in the world.",
       },
       { name: "author", content: "FitMentor" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -131,7 +131,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "FitMentor — Train like you mean it" },
       {
         property: "og:description",
-        content: "Personalized workouts, Indian meal plans, and an AI coach in your pocket.",
+        content: "Personalized workouts, meals from your own kitchen, and an AI coach in your pocket.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },

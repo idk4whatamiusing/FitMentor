@@ -535,7 +535,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
             </p>
 
             <div className="mt-10 flex items-center gap-4 border-t border-border pt-6">
-              {["No card required", "Indian meal plans", "Coach included"].map((item) => (
+              {["No card required", "Home-style meal plans", "Coach included"].map((item) => (
                 <span
                   key={item}
                   className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
@@ -548,7 +548,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          © {new Date().getFullYear()} FitMentor · Built in India
+          © {new Date().getFullYear()} FitMentor
         </p>
       </div>
 
@@ -570,7 +570,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               <p className="label-micro mt-1 text-cream/40">Typical session</p>
             </div>
             <div>
-              <p className="text-xl font-medium text-cream">Indian-first</p>
+              <p className="text-xl font-medium text-cream">Home-first</p>
               <p className="label-micro mt-1 text-cream/40">Meal plans</p>
             </div>
             <div>

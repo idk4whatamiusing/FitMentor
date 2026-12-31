@@ -39,12 +39,7 @@ export function SectionLabel({
 }) {
   return (
     <p className={cn("label-micro flex items-center gap-2.5 text-muted-foreground", className)}>
-      {index ? (
-        <>
-          <span className="text-orange">{index}</span>
-          <span className="h-px w-7 bg-border" aria-hidden />
-        </>
-      ) : null}
+      <span className="h-px w-7 bg-orange/70" aria-hidden />
       <span>{children}</span>
     </p>
   );

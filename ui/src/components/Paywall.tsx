@@ -356,7 +356,7 @@ export function PaywallDialog({
             </DialogDescription>
             <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <ShieldCheck className="h-4 w-4 text-orange" />
-              Secure checkout by Polar · Cancel anytime · Built in India
+              Secure checkout by Polar · Cancel anytime
             </p>
           </div>
 

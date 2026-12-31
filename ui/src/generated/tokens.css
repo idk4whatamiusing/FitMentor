@@ -7,12 +7,12 @@
   --primary-foreground: #0B0B0B;
   --destructive: #FF4D3D;
   --destructive-foreground: #FFFFFF;
-  --ink: #0B0B0B;
+  --ink: #1D140E;
   --cream: #F7F3ED;
   --orange: #FF6C04;
   --burnt: #B93400;
   --peach: #FFE3D1;
-  --graphite: #26262A;
+  --graphite: #2A211B;
   --silver: #A4A4AB;
   --lime: #D9FF57;
   --lime-ink: #1A2400;
@@ -26,13 +26,13 @@
   --white: #FFFFFF;
 
   --background: #ECECF2;
-  --foreground: #0B0B0B;
+  --foreground: #241A12;
   --card: #FFFFFF;
-  --card-foreground: #0B0B0B;
+  --card-foreground: #241A12;
   --popover: #FFFFFF;
-  --popover-foreground: #0B0B0B;
+  --popover-foreground: #241A12;
   --secondary: #F4F4F8;
-  --secondary-foreground: #0B0B0B;
+  --secondary-foreground: #241A12;
   --muted: #E6E6EC;
   --muted-foreground: #6B6B70;
   --border: #DFDFE6;
@@ -46,7 +46,7 @@
   --gradient-recovery: linear-gradient(140deg, #0B6B4F 0%, #16A05D 55%, #7BE495 100%);
   --gradient-fuel: linear-gradient(140deg, #B91C1C 0%, #FF4D3D 50%, #FF9A3D 100%);
   --gradient-lilac: linear-gradient(140deg, #4B41C8 0%, #6F66E8 55%, #C9C6FF 100%);
-  --gradient-ink: linear-gradient(140deg, #26262A 0%, #0B0B0B 100%);
+  --gradient-ink: linear-gradient(140deg, #2A211B 0%, #17100B 100%);
   --gradient-paper: linear-gradient(140deg, #FFFFFF 0%, #F4F4F8 100%);
 
   --radius-card: 28px;

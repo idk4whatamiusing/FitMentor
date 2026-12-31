@@ -2,7 +2,7 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import Lenis from "lenis";
 import { motion } from "framer-motion";
-import { ArrowRight, Check, Dumbbell, Flame, Sparkles } from "lucide-react";
+import { Apple, ArrowRight, Check, Dumbbell, Flame, Play, Sparkles, X } from "lucide-react";
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import { PaywallDialog } from "@/components/Paywall";
@@ -22,7 +22,7 @@ import {
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.jpg";
 import communityImg from "@/assets/photos/community-class.jpg";
-import heroImg from "@/assets/photos/hero-studio.jpg";
+import heroImg from "@/assets/photos/train-ropes.jpg";
 import trainImg from "@/assets/photos/train-ropes.jpg";
 import fuelImg from "@/assets/photos/fuel-thali.jpg";
 import coachImg from "@/assets/photos/coach-portrait.jpg";
@@ -40,7 +40,7 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "AI-powered fitness coaching for India. Personalized workouts, Indian meal plans, and a coach that knows your plan.",
+          "Transform your body with personalized workouts, meals from your own kitchen, and an AI coach that keeps you consistent — anywhere in the world.",
       },
     ],
   }),
@@ -54,11 +54,16 @@ const fadeUp = {
   transition: { duration: 0.7, ease: [0.16, 1, 0.3, 1] as const },
 };
 
-const MARQUEE = ["Train", "Fuel", "Recover", "Repeat", "Show up", "Get strong"];
+const MARQUEE = ["Carve", "Fuel", "Train", "Become", "Show up", "Stay sharp"];
 
 function Landing() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [paywallOpen, setPaywallOpen] = useState(false);
+  const [platform, setPlatform] = useState<"web" | "android" | "ios">("web");
+  const [dlBarDismissed, setDlBarDismissed] = useState(false);
+  const androidUrl = import.meta.env.VITE_ANDROID_DOWNLOAD_URL as string | undefined;
+  const iosUrl = import.meta.env.VITE_IOS_DOWNLOAD_URL as string | undefined;
+  const downloadUrl = platform === "android" ? androidUrl : platform === "ios" ? iosUrl : undefined;
   const [paywallTier, setPaywallTier] = useState<PlanTier | null>(null);
 
   useEffect(() => {
@@ -72,6 +77,22 @@ function Landing() {
       }
     } catch {
       // storage unavailable — attribution/analytics just stay blank
+    }
+    try {
+      const ua = navigator.userAgent;
+      const uaData = (navigator as any).userAgentData?.platform as string | undefined;
+      if (/android/i.test(ua) || uaData?.toLowerCase() === "android") {
+        setPlatform("android");
+      } else if (
+        /iphone|ipad|ipod/i.test(ua) ||
+        uaData?.toLowerCase() === "ios" ||
+        (uaData?.toLowerCase() === "macintel" && navigator.maxTouchPoints > 1)
+      ) {
+        setPlatform("ios");
+      }
+      setDlBarDismissed(sessionStorage.getItem("fitmentor.dlBarDismissed") === "1");
+    } catch {
+      // detection unavailable — desktop web experience
     }
   }, []);
 
@@ -195,7 +216,7 @@ function Landing() {
           className="absolute inset-0 h-full w-full object-cover object-[62%_center]"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/15 to-black/65"
+          className="absolute inset-0 bg-gradient-to-b from-[#1A120B]/50 via-[#1A120B]/20 to-[#1A120B]/85"
           aria-hidden="true"
         />
         <div
@@ -208,29 +229,45 @@ function Landing() {
         </div>
         <div className="relative mx-auto flex w-full max-w-[1600px] flex-1 flex-col justify-between px-5 pb-10 pt-32 sm:px-8 lg:px-12 lg:pb-12">
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-white/90">
-            Personal fitness coaching · India
+            Personal fitness coaching · Worldwide
           </p>
           <motion.h1
             {...fadeUp}
             className="max-w-full text-balance text-[clamp(3.4rem,10vw,10rem)] font-medium uppercase leading-[0.86] tracking-[-0.075em] [text-shadow:0_2px_24px_rgba(0,0,0,.2)]"
           >
-            Move. Train.
+            Train like a god.
             <br />
-            Succeed.
+            <span className="text-orange">Eat like a human.</span>
           </motion.h1>
           <div className="flex flex-col items-start justify-between gap-7 sm:flex-row sm:items-end">
             <p className="max-w-md text-lg leading-snug text-white sm:text-2xl">
-              Your workouts, Indian meals, and progress in one plan that fits your life.
+              Personalized workouts, meals from your own kitchen, and a coach that keeps you
+              consistent — so the body you build actually stays.
             </p>
-            <Link
-              to={startTo}
-              className="inline-flex min-h-14 items-center gap-5 rounded-full bg-white py-2 pl-7 pr-2 text-sm font-semibold uppercase tracking-wide text-ink transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              {loggedIn ? "Open app" : "Get started"}
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
-                <ArrowRight className="h-5 w-5" />
-              </span>
-            </Link>
+            <div className="flex flex-col items-start gap-3">
+              <Link
+                to={startTo}
+                className="inline-flex min-h-14 items-center gap-5 rounded-full bg-white py-2 pl-7 pr-2 text-sm font-semibold uppercase tracking-wide text-ink transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {loggedIn ? "Open app" : "Get started"}
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
+                  <ArrowRight className="h-5 w-5" />
+                </span>
+              </Link>
+              {downloadUrl ? (
+                <a
+                  href={downloadUrl}
+                  className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-white/60 px-5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white hover:text-ink"
+                >
+                  {platform === "ios" ? (
+                    <Apple className="h-4 w-4" />
+                  ) : (
+                    <Play className="h-4 w-4" />
+                  )}
+                  Download for {platform === "ios" ? "iOS" : "Android"}
+                </a>
+              ) : null}
+            </div>
           </div>
         </div>
       </section>
@@ -261,7 +298,7 @@ function Landing() {
             label: "Strength training",
             href: "#train",
           },
-          { image: fuelImg, alt: "An Indian meal plate", label: "Plan your meals", href: "#fuel" },
+          { image: fuelImg, alt: "A home-cooked meal plate", label: "Plan your meals", href: "#fuel" },
           {
             image: communityImg,
             alt: "A group training together",
@@ -288,12 +325,12 @@ function Landing() {
         ))}
       </section>
 
-      <section id="train" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-20 lg:px-8 lg:py-28">
+      <section id="train" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-24 lg:px-8 lg:py-32">
         <div className="grid items-start gap-12 lg:grid-cols-2 lg:gap-16">
           <motion.div {...fadeUp}>
             <SectionLabel index="02">Train</SectionLabel>
-            <h2 className="mt-5 max-w-lg text-4xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-              A plan that fits your room, not a magazine.
+            <h2 className="mt-5 max-w-lg text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
+              Carve the physique. Week by week.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
               Tell us your equipment, schedule, and experience. FitMentor builds the week around
@@ -329,7 +366,7 @@ function Landing() {
           </motion.div>
 
           <motion.div {...fadeUp} className="lg:pt-16">
-            <MediaCard src={trainImg} alt="Battle rope training" className="aspect-[4/3]">
+            <MediaCard src={trainImg} alt="Battle rope training" className="aspect-[4/3] shadow-2xl ring-1 ring-black/5">
               <Pill tone="cream">Week 01 · Base</Pill>
               <h3 className="mt-4 text-2xl font-semibold">Conditioning, without the chaos</h3>
               <p className="mt-1 text-sm text-cream/70">20 minutes. One rope. Zero guesswork.</p>
@@ -345,24 +382,24 @@ function Landing() {
       {/* Fuel */}
       <section
         id="fuel"
-        className="scroll-mt-20 bg-cream text-ink dark:bg-graphite dark:text-cream"
+        className="fuel-glow scroll-mt-20 text-ink dark:bg-graphite dark:text-cream"
       >
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp} className="order-2 lg:order-1">
-            <MediaCard src={fuelImg} alt="Indian meal spread" className="aspect-[4/3]">
+            <MediaCard src={fuelImg} alt="A home-cooked meal spread" className="aspect-[4/3]">
               <Pill tone="orange">Today's plate</Pill>
-              <h3 className="mt-4 text-2xl font-semibold">Dal, paneer, roti — macros included.</h3>
+              <h3 className="mt-4 text-2xl font-semibold">Your home food — macros included.</h3>
             </MediaCard>
           </motion.div>
           <motion.div {...fadeUp} className="order-1 lg:order-2">
             <SectionLabel index="03" className="text-ink/50 dark:text-cream/50">
               Fuel
             </SectionLabel>
-            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-              Eat what's already in your kitchen.
+            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
+              Fuel the body you're building.
             </h2>
             <p className="mt-6 max-w-lg text-sm leading-relaxed text-ink/65 dark:text-cream/65">
-              No imported superfoods. Meals are built from Indian staples, your budget, and your
+              No imported superfoods. Meals are built from local staples, your budget, and your
               protein target — with vegetarian and eggetarian options that still hit the number.
             </p>
             <div className="mt-10 grid grid-cols-3 gap-3 sm:gap-5">
@@ -371,7 +408,7 @@ function Landing() {
                 ["2,100", "kcal"],
                 ["₹180", "per day"],
               ].map(([value, label]) => (
-                <div key={label} className="border-t border-ink/15 pt-3 dark:border-cream/15">
+                <div key={label} className="rounded-2xl bg-card/70 p-4 shadow-sm ring-1 ring-ink/5 dark:bg-white/5">
                   <p className="text-2xl font-medium tabular-nums sm:text-3xl">{value}</p>
                   <p className="label-micro mt-2 text-ink/50 dark:text-cream/50">{label}</p>
                 </div>
@@ -390,14 +427,14 @@ function Landing() {
       </section>
 
       {/* Coach */}
-      <section id="coach" className="scroll-mt-20 bg-ink text-cream">
+      <section id="coach" className="warm-dark scroll-mt-20 text-cream">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-2 lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp}>
             <SectionLabel index="04" className="text-cream/45">
               Coach
             </SectionLabel>
-            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-              Answers that know your plan.
+            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
+              A coach that keeps you transforming.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-cream/60">
               The coach sees your profile, targets, and training history. Ask about a missed week, a
@@ -436,7 +473,7 @@ function Landing() {
               alt="Athlete training with free weights"
               className="h-56 w-full rounded-[2rem] object-cover object-[center_30%] sm:h-64"
             />
-            <div className="-mt-10 ml-4 mr-4 rounded-3xl border border-white/12 bg-graphite p-5 shadow-2xl sm:ml-8 sm:mr-0">
+            <div className="-mt-10 ml-4 mr-4 rounded-3xl border border-white/12 bg-graphite p-5 shadow-2xl ring-1 ring-white/10 sm:ml-8 sm:mr-0">
               <p className="label-micro text-orange">FitMentor coach</p>
               <p className="mt-3 text-sm leading-relaxed text-cream/85">
                 "I missed three days. Should I restart the week?"
@@ -461,7 +498,7 @@ function Landing() {
       <section className="mx-auto grid max-w-7xl items-center gap-8 px-5 py-16 lg:grid-cols-2 lg:px-8">
         <div>
           <h2 className="max-w-lg text-balance text-4xl font-semibold tracking-tight sm:text-5xl">
-            Give your training day a plan.
+            This is what transformation looks like, day to day.
           </h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
             See your workout and meal plan on one timetable, with suggested times for each.
@@ -486,10 +523,10 @@ function Landing() {
               ["20:00", "Dinner", "bg-secondary"],
             ].map(([time, label, tone]) => (
               <div key={time} className="flex items-center gap-4 text-sm">
-                <time dateTime={time} className="tabular-nums text-muted-foreground">
+                <time dateTime={time} className="w-12 shrink-0 font-semibold tabular-nums text-muted-foreground">
                   {time}
                 </time>
-                <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium", tone)}>{label}</p>
+                <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium shadow-sm ring-1 ring-black/5", tone)}>{label}</p>
               </div>
             ))}
           </div>
@@ -502,7 +539,7 @@ function Landing() {
             <MediaCard
               src={progressImg}
               alt="Runners on a track"
-              className="col-span-2 aspect-[16/9] sm:col-span-1 sm:row-span-2 sm:aspect-auto sm:h-full"
+              className="col-span-2 aspect-[16/9] shadow-2xl ring-1 ring-black/5 sm:col-span-1 sm:row-span-2 sm:aspect-auto sm:h-full"
             >
               <Pill tone="orange">Progress</Pill>
               <p className="mt-3 text-xl font-semibold">Small wins, tracked.</p>
@@ -514,12 +551,13 @@ function Landing() {
           </motion.div>
           <motion.div {...fadeUp}>
             <SectionLabel index="05">Progress</SectionLabel>
-            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-              See the line go up.
+            <h2 className="mt-5 text-4xl font-semibold leading-[0.95] tracking-[-0.04em] uppercase sm:text-5xl lg:text-6xl">
+              Proof you're becoming different.
             </h2>
             <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Water, steps, protein, workouts, streaks. One place, no spreadsheet. Export a clean
-              report when you want to show your progress to a trainer.
+              Water, steps, protein, workouts, streaks. One place, no spreadsheet. Build it, then
+              keep it — when life gets busy, your plan adapts so the progress you make doesn't
+              evaporate. Export a clean report when you want to show your progress to a trainer.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Pill>
@@ -541,45 +579,49 @@ function Landing() {
         </div>
       </section>
 
-      {/* Pricing — slim band; full paywall lives in the popup */}
-      <section
-        id="pricing"
-        className="scroll-mt-20 border-t border-border px-5 py-14 lg:px-8 lg:py-16"
-      >
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
-          <div>
-            <SectionLabel index="06">Plans</SectionLabel>
-            <h2 className="mt-4 text-3xl font-semibold leading-[0.98] tracking-[-0.03em] sm:text-4xl">
+      {/* Pricing — dark premium panel; full paywall lives in the popup */}
+      <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
+        <div className="warm-dark relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] px-6 py-16 text-center text-cream shadow-2xl sm:px-12 lg:py-20">
+          <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/25 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl" />
+          <div className="relative">
+            <SectionLabel className="justify-center text-cream/50">Plans</SectionLabel>
+            <h2 className="mx-auto mt-5 max-w-2xl text-balance text-4xl font-semibold uppercase leading-[0.95] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
               Simple plans from ₹99/month.
             </h2>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
+            <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-cream/60">
               Start free. Upgrade when it sticks — cancel anytime.
             </p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <Link
+                to={startTo}
+                className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5"
+              >
+                Start free
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaywallTier("premium");
+                  setPaywallOpen(true);
+                }}
+                className="inline-flex min-h-12 items-center gap-2 rounded-full border border-cream/30 px-7 text-sm font-semibold text-cream transition-colors hover:bg-cream hover:text-ink"
+              >
+                View plans
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPaywallTier("premium");
-              setPaywallOpen(true);
-            }}
-            className="inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5"
-          >
-            View plans
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink">
-              <ArrowRight className="h-4 w-4" />
-            </span>
-          </button>
         </div>
       </section>
 
       {/* Footer */}
-      <footer className="bg-ink px-5 py-14 text-cream lg:px-8">
+      <footer className="warm-dark overflow-hidden px-5 pb-8 pt-16 text-cream lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col justify-between gap-10 border-b border-white/10 pb-10 sm:flex-row">
             <div>
               <Wordmark className="text-cream" />
               <p className="mt-4 max-w-xs text-sm leading-relaxed text-cream/50">
-                Fitness coaching that fits Indian kitchens, small gyms, and busy weeks.
+                Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-10 sm:gap-16">
@@ -632,12 +674,43 @@ function Landing() {
               </div>
             </div>
           </div>
-          <div className="flex flex-col justify-between gap-3 pt-6 text-[11px] text-cream/35 sm:flex-row">
-            <p>© {new Date().getFullYear()} FitMentor. Built in India.</p>
+          <div aria-hidden className="pointer-events-none mt-10 select-none text-center font-wordmark text-[13vw] font-bold leading-none text-cream/5">
+            FITMENTOR
+          </div>
+          <div className="flex flex-col justify-between gap-3 border-t border-white/10 pt-6 text-[11px] text-cream/35 sm:flex-row">
+            <p>© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
             <p>Train · Fuel · Recover · Repeat</p>
           </div>
         </div>
       </footer>
+
+      {downloadUrl && !dlBarDismissed ? (
+        <div className="warm-dark fixed inset-x-3 bottom-3 z-40 flex items-center gap-3 rounded-full border border-white/10 py-2.5 pl-5 pr-2.5 text-cream shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5">
+          <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
+          <a
+            href={downloadUrl}
+            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-ink"
+          >
+            {platform === "ios" ? <Apple className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            Download
+          </a>
+          <button
+            type="button"
+            aria-label="Dismiss download bar"
+            onClick={() => {
+              setDlBarDismissed(true);
+              try {
+                sessionStorage.setItem("fitmentor.dlBarDismissed", "1");
+              } catch {
+                // storage unavailable
+              }
+            }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-cream/70 transition-colors hover:bg-white/10 hover:text-cream"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
 
       <PaywallDialog
         open={paywallOpen}
