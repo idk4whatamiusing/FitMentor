@@ -1055,22 +1055,22 @@ function Coach() {
               Your profile, targets, and training history are already in the room.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
               <SheetTrigger asChild>
                 <button className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground lg:hidden">
                   <History className="h-3.5 w-3.5" /> Recents
                 </button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-[85vw] max-w-80 p-0">
+              <SheetContent side="left" className="w-[85vw] max-w-80 overflow-y-auto overscroll-contain p-0">
                 <SheetHeader className="border-b border-border px-5 py-4">
                   <SheetTitle className="flex items-center gap-2 text-base">
                     <History className="h-4 w-4" /> Recents
                   </SheetTitle>
                 </SheetHeader>
                 <div className="space-y-4 p-4">
-                  {sidebarInfo}
                   {sessionList}
+                  {sidebarInfo}
                 </div>
               </SheetContent>
             </Sheet>
@@ -1080,7 +1080,7 @@ function Coach() {
                   <Flame className="h-3.5 w-3.5" /> Today
                 </button>
               </SheetTrigger>
-              <SheetContent side="right" className="w-[85vw] max-w-80 overflow-y-auto p-0">
+              <SheetContent side="right" className="w-[85vw] max-w-80 overflow-y-auto overscroll-contain p-0">
                 <SheetHeader className="border-b border-border px-5 py-4">
                   <SheetTitle className="flex items-center gap-2 text-base">
                     <Flame className="h-4 w-4" /> Today
@@ -1098,8 +1098,8 @@ function Coach() {
           </div>
         </div>
 
-        <div className="mt-8 grid gap-4 pb-4 lg:grid-cols-[0.24fr_0.52fr_0.24fr]">
-          <aside className="hidden rounded-[1.75rem] border border-border bg-card p-4 lg:block">
+        <div className="mt-8 grid items-start gap-4 pb-4 lg:grid-cols-[0.24fr_0.52fr_0.24fr]">
+          <aside className="sticky top-6 hidden max-h-[calc(100vh-3rem)] overflow-y-auto overscroll-contain rounded-[1.75rem] border border-border bg-card p-4 lg:block">
             <SectionLabel className="px-2">Conversations</SectionLabel>
             <div className="mt-4">{sessionList}</div>
           </aside>
@@ -1355,7 +1355,7 @@ function Coach() {
           </section>
 
           <aside className="hidden lg:block">
-            <div className="sticky top-6">{sidebarInfo}</div>
+            <div className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto overscroll-contain">{sidebarInfo}</div>
           </aside>
         </div>
       </div>

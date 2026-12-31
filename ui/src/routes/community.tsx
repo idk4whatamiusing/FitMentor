@@ -2629,7 +2629,7 @@ function CommunityPage() {
           <div className="mb-2 flex gap-2 lg:hidden">
             <Sheet>
               <SheetTrigger asChild>
-                <button type="button" className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/30 hover:text-foreground">
+                <button type="button" className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
                   <Menu className="h-4 w-4" /> Menu
                 </button>
               </SheetTrigger>
@@ -2644,7 +2644,7 @@ function CommunityPage() {
             </Sheet>
             <Sheet>
               <SheetTrigger asChild>
-                <button type="button" className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-border text-sm font-semibold transition-colors hover:border-foreground/30 hover:text-foreground">
+                <button type="button" className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border px-2 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:border-foreground/30 hover:text-foreground">
                   <Compass className="h-4 w-4" /> Discover
                 </button>
               </SheetTrigger>
