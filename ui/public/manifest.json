@@ -4,8 +4,8 @@
   "description": "AI fitness coaching for India: personalized workouts, Indian meal plans, and a coach that knows your plan.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F7F3ED",
-  "theme_color": "#FF6C04",
+  "background_color": "#F3F0E8",
+  "theme_color": "#5F7031",
   "orientation": "portrait-primary",
   "icons": [
     {

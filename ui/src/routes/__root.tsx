@@ -120,8 +120,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#F7F3ED", media: "(prefers-color-scheme: light)" },
-      { name: "theme-color", content: "#0B0B0B", media: "(prefers-color-scheme: dark)" },
+      { name: "theme-color", content: "#F3F0E8", media: "(prefers-color-scheme: light)" },
+      { name: "theme-color", content: "#141A0B", media: "(prefers-color-scheme: dark)" },
       { title: "FitMentor — Train like you mean it" },
       {
         name: "description",

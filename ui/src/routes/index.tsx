@@ -174,7 +174,7 @@ function Landing() {
   const startTo = loggedIn ? "/home" : "/signup";
 
   return (
-    <div className="relative min-h-screen bg-[#F7F3ED] text-ink [color-scheme:light]">
+    <div className="relative min-h-screen bg-[#F3F0E8] text-ink [color-scheme:light]">
       <header className="absolute inset-x-0 top-0 z-50 text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
           <Wordmark href="/" />
@@ -229,12 +229,12 @@ function Landing() {
           className="absolute inset-0 h-full w-full object-cover object-[62%_center]"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-b from-[#1A120B]/50 via-[#1A120B]/20 to-[#1A120B]/85"
+          className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/50 via-[#141A0B]/20 to-[#141A0B]/85"
           aria-hidden="true"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent to-[#F7F3ED]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent to-[#F3F0E8]"
         />
         <div
           className="pointer-events-none absolute inset-0 hidden lg:grid lg:grid-cols-3"
@@ -396,8 +396,8 @@ function Landing() {
         </div>
       </section>
 
-      {/* Fuel + Coach share ONE uninterrupted Fuel Glow block (no seam) */}
-      <div className="fuel-glow">
+      {/* Fuel + Coach share ONE uninterrupted paper-glow block (no seam) */}
+      <div className="paper-glow">
         <section id="fuel" className="scroll-mt-20 text-ink">
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16 lg:px-8 lg:py-28">
           <motion.div {...fadeUp} className="order-2 lg:order-1">
@@ -462,7 +462,7 @@ function Landing() {
                 "In your language, your call",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-3 text-sm text-ink/80">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-white">
                     <Check className="h-3.5 w-3.5" />
                   </span>
                   {item}
@@ -490,7 +490,7 @@ function Landing() {
                 className="group inline-flex items-center gap-3 rounded-full bg-ink py-2 pl-6 pr-2 text-sm font-semibold text-cream transition-transform hover:-translate-y-0.5"
               >
                 Ask the coach
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-ink transition-transform group-hover:translate-x-0.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange text-white transition-transform group-hover:translate-x-0.5">
                   <ArrowRight className="h-4 w-4" />
                 </span>
               </Link>
@@ -503,7 +503,7 @@ function Landing() {
               alt="Athlete training with free weights"
               className="h-56 w-full rounded-[2rem] object-cover object-[center_30%] sm:h-64"
             />
-            <div className="mt-5 w-full rounded-3xl border border-ink/10 bg-white/90 p-5 shadow-xl ring-1 ring-orange/20 backdrop-blur-sm">
+            <div className="mt-5 w-full rounded-3xl border border-ink/10 bg-[#FBFAF6]/90 p-5 shadow-xl ring-1 ring-orange/20 backdrop-blur-sm">
               <p className="label-micro text-burnt">FitMentor coach</p>
               <p className="mt-3 text-sm leading-relaxed text-ink/85">
                 "I missed three days. Should I restart the week?"
@@ -612,7 +612,7 @@ function Landing() {
 
       {/* Pricing — soft light card on the continuous background; full paywall lives in the popup */}
       <section id="pricing" className="scroll-mt-20 px-5 py-16 lg:px-8 lg:py-24">
-        <div className="relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] bg-white/70 px-6 py-16 text-center text-ink shadow-[0_30px_70px_-30px_rgba(185,52,0,0.35)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20">
+        <div className="relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] bg-[#FBFAF6]/85 px-6 py-16 text-center text-ink shadow-[0_30px_70px_-30px_rgba(216,27,122,0.30)] ring-1 ring-ink/5 backdrop-blur sm:px-12 lg:py-20">
           <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/20 blur-3xl" />
           <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/10 blur-3xl" />
           <div className="relative">
@@ -626,7 +626,7 @@ function Landing() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <Link
                 to={startTo}
-                className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5"
+                className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
               >
                 Start free
               </Link>
@@ -720,7 +720,7 @@ function Landing() {
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
-            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-ink"
+            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-white"
           >
             {platform === "ios" ? <Apple className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             Download
