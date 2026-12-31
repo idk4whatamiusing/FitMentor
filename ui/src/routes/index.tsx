@@ -104,7 +104,7 @@ function BlockLetter({ ch }: { ch: string }) {
   return (
     <span
       aria-hidden
-      className="flex h-full w-full items-center justify-center font-sans text-[19vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] [-webkit-text-stroke:2px_#FBFAF6] sm:text-[clamp(90px,17vw,280px)]"
+      className="flex h-full w-full items-center justify-center font-sans text-[13vw] font-black leading-none text-[#FBFAF6] [text-shadow:0_4px_24px_rgba(0,0,0,0.45)] [-webkit-text-stroke:2px_#FBFAF6] sm:text-[clamp(80px,13vw,210px)]"
     >
       {ch}
     </span>
@@ -820,11 +820,11 @@ function Landing() {
         className="fixed inset-x-0 bottom-0 z-40 h-[clamp(110px,20svh,220px)] overflow-hidden"
       >
         <motion.div
-          className="flex h-full w-[112vw]"
+          className="mx-[6vw] flex h-full w-[88vw]"
           style={{ x: stripX }}
         >
           {"FITMENTOR".split("").map((ch, i) => (
-            <div key={i} className="relative h-full flex-1 overflow-hidden">
+            <div key={i} className="relative h-full min-w-0 flex-1">
               <BlockLetter ch={ch} />
             </div>
           ))}
