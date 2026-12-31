@@ -103,8 +103,8 @@ const routesPath = join(root, "ui/dist/_routes.json");
 const routes = JSON.parse(readFileSync(routesPath, "utf8"));
 routes.exclude = [
   ...new Set([
-    ...routes.exclude.filter((route) => !route.startsWith("/videos/exercises/")),
     "/videos/exercises/*",
+    ...routes.exclude.filter((route) => !route.startsWith("/videos/exercises/")),
   ]),
 ];
 writeFileSync(routesPath, `${JSON.stringify(routes, null, 2)}\n`);

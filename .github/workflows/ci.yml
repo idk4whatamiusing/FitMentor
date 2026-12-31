@@ -54,7 +54,7 @@ jobs:
         run: node ../scripts/prepare-exercise-videos.mjs
       - name: Trim _routes.json to Cloudflare limits
         if: github.ref == 'refs/heads/main'
-        run: node -e "const fs=require('fs');const p='dist/_routes.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.exclude=(d.exclude||[]).slice(0,99);d.include=(d.include||[]).slice(0,99);fs.writeFileSync(p,JSON.stringify(d,null,2))"
+        run: node -e "const fs=require('fs');const p='dist/_routes.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.exclude=[...new Set(['/videos/exercises/*',...(d.exclude||[])])].slice(0,99);d.include=(d.include||[]).slice(0,99);fs.writeFileSync(p,JSON.stringify(d,null,2))"
       - name: Deploy to Cloudflare Pages
         if: github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v4.1.3
