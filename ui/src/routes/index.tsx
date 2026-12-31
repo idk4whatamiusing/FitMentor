@@ -7,6 +7,7 @@ import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import { PaywallDialog } from "@/components/Paywall";
 import { fetchSubscription } from "@/services/sync";
+import { recordLandingVisit } from "@/services/api-proxy";
 import { getPlanName, saveSubscription, type PlanTier } from "@/utils/subscription";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
@@ -65,8 +66,12 @@ function Landing() {
     try {
       const utm = new URLSearchParams(window.location.search).get("utm_source");
       if (utm) localStorage.setItem("fitmentor.utmSource", utm.slice(0, 60));
+      if (!sessionStorage.getItem("fitmentor.landingCounted")) {
+        sessionStorage.setItem("fitmentor.landingCounted", "1");
+        void recordLandingVisit({ data: { source: utm ?? undefined } }).catch(() => undefined);
+      }
     } catch {
-      // storage unavailable — attribution just stays blank
+      // storage unavailable — attribution/analytics just stay blank
     }
   }, []);
 

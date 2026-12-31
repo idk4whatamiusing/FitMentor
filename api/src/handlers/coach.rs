@@ -371,6 +371,7 @@ pub async fn chat(
     if !attachments.is_empty() {
         let attach_tier = quota::tier_for_user(store, &auth_user.user_id).await?;
         if quota::tier_rank(&attach_tier) < quota::tier_rank("premium") {
+            quota::bump_analytics_day(store, "gate_block:coach_attach").await;
             let keys: Vec<String> = attachments.iter().map(|a| a.key.clone()).collect();
             vision::delete_ai_keys(&state, &keys).await;
             return Err(ApiError::BadRequest(

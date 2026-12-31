@@ -197,6 +197,9 @@ struct AdminUser {
     created_at: String,
     kind: String,
     banned: bool,
+    passkey_count: usize,
+    totp_enabled: bool,
+    signup_source: String,
 }
 
 impl AdminUser {
@@ -230,6 +233,14 @@ async fn all_users(store: &DynamoStore) -> Result<Vec<AdminUser>, ApiError> {
                 }
             },
             banned: row.payload.get("banned").and_then(Value::as_bool) == Some(true),
+            passkey_count: row
+                .payload
+                .get("passkeys")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0),
+            totp_enabled: row.payload.get("totp_enabled").and_then(Value::as_bool) == Some(true),
+            signup_source: field(row, "signup_source").to_string(),
         })
         .filter(|user| !user.id.is_empty())
         .collect())
@@ -313,8 +324,20 @@ pub async fn overview(
     let mut active_7d = 0i64;
     let mut active_30d = 0i64;
     let mut ai_actions_month = 0i64;
-    // (created date, set of active dates) per real user, for retention.
-    let mut user_activity: Vec<(chrono::NaiveDate, HashSet<String>)> = Vec::new();
+    // (created date, active dates, current tier, signup source) per real user.
+    type ActivityEntry = (chrono::NaiveDate, HashSet<String>, String, String);
+    let mut user_activity: Vec<ActivityEntry> = Vec::new();
+    let mut adoption_passkey = 0i64;
+    let mut adoption_totp = 0i64;
+    let mut first_workout_days: Vec<i64> = Vec::new();
+    let mut first_chat_days: Vec<i64> = Vec::new();
+    let mut top_ai: Vec<(i64, String, String, String)> = Vec::new();
+    let mut streak_buckets: [i64; 4] = [0, 0, 0, 0];
+    let mut lifecycle_new_by_tier: HashMap<String, i64> = HashMap::new();
+    let mut lifecycle_canceled = 0i64;
+    let mut lifecycle_past_due_now = 0i64;
+    let mut lifecycle_active_paid = 0i64;
+    let mut signups_by_source_range: HashMap<String, i64> = HashMap::new();
     let month_bucket = format!("m:{}", now.format("%Y-%m"));
     let mut plan_counts: HashMap<String, i64> = HashMap::new();
     let mut funnel_profile = 0i64;
@@ -324,6 +347,20 @@ pub async fn overview(
         let log_list = log_rows(store, &user.id).await;
         if log_list.iter().any(|(_, done)| *done) {
             funnel_workout += 1;
+            if user.created_at.len() >= 10 {
+                if let (Ok(created), Some(first)) = (
+                    chrono::NaiveDate::parse_from_str(&user.created_at[..10], "%Y-%m-%d"),
+                    log_list
+                        .iter()
+                        .filter(|(_, done)| *done)
+                        .map(|(d, _)| d.as_str())
+                        .min(),
+                ) {
+                    if let Ok(first_date) = chrono::NaiveDate::parse_from_str(first, "%Y-%m-%d") {
+                        first_workout_days.push((first_date - created).num_days());
+                    }
+                }
+            }
         }
         if let Ok(Some((profile, _))) = dynamo_user::find_profile(store, &user.id).await {
             if profile
@@ -334,24 +371,125 @@ pub async fn overview(
                 funnel_profile += 1;
             }
         }
-        if matches!(
-            store.query(&user_partition("chat_sessions", &user.sub)).await,
-            Ok(rows) if !rows.is_empty()
-        ) {
+        let chat_rows = store
+            .query(&user_partition("chat_sessions", &user.sub))
+            .await
+            .unwrap_or_default();
+        if !chat_rows.is_empty() {
             funnel_chat += 1;
+            if user.created_at.len() >= 10 {
+                if let Ok(created) =
+                    chrono::NaiveDate::parse_from_str(&user.created_at[..10], "%Y-%m-%d")
+                {
+                    let first_chat = chat_rows
+                        .iter()
+                        .filter_map(|r| field(r, "created_at").get(..10).map(|d| d.to_string()))
+                        .min();
+                    if let Some(first) = first_chat {
+                        if let Ok(first_date) =
+                            chrono::NaiveDate::parse_from_str(&first, "%Y-%m-%d")
+                        {
+                            first_chat_days.push((first_date - created).num_days());
+                        }
+                    }
+                }
+            }
         }
         let tier = quota::tier_for_user(store, &user.sub)
             .await
             .unwrap_or_else(|_| "free".to_string());
-        *plan_counts.entry(tier).or_insert(0) += 1;
+        *plan_counts.entry(tier.clone()).or_insert(0) += 1;
+        if user.passkey_count > 0 {
+            adoption_passkey += 1;
+        }
+        if user.totp_enabled {
+            adoption_totp += 1;
+        }
+        if in_window(&user.created_at, range_days) {
+            let src = if user.signup_source.trim().is_empty() {
+                "Unknown".to_string()
+            } else {
+                user.signup_source.trim().to_string()
+            };
+            *signups_by_source_range.entry(src).or_insert(0) += 1;
+        }
+        if let Ok(subs) = store
+            .query(&user_partition("subscriptions", &user.id))
+            .await
+        {
+            let mut user_active_paid = false;
+            let mut user_past_due = false;
+            for row in &subs {
+                let st = field(row, "status");
+                let stier = field(row, "tier");
+                if matches!(st, "active" | "past_due") {
+                    user_active_paid = true;
+                }
+                if st == "past_due" {
+                    user_past_due = true;
+                }
+                if in_window(field(row, "created_at"), range_days)
+                    && matches!(stier, "pro" | "premium" | "unlimited")
+                {
+                    *lifecycle_new_by_tier.entry(stier.to_string()).or_insert(0) += 1;
+                }
+                if matches!(st, "canceled" | "revoked")
+                    && in_window(field(row, "updated_at"), range_days)
+                {
+                    lifecycle_canceled += 1;
+                }
+            }
+            if user_active_paid {
+                lifecycle_active_paid += 1;
+            }
+            if user_past_due {
+                lifecycle_past_due_now += 1;
+            }
+        }
+        let workout_dates: Vec<String> = log_list
+            .iter()
+            .filter(|(_, done)| *done)
+            .map(|(date, _)| date.clone())
+            .collect();
+        {
+            let set: HashSet<&str> = workout_dates.iter().map(|d| d.as_str()).collect();
+            let mut streak = 0i64;
+            let mut day = now.date_naive();
+            loop {
+                let key = day.format("%Y-%m-%d").to_string();
+                if set.contains(key.as_str()) {
+                    streak += 1;
+                    day -= Duration::days(1);
+                } else {
+                    break;
+                }
+            }
+            let bucket = if streak == 0 {
+                0
+            } else if streak <= 6 {
+                1
+            } else if streak <= 29 {
+                2
+            } else {
+                3
+            };
+            streak_buckets[bucket] += 1;
+        }
         let dates: Vec<String> = log_list.into_iter().map(|(date, _)| date).collect();
         if user.created_at.len() >= 10 {
             if let Ok(created_date) =
                 chrono::NaiveDate::parse_from_str(&user.created_at[..10], "%Y-%m-%d")
             {
+                let source = if user.signup_source.trim().is_empty() {
+                    "Unknown".to_string()
+                } else {
+                    user.signup_source.trim().to_string()
+                };
                 user_activity.push((
                     created_date,
                     dates.iter().cloned().collect::<HashSet<String>>(),
+                    tier.clone(),
+                    source,
                 ));
             }
         }
@@ -374,13 +512,21 @@ pub async fn overview(
                 }
             }
         }
+        let mut user_month_used = 0i64;
         if let Ok(rows) = store.query(&user_partition("ai_quota_v2", &user.sub)).await {
             for row in &rows {
                 if field(row, "bucket") == month_bucket {
+                    user_month_used += num(row, "used");
                     ai_actions_month += num(row, "used");
                 }
             }
         }
+        top_ai.push((
+            user_month_used,
+            user.name.clone(),
+            user.email.clone(),
+            tier.clone(),
+        ));
     }
 
     let signups_by_date: HashMap<String, i64> = real.iter().fold(HashMap::new(), |mut map, u| {
@@ -424,11 +570,14 @@ pub async fn overview(
         }
     }
 
-    // AI usage per day + per feature over the selected range.
+    // AI usage per day + per feature over the selected range (+ previous
+    // range for deltas), plus product analytics counters (analytics_day).
     let mut ai_by_date: HashMap<String, i64> = HashMap::new();
     let mut feature_totals: HashMap<String, i64> = HashMap::new();
+    let mut feature_prev: HashMap<String, i64> = HashMap::new();
     let mut ai_denials_range = 0i64;
-    for offset in 0..range_days {
+    for offset in 0..range_days * 2 {
+        let in_current = offset < range_days;
         let date = (now.date_naive() - Duration::days(offset))
             .format("%Y-%m-%d")
             .to_string();
@@ -441,11 +590,52 @@ pub async fn overview(
                 let used = num(row, "used");
                 match key {
                     "total" => {
-                        ai_by_date.insert(date.clone(), used);
+                        if in_current {
+                            ai_by_date.insert(date.clone(), used);
+                        }
                     }
-                    "denied" => ai_denials_range += used,
+                    "denied" => {
+                        if in_current {
+                            ai_denials_range += used;
+                        }
+                    }
                     "" => {}
-                    other => *feature_totals.entry(other.to_string()).or_insert(0) += used,
+                    other => {
+                        if in_current {
+                            *feature_totals.entry(other.to_string()).or_insert(0) += used;
+                        } else {
+                            *feature_prev.entry(other.to_string()).or_insert(0) += used;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut visits_by_date: HashMap<String, i64> = HashMap::new();
+    let mut visits_by_source: HashMap<String, i64> = HashMap::new();
+    let mut gate_block_totals: HashMap<String, i64> = HashMap::new();
+    let mut action_counters: HashMap<String, i64> = HashMap::new();
+    let mut visits_total = 0i64;
+    for offset in 0..range_days {
+        let date = (now.date_naive() - Duration::days(offset))
+            .format("%Y-%m-%d")
+            .to_string();
+        if let Ok(rows) = store
+            .query(&entity_partition("analytics_day", "DAY", &date))
+            .await
+        {
+            for row in &rows {
+                let key = field(row, "key");
+                let used = num(row, "used");
+                if key == "visits" {
+                    *visits_by_date.entry(date.clone()).or_insert(0) += used;
+                    visits_total += used;
+                } else if let Some(src) = key.strip_prefix("visit_src:") {
+                    *visits_by_source.entry(src.to_string()).or_insert(0) += used;
+                } else if let Some(f) = key.strip_prefix("gate_block:") {
+                    *gate_block_totals.entry(f.to_string()).or_insert(0) += used;
+                } else if !key.is_empty() {
+                    *action_counters.entry(key.to_string()).or_insert(0) += used;
                 }
             }
         }
@@ -462,56 +652,56 @@ pub async fn overview(
                 "active": active_by_date.get(&date).copied().unwrap_or(0),
                 "ai": ai_by_date.get(&date).copied().unwrap_or(0),
                 "posts": posts_by_date.get(&date).copied().unwrap_or(0),
+                "visits": visits_by_date.get(&date).copied().unwrap_or(0),
             })
         })
         .collect();
 
     // Retention: share of a signup cohort active again in a later window
     // (days 6–13 after signup ≈ week-1 return; days 27–34 ≈ week-5 return).
-    let retention_for =
-        |users: &[(chrono::NaiveDate, HashSet<String>)], start: i64, end: i64| -> Value {
-            let mut eligible = 0i64;
-            let mut retained = 0i64;
-            for (created_date, dates) in users {
-                let signup_age = (now.date_naive() - *created_date).num_days();
-                if signup_age < end {
-                    continue;
-                }
-                eligible += 1;
-                let returned = dates.iter().any(|date| {
-                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-                        .map(|day| {
-                            let age = (day - *created_date).num_days();
-                            (start..=end).contains(&age)
-                        })
-                        .unwrap_or(false)
-                });
-                if returned {
-                    retained += 1;
-                }
+    let retention_for = |users: &[ActivityEntry], start: i64, end: i64| -> Value {
+        let mut eligible = 0i64;
+        let mut retained = 0i64;
+        for (created_date, dates, ..) in users {
+            let signup_age = (now.date_naive() - *created_date).num_days();
+            if signup_age < end {
+                continue;
             }
-            json!({
-                "eligible": eligible,
-                "retained": retained,
-                "rate": if eligible > 0 {
-                    serde_json::json!((retained as f64 / eligible as f64 * 1000.0).round() / 10.0)
-                } else {
-                    Value::Null
-                },
-            })
-        };
+            eligible += 1;
+            let returned = dates.iter().any(|date| {
+                chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                    .map(|day| {
+                        let age = (day - *created_date).num_days();
+                        (start..=end).contains(&age)
+                    })
+                    .unwrap_or(false)
+            });
+            if returned {
+                retained += 1;
+            }
+        }
+        json!({
+            "eligible": eligible,
+            "retained": retained,
+            "rate": if eligible > 0 {
+                serde_json::json!((retained as f64 / eligible as f64 * 1000.0).round() / 10.0)
+            } else {
+                Value::Null
+            },
+        })
+    };
     let retention_week1 = retention_for(&user_activity, 6, 13);
     let retention_week5 = retention_for(&user_activity, 27, 34);
 
     // Signup-week cohorts for the retention heatmap.
-    let mut by_week: HashMap<String, Vec<(chrono::NaiveDate, HashSet<String>)>> = HashMap::new();
-    for (created_date, dates) in &user_activity {
+    let mut by_week: HashMap<String, Vec<ActivityEntry>> = HashMap::new();
+    for (created_date, dates, tier, source) in &user_activity {
         let monday =
             *created_date - Duration::days(created_date.weekday().num_days_from_monday() as i64);
         by_week
             .entry(monday.format("%Y-%m-%d").to_string())
             .or_default()
-            .push((*created_date, dates.clone()));
+            .push((*created_date, dates.clone(), tier.clone(), source.clone()));
     }
     let mut cohort_keys: Vec<String> = by_week.keys().cloned().collect();
     cohort_keys.sort_by(|a, b| b.cmp(a));
@@ -563,7 +753,7 @@ pub async fn overview(
     let active_in = |start: &str, end: &str| -> i64 {
         user_activity
             .iter()
-            .filter(|(_, dates)| {
+            .filter(|(_, dates, ..)| {
                 dates
                     .iter()
                     .any(|d| d.as_str() >= start && d.as_str() <= end)
@@ -603,7 +793,15 @@ pub async fn overview(
     };
     let mut ai_by_feature: Vec<Value> = feature_totals
         .into_iter()
-        .map(|(feature, total)| json!({ "feature": feature, "total": total }))
+        .map(|(feature, total)| {
+            let previous = feature_prev.get(&feature).copied().unwrap_or(0);
+            json!({
+                "feature": feature,
+                "total": total,
+                "previous": previous,
+                "changePct": change_pct(total, previous),
+            })
+        })
         .collect();
     ai_by_feature.sort_by(|a, b| {
         b.get("total")
@@ -611,6 +809,127 @@ pub async fn overview(
             .unwrap_or(0)
             .cmp(&a.get("total").and_then(Value::as_i64).unwrap_or(0))
     });
+
+    fn median_days(values: &mut [i64]) -> Option<i64> {
+        if values.is_empty() {
+            return None;
+        }
+        values.sort_unstable();
+        let n = values.len();
+        Some(if n % 2 == 1 {
+            values[n / 2]
+        } else {
+            (values[n / 2 - 1] + values[n / 2]) / 2
+        })
+    }
+    let mut fw_median_input = first_workout_days.clone();
+    let mut fc_median_input = first_chat_days.clone();
+    let median_days_to_workout = median_days(&mut fw_median_input);
+    let median_days_to_chat = median_days(&mut fc_median_input);
+
+    let mut retention_by_plan = serde_json::Map::new();
+    for tier in ["free", "pro", "premium", "unlimited"] {
+        let group: Vec<ActivityEntry> = user_activity
+            .iter()
+            .filter(|e| e.2 == tier)
+            .cloned()
+            .collect();
+        retention_by_plan.insert(
+            tier.to_string(),
+            json!({
+                "week1": retention_for(&group, 6, 13),
+                "week5": retention_for(&group, 27, 34),
+            }),
+        );
+    }
+    let mut by_source_groups: HashMap<String, Vec<ActivityEntry>> = HashMap::new();
+    for entry in &user_activity {
+        by_source_groups
+            .entry(entry.3.clone())
+            .or_default()
+            .push(entry.clone());
+    }
+    let mut retention_by_source: Vec<Value> = by_source_groups
+        .into_iter()
+        .map(|(source, group)| {
+            json!({
+                "source": source,
+                "total": group.len(),
+                "week1": retention_for(&group, 6, 13),
+                "week5": retention_for(&group, 27, 34),
+            })
+        })
+        .collect();
+    retention_by_source.sort_by(|a, b| {
+        b.get("total")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .cmp(&a.get("total").and_then(Value::as_i64).unwrap_or(0))
+    });
+
+    let mut source_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    source_keys.extend(visits_by_source.keys().cloned());
+    source_keys.extend(signups_by_source_range.keys().cloned());
+    let mut sources: Vec<Value> = source_keys
+        .into_iter()
+        .map(|source| {
+            let visits = visits_by_source.get(&source).copied().unwrap_or(0);
+            let signups = signups_by_source_range.get(&source).copied().unwrap_or(0);
+            json!({
+                "source": source,
+                "visits": visits,
+                "signups": signups,
+                "conversionPct": if visits > 0 {
+                    json!((signups as f64 / visits as f64 * 1000.0).round() / 10.0)
+                } else {
+                    Value::Null
+                },
+            })
+        })
+        .collect();
+    sources.sort_by(|a, b| {
+        b.get("visits")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .cmp(&a.get("visits").and_then(Value::as_i64).unwrap_or(0))
+    });
+
+    let pct_of = |part: i64, total: i64| -> Value {
+        if total > 0 {
+            json!((part as f64 / total as f64 * 1000.0).round() / 10.0)
+        } else {
+            Value::Null
+        }
+    };
+    let new_paid_total: i64 = lifecycle_new_by_tier.values().sum();
+    let churn_base = lifecycle_active_paid + lifecycle_canceled;
+    let mut top_ai_sorted = top_ai.clone();
+    top_ai_sorted.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let top_ai_users: Vec<Value> = top_ai_sorted
+        .into_iter()
+        .take(10)
+        .map(|(used, name, email, plan)| {
+            json!({ "name": name, "email": email, "used": used, "plan": plan })
+        })
+        .collect();
+    let mut gate_blocks: Vec<Value> = gate_block_totals
+        .into_iter()
+        .map(|(feature, count)| json!({ "feature": feature, "count": count }))
+        .collect();
+    gate_blocks.sort_by(|a, b| {
+        b.get("count")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .cmp(&a.get("count").and_then(Value::as_i64).unwrap_or(0))
+    });
+    let comments_in_range = feed_rows
+        .iter()
+        .filter(|row| {
+            matches!(row.payload.get("parent_id"), Some(Value::String(s)) if !s.is_empty())
+                && num(row, "hidden") == 0
+                && in_window(field(row, "created_at"), range_days)
+        })
+        .count() as i64;
 
     Ok(Json(json!({
         "isAdmin": admin,
@@ -662,6 +981,56 @@ pub async fn overview(
         "costPerUserInr": cost_per_user,
         "budgetUsedPct": budget_used_pct,
         "unitCostInr": unit_cost,
+        "visits": visits_total,
+        "visitSignupPct": if visits_total > 0 {
+            json!((signup_current as f64 / visits_total as f64 * 1000.0).round() / 10.0)
+        } else {
+            Value::Null
+        },
+        "sources": sources,
+        "retentionByPlan": Value::Object(retention_by_plan),
+        "retentionBySource": retention_by_source,
+        "lifecycle": {
+            "newByTier": {
+                "pro": lifecycle_new_by_tier.get("pro").copied().unwrap_or(0),
+                "premium": lifecycle_new_by_tier.get("premium").copied().unwrap_or(0),
+                "unlimited": lifecycle_new_by_tier.get("unlimited").copied().unwrap_or(0),
+            },
+            "newPaidTotal": new_paid_total,
+            "canceled": lifecycle_canceled,
+            "pastDueNow": lifecycle_past_due_now,
+            "activePaid": lifecycle_active_paid,
+        },
+        "churnPct": pct_of(lifecycle_canceled, churn_base),
+        "adoption": {
+            "passkeyUsers": adoption_passkey,
+            "passkeyPct": pct_of(adoption_passkey, real.len() as i64),
+            "totpUsers": adoption_totp,
+            "totpPct": pct_of(adoption_totp, real.len() as i64),
+            "totalReal": real.len(),
+        },
+        "platformLogins": {
+            "web": action_counters.get("login:web").copied().unwrap_or(0),
+            "native": action_counters.get("login:native").copied().unwrap_or(0),
+            "unknown": action_counters.get("login:unknown").copied().unwrap_or(0),
+        },
+        "productActions": {
+            "dmSent": action_counters.get("dm_sent").copied().unwrap_or(0),
+            "passkeyAdded": action_counters.get("passkey_added").copied().unwrap_or(0),
+            "totpEnabled": action_counters.get("totp_enabled").copied().unwrap_or(0),
+            "comments": comments_in_range,
+        },
+        "gateBlocks": gate_blocks,
+        "topAiUsers": top_ai_users,
+        "medianDaysToWorkout": median_days_to_workout,
+        "medianDaysToChat": median_days_to_chat,
+        "streakBuckets": {
+            "zero": streak_buckets[0],
+            "oneToSix": streak_buckets[1],
+            "sevenTo29": streak_buckets[2],
+            "thirtyPlus": streak_buckets[3],
+        },
+        "stickinessPct": pct_of(active_today, active_30d),
     })))
 }
 

@@ -608,6 +608,7 @@ async fn process_review(
         _ => ("premium", "Photo analysis"),
     };
     if quota::tier_rank(&tier) < quota::tier_rank(required) {
+        quota::bump_analytics_day(&state.dynamo, &format!("gate_block:{purpose}")).await;
         let plan_name = if required == "premium" { "Pro" } else { "Plus" };
         return Err(ApiError::BadRequest(format!(
             "{feature_name} is a {plan_name} feature — upgrade to unlock it."

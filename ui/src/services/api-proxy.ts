@@ -12,6 +12,7 @@ function authHeaders(sub: string, email?: string): Record<string, string> {
     "X-Api-Key": apiKey ?? "",
     "X-User-Id": sub,
     "Content-Type": "application/json",
+    "X-Platform": "web",
   };
   if (email) h["X-User-Email"] = email;
   return h;
@@ -254,6 +255,21 @@ async function adminFetch(path: string, init?: RequestInit) {
   if (!res.ok) return null;
   return res.json();
 }
+
+export const recordLandingVisit = createServerFn({ method: "POST" })
+  .validator((d: { source?: string } | undefined) => d ?? {})
+  .handler(async ({ data }) => {
+    try {
+      await fetch(`${apiUrl()}/v1/analytics/landing-visit`, {
+        method: "POST",
+        headers: apiKeyHeaders(),
+        body: JSON.stringify({ source: data?.source ?? "" }),
+      });
+    } catch {
+      // analytics is fire-and-forget
+    }
+    return { ok: true as const };
+  });
 
 export const proxyAdminOverview = createServerFn({ method: "GET" })
   .validator((d: unknown) => d as { days?: number })

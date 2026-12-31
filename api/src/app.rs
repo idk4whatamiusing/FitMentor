@@ -105,6 +105,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/me/appeal", post(auth_api::appeal))
         .route("/v1/me/attribution", post(auth_api::attribution))
         .route("/v1/analytics/landing-visit", post(auth_api::landing_visit))
+        .route("/v1/auth/platform-login", post(auth_api::platform_login))
         // user
         .route("/v1/user/me", get(user::get_me))
         .route("/v1/user/exists", get(user::exists))

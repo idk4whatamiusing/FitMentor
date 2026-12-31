@@ -26,6 +26,13 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
+import { Route as AdminCommunityRouteImport } from './routes/admin/community'
+import { Route as AdminFeaturesRouteImport } from './routes/admin/features'
+import { Route as AdminOverviewRouteImport } from './routes/admin/overview'
+import { Route as AdminRetentionRouteImport } from './routes/admin/retention'
+import { Route as AdminRevenueRouteImport } from './routes/admin/revenue'
+import { Route as AdminTrafficRouteImport } from './routes/admin/traffic'
+import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AuthResetRouteImport } from './routes/auth.reset'
 import { Route as AuthSecondFactorRouteImport } from './routes/auth.second-factor'
 import { Route as AuthVerifyRouteImport } from './routes/auth.verify'
@@ -117,6 +124,41 @@ const WorkoutsRoute = WorkoutsRouteImport.update({
   path: '/workouts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminCommunityRoute = AdminCommunityRouteImport.update({
+  id: '/community',
+  path: '/community',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminFeaturesRoute = AdminFeaturesRouteImport.update({
+  id: '/features',
+  path: '/features',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminOverviewRoute = AdminOverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminRetentionRoute = AdminRetentionRouteImport.update({
+  id: '/retention',
+  path: '/retention',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminRevenueRoute = AdminRevenueRouteImport.update({
+  id: '/revenue',
+  path: '/revenue',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminTrafficRoute = AdminTrafficRouteImport.update({
+  id: '/traffic',
+  path: '/traffic',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AuthResetRoute = AuthResetRouteImport.update({
   id: '/auth/reset',
   path: '/auth/reset',
@@ -145,7 +187,7 @@ const AuthGoogleCallbackRoute = AuthGoogleCallbackRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/coach': typeof CoachRoute
   '/community': typeof CommunityRoute
   '/dashboard': typeof DashboardRoute
@@ -161,6 +203,13 @@ export interface FileRoutesByFullPath {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/admin/community': typeof AdminCommunityRoute
+  '/admin/features': typeof AdminFeaturesRoute
+  '/admin/overview': typeof AdminOverviewRoute
+  '/admin/retention': typeof AdminRetentionRoute
+  '/admin/revenue': typeof AdminRevenueRoute
+  '/admin/traffic': typeof AdminTrafficRoute
+  '/admin/users': typeof AdminUsersRoute
   '/auth/reset': typeof AuthResetRoute
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
@@ -169,7 +218,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/coach': typeof CoachRoute
   '/community': typeof CommunityRoute
   '/dashboard': typeof DashboardRoute
@@ -185,6 +234,13 @@ export interface FileRoutesByTo {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/admin/community': typeof AdminCommunityRoute
+  '/admin/features': typeof AdminFeaturesRoute
+  '/admin/overview': typeof AdminOverviewRoute
+  '/admin/retention': typeof AdminRetentionRoute
+  '/admin/revenue': typeof AdminRevenueRoute
+  '/admin/traffic': typeof AdminTrafficRoute
+  '/admin/users': typeof AdminUsersRoute
   '/auth/reset': typeof AuthResetRoute
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
@@ -194,7 +250,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/coach': typeof CoachRoute
   '/community': typeof CommunityRoute
   '/dashboard': typeof DashboardRoute
@@ -210,6 +266,13 @@ export interface FileRoutesById {
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
+  '/admin/community': typeof AdminCommunityRoute
+  '/admin/features': typeof AdminFeaturesRoute
+  '/admin/overview': typeof AdminOverviewRoute
+  '/admin/retention': typeof AdminRetentionRoute
+  '/admin/revenue': typeof AdminRevenueRoute
+  '/admin/traffic': typeof AdminTrafficRoute
+  '/admin/users': typeof AdminUsersRoute
   '/auth/reset': typeof AuthResetRoute
   '/auth/second-factor': typeof AuthSecondFactorRoute
   '/auth/verify': typeof AuthVerifyRoute
@@ -236,6 +299,13 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/admin/community'
+    | '/admin/features'
+    | '/admin/overview'
+    | '/admin/retention'
+    | '/admin/revenue'
+    | '/admin/traffic'
+    | '/admin/users'
     | '/auth/reset'
     | '/auth/second-factor'
     | '/auth/verify'
@@ -260,6 +330,13 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/admin/community'
+    | '/admin/features'
+    | '/admin/overview'
+    | '/admin/retention'
+    | '/admin/revenue'
+    | '/admin/traffic'
+    | '/admin/users'
     | '/auth/reset'
     | '/auth/second-factor'
     | '/auth/verify'
@@ -284,6 +361,13 @@ export interface FileRouteTypes {
     | '/tools'
     | '/train'
     | '/workouts'
+    | '/admin/community'
+    | '/admin/features'
+    | '/admin/overview'
+    | '/admin/retention'
+    | '/admin/revenue'
+    | '/admin/traffic'
+    | '/admin/users'
     | '/auth/reset'
     | '/auth/second-factor'
     | '/auth/verify'
@@ -293,7 +377,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AdminRoute: typeof AdminRoute
+  AdminRoute: typeof AdminRouteWithChildren
   CoachRoute: typeof CoachRoute
   CommunityRoute: typeof CommunityRoute
   DashboardRoute: typeof DashboardRoute
@@ -437,6 +521,55 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkoutsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/community': {
+      id: '/admin/community'
+      path: '/community'
+      fullPath: '/admin/community'
+      preLoaderRoute: typeof AdminCommunityRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/features': {
+      id: '/admin/features'
+      path: '/features'
+      fullPath: '/admin/features'
+      preLoaderRoute: typeof AdminFeaturesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/overview': {
+      id: '/admin/overview'
+      path: '/overview'
+      fullPath: '/admin/overview'
+      preLoaderRoute: typeof AdminOverviewRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/retention': {
+      id: '/admin/retention'
+      path: '/retention'
+      fullPath: '/admin/retention'
+      preLoaderRoute: typeof AdminRetentionRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/revenue': {
+      id: '/admin/revenue'
+      path: '/revenue'
+      fullPath: '/admin/revenue'
+      preLoaderRoute: typeof AdminRevenueRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/traffic': {
+      id: '/admin/traffic'
+      path: '/traffic'
+      fullPath: '/admin/traffic'
+      preLoaderRoute: typeof AdminTrafficRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/auth/reset': {
       id: '/auth/reset'
       path: '/auth/reset'
@@ -475,9 +608,31 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminRouteChildren {
+  AdminCommunityRoute: typeof AdminCommunityRoute
+  AdminFeaturesRoute: typeof AdminFeaturesRoute
+  AdminOverviewRoute: typeof AdminOverviewRoute
+  AdminRetentionRoute: typeof AdminRetentionRoute
+  AdminRevenueRoute: typeof AdminRevenueRoute
+  AdminTrafficRoute: typeof AdminTrafficRoute
+  AdminUsersRoute: typeof AdminUsersRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminCommunityRoute: AdminCommunityRoute,
+  AdminFeaturesRoute: AdminFeaturesRoute,
+  AdminOverviewRoute: AdminOverviewRoute,
+  AdminRetentionRoute: AdminRetentionRoute,
+  AdminRevenueRoute: AdminRevenueRoute,
+  AdminTrafficRoute: AdminTrafficRoute,
+  AdminUsersRoute: AdminUsersRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AdminRoute: AdminRoute,
+  AdminRoute: AdminRouteWithChildren,
   CoachRoute: CoachRoute,
   CommunityRoute: CommunityRoute,
   DashboardRoute: DashboardRoute,

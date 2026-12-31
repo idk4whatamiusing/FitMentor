@@ -4,6 +4,7 @@
 // `/v1/auth/google` start/poll flow. The API accepts that token on every
 // data route (api/src/auth.rs::require_user), so the native client never
 // needs the web's shared API key.
+import { Capacitor } from "@capacitor/core";
 import type { DailyLog } from "@fitmentor/shared";
 
 const DEFAULT_API_URL = "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws";
@@ -98,6 +99,7 @@ export async function request<T>(path: string, init: RequestInitLite = {}): Prom
   const token = await getToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "X-Platform": Capacitor.getPlatform(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...init.headers,
   };

@@ -6,6 +6,7 @@ export interface AdminActivityDay {
   active: number;
   ai: number;
   posts: number;
+  visits?: number;
 }
 
 export interface AdminRetention {
@@ -63,7 +64,46 @@ export interface AdminOverview {
     retained7: number;
   };
   cohorts: AdminCohort[];
-  aiByFeature: { feature: string; total: number }[];
+  aiByFeature: { feature: string; total: number; previous?: number; changePct?: number | null }[];
+  visits: number;
+  visitSignupPct: number | null;
+  sources: {
+    source: string;
+    visits: number;
+    signups: number;
+    conversionPct: number | null;
+  }[];
+  retentionByPlan: Record<string, { week1: AdminRetention; week5: AdminRetention }>;
+  retentionBySource: {
+    source: string;
+    total: number;
+    week1: AdminRetention;
+    week5: AdminRetention;
+  }[];
+  lifecycle: {
+    newByTier: { pro: number; premium: number; unlimited: number };
+    newPaidTotal: number;
+    canceled: number;
+    pastDueNow: number;
+    activePaid: number;
+  };
+  churnPct: number | null;
+  adoption: {
+    passkeyUsers: number;
+    passkeyPct: number | null;
+    totpUsers: number;
+    totpPct: number | null;
+    totalReal: number;
+  };
+  platformLogins: { web: number; native: number; unknown: number };
+  productActions: { dmSent: number; passkeyAdded: number; totpEnabled: number; comments: number };
+  gateBlocks: { feature: string; count: number }[];
+  topAiUsers: { name: string; email: string; used: number; plan: string }[];
+  medianDaysToWorkout: number | null;
+  medianDaysToChat: number | null;
+  streakBuckets: { zero: number; oneToSix: number; sevenTo29: number; thirtyPlus: number };
+  stickinessPct: number | null;
+  commentsInRange: number;
   aiDenialsRange: number;
   estimatedAiCostMonth: number;
   costPerUserInr: number;

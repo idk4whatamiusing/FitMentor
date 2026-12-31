@@ -317,3 +317,7 @@ export async function proxyAdminLock(): Promise<{ ok: true }> {
   }
   return { ok: true };
 }
+
+export async function recordLandingVisit(_opts?: { data?: { source?: string } }) {
+  return { ok: true as const };
+}

@@ -489,7 +489,11 @@ pub async fn email_signup(State(state): State<AppState>, body: Bytes) -> ApiResu
 }
 
 /// POST /v1/auth/email/login
-pub async fn email_login(State(state): State<AppState>, body: Bytes) -> ApiResult {
+pub async fn email_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
     let request: EmailLoginRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let email = normalize_email(&request.email);
@@ -523,6 +527,7 @@ pub async fn email_login(State(state): State<AppState>, body: Bytes) -> ApiResul
     }
     let user = found.expect("verified implies user exists");
     crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+    bump_login_platform(&state.dynamo, &headers).await;
     if user.totp_enabled == Some(true) && user.totp_secret_enc.is_some() {
         let challenge = auth::issue_token_with_ttl(
             &state.config,
@@ -801,17 +806,74 @@ pub async fn attribution(
 }
 
 /// POST /v1/analytics/landing-visit — API-key only visit counter.
-pub async fn landing_visit(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+pub async fn landing_visit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
     crate::auth::require_api_key(&headers, &state.config)?;
     let day = Utc::now().format("%Y-%m-%d").to_string();
-    crate::handlers::quota::bump_counter(
-        &state.dynamo,
-        &crate::dynamo::entity_partition("analytics_day", "DAY", &day),
-        "visits",
-        Utc::now().timestamp() + 90 * 86_400,
-    )
-    .await;
+    let pk = crate::dynamo::entity_partition("analytics_day", "DAY", &day);
+    let expires = Utc::now().timestamp() + 90 * 86_400;
+    crate::handlers::quota::bump_counter(&state.dynamo, &pk, "visits", expires).await;
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let source: String = parsed
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if !source.is_empty() {
+        crate::handlers::quota::bump_counter(
+            &state.dynamo,
+            &pk,
+            &format!("visit_src:{source}"),
+            expires,
+        )
+        .await;
+    }
     Ok(Json(json!({ "ok": true })))
+}
+
+/// POST /v1/auth/platform-login — API-key callers (Pages web login) record
+/// a web login for platform split metrics. Body: { platform }.
+pub async fn platform_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    crate::auth::require_api_key(&headers, &state.config)?;
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let raw = parsed
+        .get("platform")
+        .and_then(Value::as_str)
+        .unwrap_or("web")
+        .to_lowercase();
+    let platform = match raw.as_str() {
+        "ios" | "android" | "native" => "native",
+        "web" => "web",
+        _ => "unknown",
+    };
+    crate::handlers::quota::bump_analytics_day(&state.dynamo, &format!("login:{platform}")).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub(crate) async fn bump_login_platform(store: &crate::dynamo::DynamoStore, headers: &HeaderMap) {
+    let raw = headers
+        .get("x-platform")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let platform = match raw.as_str() {
+        "ios" | "android" | "native" => "native",
+        "web" => "web",
+        _ => "unknown",
+    };
+    crate::handlers::quota::bump_analytics_day(store, &format!("login:{platform}")).await;
 }
 
 // ── TOTP 2FA (shared by user login challenges and the admin unlock) ───────
@@ -1037,6 +1099,7 @@ pub async fn totp_enable(
         hashes.push(hash_password_value(&code)?.to_string());
         codes.push(code);
     }
+    crate::handlers::quota::bump_analytics_day(&state.dynamo, "totp_enabled").await;
     dynamo_user::set_user_fields(
         &state.dynamo,
         &user.id,
@@ -1552,6 +1615,7 @@ pub async fn passkey_register_finish(
     )
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    crate::handlers::quota::bump_analytics_day(&state.dynamo, "passkey_added").await;
     Ok(Json(json!({ "ok": true, "passkeys": passkey_meta(&list) })))
 }
 
@@ -1860,6 +1924,7 @@ pub async fn google(State(state): State<AppState>, body: Bytes) -> ApiResult {
 
     let identity = verify_google_id_token(&state, &request.id_token).await?;
     let (token, user) = issue_for_identity(&state, &identity).await?;
+    crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
 
     Ok(Json(json!({
         "token": token,
@@ -2368,6 +2433,7 @@ pub async fn google_poll(State(state): State<AppState>, body: Bytes) -> ApiResul
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_else(|| json!({}));
+            crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
             let token = row.token.unwrap_or_default();
             delete_auth_state(&state, &request.state).await?;
             Ok(Json(json!({
@@ -2394,6 +2460,7 @@ pub async fn google_poll(State(state): State<AppState>, body: Bytes) -> ApiResul
                 .to_string();
             match auth::issue_token_with_ttl(&state.config, &format!("totp:{sub}"), &email, 300) {
                 Ok(challenge) => {
+                    crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
                     let _ = delete_auth_state(&state, &request.state).await;
                     Ok(Json(
                         json!({ "status": "totp_required", "challenge": challenge }),

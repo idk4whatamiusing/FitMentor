@@ -189,6 +189,12 @@ pub(crate) async fn require_tier_at_least(
 ) -> Result<String, ApiError> {
     let tier = tier_for_user(store, auth_user_id).await?;
     if tier_rank(&tier) < tier_rank(min_tier) {
+        let slug: String = feature
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        bump_analytics_day(store, &format!("gate_block:{slug}")).await;
         let plan_name = if min_tier == "premium" { "Pro" } else { "Plus" };
         return Err(ApiError::BadRequest(format!(
             "{feature} is a {plan_name} feature — upgrade to unlock it."
@@ -358,6 +364,18 @@ async fn bump_day_counter(store: &DynamoStore, day: &str, key: &str, expires_at:
         &entity_partition("ai_stats_day", "DAY", day),
         key,
         expires_at,
+    )
+    .await;
+}
+
+/// Bump a named product-analytics counter for today (analytics_day).
+pub(crate) async fn bump_analytics_day(store: &DynamoStore, key: &str) {
+    let day = Utc::now().format("%Y-%m-%d").to_string();
+    bump_counter(
+        store,
+        &entity_partition("analytics_day", "DAY", &day),
+        key,
+        Utc::now().timestamp() + 90 * 86_400,
     )
     .await;
 }

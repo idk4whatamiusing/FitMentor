@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! FitMentor API — Rust on AWS Lambda.
 //!
 //! Bindings:

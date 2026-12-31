@@ -2917,6 +2917,7 @@ pub async fn execute(
                 )
                 .await
                 .map_err(failure)?;
+            crate::handlers::quota::bump_analytics_day(store, "dm_sent").await;
             let _ = notify(store, &partner, user_id, "", "dm").await;
             Ok(json!({ "message": {
                 "id": id,

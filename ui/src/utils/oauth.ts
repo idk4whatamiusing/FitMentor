@@ -265,6 +265,9 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
 
   setSessionCookie(sid);
 
+  // Platform split metrics (best-effort, web Google login).
+  void apiJson("/v1/auth/platform-login", { body: { platform: "web" } }).catch(() => undefined);
+
   return {
     ok: true,
     user: { sub, email, name, provider },
@@ -295,6 +298,7 @@ async function apiJson(
       method: init.method ?? "POST",
       headers: {
         "Content-Type": "application/json",
+        "X-Platform": "web",
         "X-Api-Key": apiKey,
         ...(init.user ? { "X-User-Id": init.user.sub, "X-User-Email": init.user.email } : {}),
       },
