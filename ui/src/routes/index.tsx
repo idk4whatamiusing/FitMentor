@@ -444,7 +444,7 @@ function Landing() {
               {[
                 "Injury-aware substitutions",
                 "Budget meals and local ingredients",
-                "Hindi or English, your call",
+                "In your language, your call",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-3 text-sm text-cream/80">
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
@@ -454,6 +454,21 @@ function Landing() {
                 </li>
               ))}
             </ul>
+            <div className="mt-10 grid max-w-md grid-cols-3 gap-3">
+              {[
+                ["24/7", "Always there"],
+                ["Photo checks", "Meals & form"],
+                ["Adapts", "After missed days"],
+              ].map(([value, label]) => (
+                <div
+                  key={label}
+                  className="rounded-2xl bg-white/5 p-3.5 text-center ring-1 ring-white/10"
+                >
+                  <p className="text-sm font-semibold text-cream">{value}</p>
+                  <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-cream/50">{label}</p>
+                </div>
+              ))}
+            </div>
             <div className="mt-9">
               <Link
                 to={loggedIn ? "/coach" : "/signup"}
