@@ -35,14 +35,21 @@ jobs:
           aws iam get-role-policy \
             --role-name fitmentor-github-deploy \
             --policy-name fitmentor-deploy \
-            --query PolicyDocument --output text > /tmp/policy.enc.json
+            --output json > /tmp/policy.json
           ACCOUNT_ID="$ACCOUNT_ID" python3 - <<'PYEOF'
           import json, os, urllib.parse
 
           acct = os.environ["ACCOUNT_ID"]
           region = "ap-south-1"
-          with open("/tmp/policy.enc.json") as f:
-              pol = json.loads(urllib.parse.unquote(f.read().strip()))
+          with open("/tmp/policy.json") as f:
+              doc = json.load(f)["PolicyDocument"]
+          if isinstance(doc, str):
+              try:
+                  pol = json.loads(doc)
+              except json.JSONDecodeError:
+                  pol = json.loads(urllib.parse.unquote(doc))
+          else:
+              pol = doc
           stmts = pol.get("Statement", [])
           existing = {s.get("Sid") for s in stmts if isinstance(s, dict)}
           new = []
