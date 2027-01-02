@@ -14,7 +14,7 @@ import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import { restoreSavedTheme } from "@/utils/theme";
 import type { PlanTier } from "@/utils/subscription";
-import { LANDING_STRUCTURED_DATA, OG_IMAGE_URL, pageHead } from "@/utils/seo";
+import { FAQ_STRUCTURED_DATA, LANDING_STRUCTURED_DATA, OG_IMAGE_URL, pageHead } from "@/utils/seo";
 import { Pill, PrimaryLink, SectionLabel, Wordmark } from "@/components/editorial";
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.webp";
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/")({
         "Transform your body with personalized workouts, meals from your own kitchen, and an AI coach that keeps you consistent — anywhere in the world.",
       path: "/",
       image: OG_IMAGE_URL,
-      structuredData: LANDING_STRUCTURED_DATA,
+      structuredData: [LANDING_STRUCTURED_DATA, FAQ_STRUCTURED_DATA],
     });
     return {
       meta: seo.meta,
@@ -798,6 +798,66 @@ function Landing() {
                   </div>
                 </div>
               </motion.div>
+            </div>
+          </section>
+
+          {/* FAQ panel */}
+          <section
+            id="faq"
+            aria-labelledby="faq-title"
+            className="sticky top-[72px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]"
+          >
+            <div className="relative z-10 mx-auto flex h-full w-full max-w-3xl flex-col overflow-y-auto px-5 pb-16 pt-24 sm:pt-28">
+              <SectionLabel className="text-white/60">Questions</SectionLabel>
+              <h2
+                id="faq-title"
+                className="mt-5 text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95]"
+              >
+                Before you start.
+              </h2>
+              <div className="mt-10">
+                {[
+                  [
+                    "Is FitMentor free to start?",
+                    "Yes. You can create a free account and use the core workouts, meal tracking, and habits. Paid plans start at ₹99/month and you can cancel anytime from Settings — no calls, chats, or guilt trips required.",
+                  ],
+                  [
+                    "Is this medical or dietitian advice?",
+                    "No. FitMentor is a fitness logging and coaching tool. AI-generated plans and summaries are estimates, not medical, dietetic, or physiotherapy advice. Talk to a qualified professional before starting a program, especially if you have a health condition.",
+                  ],
+                  [
+                    "What happens to my health information?",
+                    "Health details are optional extras. If you choose to share them we ask for explicit consent first, record that consent, and let you withdraw it anytime by clearing the field in onboarding or Settings. Deleting your account removes it permanently.",
+                  ],
+                  [
+                    "Which companies process my data?",
+                    "Application data and media are stored with AWS in Mumbai (ap-south-1). Google handles sign-in if you choose it, Resend sends account-security email, and Polar processes payments. Media is never public — it uses short-lived signed links.",
+                  ],
+                  [
+                    "Can I export or delete my data?",
+                    "Yes. Settings → Privacy & your data lets you export everything we hold about you and permanently delete your account and data. If you have a paid plan, cancel it in the billing portal first — deleting the account does not cancel Polar billing by itself.",
+                  ],
+                ].map(([question, answer]) => (
+                  <details key={question} className="group border-t border-white/15 py-5 last:border-b">
+                    <summary className="flex cursor-pointer items-center justify-between gap-4 text-base font-semibold text-white sm:text-lg">
+                      {question}
+                      <span aria-hidden className="text-orange transition-transform group-open:rotate-45">+</span>
+                    </summary>
+                    <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/70">{answer}</p>
+                  </details>
+                ))}
+              </div>
+              <p className="mt-8 text-sm text-white/60">
+                Still stuck? Email{" "}
+                <a href="mailto:support@fitmentor.gt.tc" className="font-medium text-white underline underline-offset-2 hover:text-white/80">
+                  support@fitmentor.gt.tc
+                </a>{" "}
+                or read our{" "}
+                <Link to="/privacy" className="font-medium text-white underline underline-offset-2 hover:text-white/80">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
             </div>
           </section>
 

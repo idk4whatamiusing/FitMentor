@@ -99,3 +99,51 @@ export const LANDING_STRUCTURED_DATA: Record<string, unknown> = {
     logo: `${SITE_URL}/icons/icon-512.png`,
   },
 };
+
+/** FAQPage mirror of the visible landing FAQ — keep answers in lockstep. */
+export const FAQ_STRUCTURED_DATA: Record<string, unknown> = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "Is FitMentor free to start?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. You can create a free account and use the core workouts, meal tracking, and habits. Paid plans start at ₹99/month and you can cancel anytime from Settings — no calls, chats, or guilt trips required.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Is this medical or dietitian advice?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "No. FitMentor is a fitness logging and coaching tool. AI-generated plans and summaries are estimates, not medical, dietetic, or physiotherapy advice. Talk to a qualified professional before starting a program, especially if you have a health condition.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "What happens to my health information?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Health details are optional extras. If you choose to share them we ask for explicit consent first, record that consent, and let you withdraw it anytime by clearing the field in onboarding or Settings. Deleting your account removes it permanently.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Which companies process my data?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Application data and media are stored with AWS in Mumbai (ap-south-1). Google handles sign-in if you choose it, Resend sends account-security email, and Polar processes payments. Media is never public — it uses short-lived signed links.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Can I export or delete my data?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. Settings → Privacy & your data lets you export everything we hold about you and permanently delete your account and data. If you have a paid plan, cancel it in the billing portal first — deleting the account does not cancel Polar billing by itself.",
+      },
+    },
+  ],
+};
