@@ -14,17 +14,8 @@ import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import { restoreSavedTheme } from "@/utils/theme";
 import type { PlanTier } from "@/utils/subscription";
-import {
-  LANDING_STRUCTURED_DATA,
-  OG_IMAGE_URL,
-  pageHead,
-} from "@/utils/seo";
-import {
-  Pill,
-  PrimaryLink,
-  SectionLabel,
-  Wordmark,
-} from "@/components/editorial";
+import { LANDING_STRUCTURED_DATA, OG_IMAGE_URL, pageHead } from "@/utils/seo";
+import { Pill, PrimaryLink, SectionLabel, Wordmark } from "@/components/editorial";
 import { cn } from "@/utils/cn";
 import gymImg from "@/assets/photos/gym-rack.webp";
 import communityImg from "@/assets/photos/community-class.webp";
@@ -96,8 +87,7 @@ function Mask({
   );
 }
 
-const useIsoLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function StackCard({
   id,
@@ -124,10 +114,7 @@ function StackCard({
       style={style}
       className="sticky top-0 flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]"
     >
-      <motion.div
-        style={reduce ? undefined : { scale }}
-        className="absolute inset-0 origin-center"
-      >
+      <motion.div style={reduce ? undefined : { scale }} className="absolute inset-0 origin-center">
         {children}
       </motion.div>
       <motion.div
@@ -186,8 +173,6 @@ function Landing() {
     mouseY.set((e.clientY - r.top) / r.height - 0.5);
   };
 
-
-
   const startTo = loggedIn ? "/home" : "/signup";
 
   const trainContent = (
@@ -200,17 +185,34 @@ function Landing() {
           <Mask>Carve the physique.</Mask>
           <Mask>Week by week.</Mask>
         </motion.h2>
-        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-          Tell us your equipment, schedule, and experience. FitMentor builds the week around
-          what you actually have — and adapts when life gets in the way.
+        <motion.p
+          variants={staggerItem}
+          className="mt-5 max-w-md text-sm leading-relaxed text-white/75"
+        >
+          Tell us your equipment, schedule, and experience. FitMentor builds the week around what
+          you actually have — and adapts when life gets in the way.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
-        <motion.ul variants={staggerContainer} className="divide-y divide-white/15 border-y border-white/15">
+      <motion.div
+        variants={staggerContainer}
+        className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end"
+      >
+        <motion.ul
+          variants={staggerContainer}
+          className="divide-y divide-white/15 border-y border-white/15"
+        >
           {[
             ["01", "Home or gym", "Dumbbells, bands, or a full floor. No 6 a.m. commute required."],
-            ["02", "Adapts to missed days", "Skip a session and the plan reshuffles instead of guilt-tripping."],
-            ["03", "Form-first cues", "Every move includes a setup note, tempo, and a simpler swap."],
+            [
+              "02",
+              "Adapts to missed days",
+              "Skip a session and the plan reshuffles instead of guilt-tripping.",
+            ],
+            [
+              "03",
+              "Form-first cues",
+              "Every move includes a setup note, tempo, and a simpler swap.",
+            ],
           ].map(([n, title, body]) => (
             <motion.li variants={staggerItem} key={n} className="flex gap-5 py-4">
               <span className="label-micro pt-1 text-orange">{n}</span>
@@ -226,7 +228,11 @@ function Landing() {
             ["Session length", "35", "min", "Typical day"],
             ["Equipment", "Minimal", "", "Dumbbells or bands"],
           ].map(([label, value, unit, hint]) => (
-            <motion.div variants={staggerItem} key={label} className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur">
+            <motion.div
+              variants={staggerItem}
+              key={label}
+              className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur"
+            >
               <p className="label-micro text-white/60">{label}</p>
               <p className="mt-3 text-3xl font-medium leading-none tabular-nums">
                 {value}
@@ -250,19 +256,29 @@ function Landing() {
           <Mask>Fuel the body</Mask>
           <Mask>you're building.</Mask>
         </motion.h2>
-        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-          No imported superfoods. Meals are built from local staples, your budget, and your
-          protein target — with vegetarian and eggetarian options that still hit the number.
+        <motion.p
+          variants={staggerItem}
+          className="mt-5 max-w-md text-sm leading-relaxed text-white/75"
+        >
+          No imported superfoods. Meals are built from local staples, your budget, and your protein
+          target — with vegetarian and eggetarian options that still hit the number.
         </motion.p>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
+      <motion.div
+        variants={staggerContainer}
+        className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end"
+      >
         <motion.div variants={staggerContainer} className="grid grid-cols-3 gap-3 sm:gap-4">
           {[
             ["148g", "Protein"],
             ["2,100", "kcal"],
             ["₹180", "per day"],
           ].map(([value, label]) => (
-            <motion.div variants={staggerItem} key={label} className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur">
+            <motion.div
+              variants={staggerItem}
+              key={label}
+              className="rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur"
+            >
               <p className="text-2xl font-medium tabular-nums sm:text-3xl">{value}</p>
               <p className="label-micro mt-2 text-white/60">{label}</p>
             </motion.div>
@@ -290,7 +306,10 @@ function Landing() {
           <Mask>A coach that keeps</Mask>
           <Mask>you transforming.</Mask>
         </motion.h2>
-        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+        <motion.p
+          variants={staggerItem}
+          className="mt-5 max-w-md text-sm leading-relaxed text-white/75"
+        >
           The coach sees your profile, targets, and training history. Ask about a missed week, a
           sore knee, or what to eat before a late shift.
         </motion.p>
@@ -300,7 +319,11 @@ function Landing() {
             "Budget meals and local ingredients",
             "In your language, your call",
           ].map((item) => (
-            <motion.li variants={staggerItem} key={item} className="flex items-center gap-3 text-sm text-white/85">
+            <motion.li
+              variants={staggerItem}
+              key={item}
+              className="flex items-center gap-3 text-sm text-white/85"
+            >
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange text-white">
                 <Check className="h-3.5 w-3.5" />
               </span>
@@ -320,7 +343,10 @@ function Landing() {
           </Link>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerItem} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
+      <motion.div
+        variants={staggerItem}
+        className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end"
+      >
         <div className="rounded-3xl border border-white/15 bg-[#141A0B]/80 p-5 shadow-2xl backdrop-blur">
           <p className="label-micro text-[#FF7AB0]">FitMentor coach</p>
           <p className="mt-3 text-sm leading-relaxed text-white/90">
@@ -328,8 +354,8 @@ function Landing() {
           </p>
           <div className="my-4 h-px bg-white/10" />
           <p className="text-sm leading-relaxed text-white/70">
-            No. Keep the rotation and drop the missed sessions. Your next push day is today —
-            start with the dumbbell press, leave two reps in reserve.
+            No. Keep the rotation and drop the missed sessions. Your next push day is today — start
+            with the dumbbell press, leave two reps in reserve.
           </p>
           <div className="mt-4 flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-orange" />
@@ -352,16 +378,26 @@ function Landing() {
           <Mask>This is what transformation</Mask>
           <Mask>looks like, day to day.</Mask>
         </motion.h2>
-        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
+        <motion.p
+          variants={staggerItem}
+          className="mt-5 max-w-md text-sm leading-relaxed text-white/75"
+        >
           See your workout and meal plan on one timetable, with suggested times for each.
         </motion.p>
         <motion.div variants={staggerItem} className="mt-7">
-          <PrimaryLink to={loggedIn ? "/train" : "/signup"} arrow="right" className="bg-white text-ink">
+          <PrimaryLink
+            to={loggedIn ? "/train" : "/signup"}
+            arrow="right"
+            className="bg-white text-ink"
+          >
             {loggedIn ? "Open Train" : "Start free"}
           </PrimaryLink>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerItem} className="w-full max-w-[560px] justify-self-end overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl">
+      <motion.div
+        variants={staggerItem}
+        className="w-full max-w-[560px] justify-self-end overflow-hidden rounded-[2rem] border border-white/20 bg-[#FBFAF6]/95 text-ink shadow-2xl"
+      >
         <img
           src={trainImg}
           alt="Athlete training with battle ropes"
@@ -379,10 +415,20 @@ function Landing() {
             ["20:00", "Dinner", "bg-secondary"],
           ].map(([time, label, tone]) => (
             <div key={time} className="flex items-center gap-4 text-sm">
-              <time dateTime={time} className="w-12 shrink-0 font-semibold tabular-nums text-ink/50">
+              <time
+                dateTime={time}
+                className="w-12 shrink-0 font-semibold tabular-nums text-ink/50"
+              >
                 {time}
               </time>
-              <p className={cn("flex-1 rounded-xl px-4 py-3 font-medium shadow-sm ring-1 ring-black/5", tone)}>{label}</p>
+              <p
+                className={cn(
+                  "flex-1 rounded-xl px-4 py-3 font-medium shadow-sm ring-1 ring-black/5",
+                  tone,
+                )}
+              >
+                {label}
+              </p>
             </div>
           ))}
         </div>
@@ -400,10 +446,13 @@ function Landing() {
           <Mask>Proof you're</Mask>
           <Mask>becoming different.</Mask>
         </motion.h2>
-        <motion.p variants={staggerItem} className="mt-5 max-w-md text-sm leading-relaxed text-white/75">
-          Water, steps, protein, workouts, streaks. One place, no spreadsheet. Build it, then
-          keep it — when life gets busy, your plan adapts so the progress you make doesn't
-          evaporate. Export a clean report when you want to show your progress to a trainer.
+        <motion.p
+          variants={staggerItem}
+          className="mt-5 max-w-md text-sm leading-relaxed text-white/75"
+        >
+          Water, steps, protein, workouts, streaks. One place, no spreadsheet. Build it, then keep
+          it — when life gets busy, your plan adapts so the progress you make doesn't evaporate.
+          Export a clean report when you want to show your progress to a trainer.
         </motion.p>
         <motion.div variants={staggerItem} className="mt-7">
           <PrimaryLink to={startTo} arrow="right" className="bg-white text-ink">
@@ -411,8 +460,14 @@ function Landing() {
           </PrimaryLink>
         </motion.div>
       </motion.div>
-      <motion.div variants={staggerContainer} className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end">
-        <motion.div variants={staggerItem} className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur">
+      <motion.div
+        variants={staggerContainer}
+        className="w-full min-w-0 max-w-full justify-self-stretch lg:max-w-[560px] lg:justify-self-end"
+      >
+        <motion.div
+          variants={staggerItem}
+          className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur"
+        >
           <p className="label-micro text-white/60">Current streak</p>
           <p className="mt-3 text-6xl font-semibold leading-none tabular-nums">
             12<span className="ml-2 text-2xl font-medium text-white/60">days</span>
@@ -479,389 +534,422 @@ function Landing() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="landing-bg relative min-h-screen text-ink [color-scheme:light]">
-      <div aria-hidden className="grain-overlay" />
-      <header className="fixed inset-x-0 top-0 z-50 text-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
-          <Wordmark href="/" />
-          <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
-            {[
-              ["Train", 1],
-              ["Fuel", 2],
-              ["Coach", 3],
-            ].map(([label, idx]) => (
-              <a
-                key={label}
-                href={`#${["train", "fuel", "coach"][idx as number]}`}
+      <div className="landing-bg relative min-h-screen text-ink [color-scheme:light]">
+        <div aria-hidden className="grain-overlay" />
+        <header className="fixed inset-x-0 top-0 z-50 text-white">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
+            <Wordmark href="/" />
+            <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
+              {[
+                ["Train", 1],
+                ["Fuel", 2],
+                ["Coach", 3],
+              ].map(([label, idx]) => (
+                <a
+                  key={label}
+                  href={`#${["train", "fuel", "coach"][idx as number]}`}
+                  className="label-micro text-white/85 transition-colors hover:text-white"
+                >
+                  {label}
+                </a>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setPaywallTier("premium");
+                  setPaywallOpen(true);
+                }}
                 className="label-micro text-white/85 transition-colors hover:text-white"
               >
-                {label}
-              </a>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                setPaywallTier("premium");
-                setPaywallOpen(true);
-              }}
-              className="label-micro text-white/85 transition-colors hover:text-white"
-            >
-              Pricing
-            </button>
-          </nav>
-          <div className="flex items-center gap-2">
-            <Link
-              to={startTo}
-              className="hidden min-h-11 items-center rounded-full border border-white/70 px-5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-ink sm:inline-flex"
-            >
-              {loggedIn ? "Open app" : "Start free"}
-            </Link>
-            <Link
-              to={startTo}
-              className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-xs font-semibold text-ink sm:hidden"
-            >
-              {loggedIn ? "Open" : "Start"}
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Hero */}
-
-      {/* Card stack: each full-screen card sticks; the next covers it. */}
-      <main id="main-content" tabIndex={-1} className="relative">
-      <section id="hero" aria-label="FitMentor overview" ref={heroRef} onMouseMove={onHeroMouse} className="sticky top-0 flex h-svh flex-col justify-end overflow-hidden rounded-t-[2rem] bg-slate-500 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
-        <motion.div
-          className="absolute inset-0"
-          style={reduceMotion ? undefined : { y: photoScrollY }}
-          aria-hidden="true"
-        >
-          <motion.img
-            src={heroImg}
-            alt="Athlete training with battle ropes"
-            width={1200}
-            height={900}
-            fetchPriority="high"
-            decoding="async"
-            style={
-              reduceMotion
-                ? { filter: "brightness(1.12) saturate(1.05)" }
-                : { x: photoX, y: photoY, scale: 1.12, filter: "brightness(1.12) saturate(1.05)" }
-            }
-            className="absolute inset-0 h-full w-full object-cover object-[62%_center] will-change-transform"
-          />
-        </motion.div>
-        <div
-          className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/35 via-[#141A0B]/10 to-[#141A0B]/55"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute inset-0 hidden lg:grid lg:grid-cols-3"
-          aria-hidden="true"
-        >
-          <span className="border-r border-white/15" />
-          <span className="border-r border-white/15" />
-          <span />
-        </div>
-        <motion.div
-          initial="hidden"
-          animate="show"
-          variants={staggerContainer}
-          style={
-            reduceMotion
-              ? undefined
-              : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
-          }
-          className="relative z-20 grid w-full flex-1 grid-cols-1 items-start gap-6 px-5 pt-24 sm:px-8 sm:pt-32 lg:grid-cols-2 lg:gap-16 lg:px-10"
-        >
-          {/* Headline — left */}
-          <div>
-            <motion.p
-              variants={staggerItem}
-              className="text-xs font-semibold uppercase tracking-[0.22em] text-white/90"
-            >
-              Personal fitness coaching · Worldwide
-            </motion.p>
-            <motion.div
-              style={reduceMotion ? undefined : { x: headlineX, y: headlineY }}
-              className="mt-6"
-            >
-              <motion.h1
-                variants={staggerContainer}
-                className="max-w-full text-balance text-white text-[clamp(2.4rem,11vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em] sm:text-[clamp(2.9rem,6.5vw,6.75rem)]"
-              >
-                <Mask>Train like a god.</Mask>
-                <Mask innerClassName="bg-gradient-to-r from-[#D81B7A] to-[#FF7AB0] bg-clip-text text-transparent">
-                  Eat like a human.
-                </Mask>
-              </motion.h1>
-            </motion.div>
-          </div>
-
-          {/* Copy + actions — right */}
-          <motion.div
-            variants={staggerItem}
-            style={reduceMotion ? undefined : { x: ctaX, y: ctaY }}
-            className="max-w-md justify-self-start lg:justify-self-end"
-          >
-            <p className="text-lg leading-snug text-white sm:text-2xl">
-              Personalized workouts, meals from your own kitchen, and a coach that keeps you
-              consistent — so the body you build actually stays.
-            </p>
-            <div className="mt-7 flex flex-col items-start gap-3">
+                Pricing
+              </button>
+            </nav>
+            <div className="flex items-center gap-2">
               <Link
                 to={startTo}
-                className="inline-flex min-h-14 items-center gap-5 rounded-full bg-white py-2 pl-7 pr-2 text-sm font-semibold uppercase tracking-wide text-ink transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="hidden min-h-11 items-center rounded-full border border-white/70 px-5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-ink sm:inline-flex"
               >
-                {loggedIn ? "Open app" : "Get started"}
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
-                  <ArrowRight className="h-5 w-5" />
-                </span>
+                {loggedIn ? "Open app" : "Start free"}
               </Link>
-              {downloadUrl ? (
-                <a
-                  href={downloadUrl}
-                  className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-white/60 px-5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white hover:text-ink"
-                >
-                  {platform === "ios" ? (
-                    <Apple className="h-4 w-4" />
-                  ) : (
-                    <Play className="h-4 w-4" />
-                  )}
-                  Download for {platform === "ios" ? "iOS" : "Android"}
-                </a>
-              ) : null}
+              <Link
+                to={startTo}
+                className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-xs font-semibold text-ink sm:hidden"
+              >
+                {loggedIn ? "Open" : "Start"}
+              </Link>
             </div>
-          </motion.div>
-        </motion.div>
+          </div>
+        </header>
 
-      </section>
-              {panels.map((panel, i) => (
-                <StackCard
-                  key={panel.id}
-                  id={panel.id}
-                  style={{ top: `${i * 12}px` }}
+        {/* Hero */}
+
+        {/* Card stack: each full-screen card sticks; the next covers it. */}
+        <main id="main-content" tabIndex={-1} className="relative">
+          <section
+            id="hero"
+            aria-label="FitMentor overview"
+            ref={heroRef}
+            onMouseMove={onHeroMouse}
+            className="sticky top-0 flex h-svh flex-col justify-end overflow-hidden rounded-t-[2rem] bg-slate-500 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]"
+          >
+            <motion.div
+              className="absolute inset-0"
+              style={reduceMotion ? undefined : { y: photoScrollY }}
+              aria-hidden="true"
+            >
+              <motion.img
+                src={heroImg}
+                alt="Athlete training with battle ropes"
+                width={1200}
+                height={900}
+                fetchPriority="high"
+                decoding="async"
+                style={
+                  reduceMotion
+                    ? { filter: "brightness(1.12) saturate(1.05)" }
+                    : {
+                        x: photoX,
+                        y: photoY,
+                        scale: 1.12,
+                        filter: "brightness(1.12) saturate(1.05)",
+                      }
+                }
+                className="absolute inset-0 h-full w-full object-cover object-[62%_center] will-change-transform"
+              />
+            </motion.div>
+            <div
+              className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/35 via-[#141A0B]/10 to-[#141A0B]/55"
+              aria-hidden="true"
+            />
+            <div
+              className="pointer-events-none absolute inset-0 hidden lg:grid lg:grid-cols-3"
+              aria-hidden="true"
+            >
+              <span className="border-r border-white/15" />
+              <span className="border-r border-white/15" />
+              <span />
+            </div>
+            <motion.div
+              initial="hidden"
+              animate="show"
+              variants={staggerContainer}
+              style={
+                reduceMotion
+                  ? undefined
+                  : { rotateX: tiltX, rotateY: tiltY, transformPerspective: 1200 }
+              }
+              className="relative z-20 grid w-full flex-1 grid-cols-1 items-start gap-6 px-5 pt-24 sm:px-8 sm:pt-32 lg:grid-cols-2 lg:gap-16 lg:px-10"
+            >
+              {/* Headline — left */}
+              <div>
+                <motion.p
+                  variants={staggerItem}
+                  className="text-xs font-semibold uppercase tracking-[0.22em] text-white/90"
                 >
-                  <img
-                    src={panel.photo}
-                    alt={panel.alt}
-                    width={panel.width}
-                    height={panel.height}
-                    loading="lazy"
-                    decoding="async"
-                    className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
-                  />
-                  <div
-                    aria-hidden
-                    className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/45 to-[#141A0B]/55"
-                  />
-                  <div
-                    aria-hidden
-                    className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
-                  />
-                  <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-10 lg:pb-0">
-                    <motion.div
-                      initial="hidden"
-                      animate="show"
-                      variants={staggerContainer}
-                      className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-16"
-                    >
-                      {panel.content}
-                    </motion.div>
-                  </div>
-                </StackCard>
-              ))}
+                  Personal fitness coaching · Worldwide
+                </motion.p>
+                <motion.div
+                  style={reduceMotion ? undefined : { x: headlineX, y: headlineY }}
+                  className="mt-6"
+                >
+                  <motion.h1
+                    variants={staggerContainer}
+                    className="max-w-full text-balance text-white text-[clamp(2.4rem,11vw,6.75rem)] font-medium uppercase leading-[0.92] tracking-[-0.05em] sm:text-[clamp(2.9rem,6.5vw,6.75rem)]"
+                  >
+                    <Mask>Train like a god.</Mask>
+                    <Mask innerClassName="bg-gradient-to-r from-[#D81B7A] to-[#FF7AB0] bg-clip-text text-transparent">
+                      Eat like a human.
+                    </Mask>
+                  </motion.h1>
+                </motion.div>
+              </div>
 
-              {/* Pricing panel */}
-              <section id="pricing" aria-labelledby="pricing-title" className="sticky top-[48px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
-                <img
-                  src={trainImg}
-                  alt=""
-                  width={1200}
-                  height={900}
-                  loading="lazy"
-                  decoding="async"
-                  className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
+              {/* Copy + actions — right */}
+              <motion.div
+                variants={staggerItem}
+                style={reduceMotion ? undefined : { x: ctaX, y: ctaY }}
+                className="max-w-md justify-self-start lg:justify-self-end"
+              >
+                <p className="text-lg leading-snug text-white sm:text-2xl">
+                  Personalized workouts, meals from your own kitchen, and a coach that keeps you
+                  consistent — so the body you build actually stays.
+                </p>
+                <div className="mt-7 flex flex-col items-start gap-3">
+                  <Link
+                    to={startTo}
+                    className="inline-flex min-h-14 items-center gap-5 rounded-full bg-white py-2 pl-7 pr-2 text-sm font-semibold uppercase tracking-wide text-ink transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    {loggedIn ? "Open app" : "Get started"}
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
+                      <ArrowRight className="h-5 w-5" />
+                    </span>
+                  </Link>
+                  {downloadUrl ? (
+                    <a
+                      href={downloadUrl}
+                      className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-white/60 px-5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white hover:text-ink"
+                    >
+                      {platform === "ios" ? (
+                        <Apple className="h-4 w-4" />
+                      ) : (
+                        <Play className="h-4 w-4" />
+                      )}
+                      Download for {platform === "ios" ? "iOS" : "Android"}
+                    </a>
+                  ) : null}
+                </div>
+              </motion.div>
+            </motion.div>
+          </section>
+          {panels.map((panel, i) => (
+            <StackCard key={panel.id} id={panel.id} style={{ top: `${i * 12}px` }}>
+              <img
+                src={panel.photo}
+                alt={panel.alt}
+                width={panel.width}
+                height={panel.height}
+                loading="lazy"
+                decoding="async"
+                className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
+              />
+              <div
+                aria-hidden
+                className="absolute inset-0 bg-gradient-to-t from-[#141A0B]/92 via-[#141A0B]/45 to-[#141A0B]/55"
+              />
+              <div
+                aria-hidden
+                className="absolute inset-0 bg-gradient-to-r from-[#141A0B]/55 via-transparent to-transparent"
+              />
+              <div className="relative z-10 flex h-full w-full flex-col justify-start overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-10 lg:pb-0">
+                <motion.div
+                  initial="hidden"
+                  animate="show"
+                  variants={staggerContainer}
+                  className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-16"
+                >
+                  {panel.content}
+                </motion.div>
+              </div>
+            </StackCard>
+          ))}
+
+          {/* Pricing panel */}
+          <section
+            id="pricing"
+            aria-labelledby="pricing-title"
+            className="sticky top-[48px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]"
+          >
+            <img
+              src={trainImg}
+              alt=""
+              width={1200}
+              height={900}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
+            />
+            <div
+              aria-hidden
+              className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/88 via-[#141A0B]/82 to-[#141A0B]/92"
+            />
+            <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-8">
+              <motion.div
+                initial={{ opacity: 0, y: 40 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, ease: EASE }}
+                className="relative w-full max-w-5xl shrink-0 overflow-hidden rounded-[2.5rem] px-2 py-6 text-center sm:px-8"
+              >
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/25 blur-3xl"
                 />
                 <div
                   aria-hidden
-                  className="absolute inset-0 bg-gradient-to-b from-[#141A0B]/88 via-[#141A0B]/82 to-[#141A0B]/92"
+                  className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl"
                 />
-                <div className="relative flex h-full flex-col items-center justify-center gap-10 overflow-y-auto px-5 pb-16 pt-24 sm:pt-28 lg:px-8">
-                  <motion.div
-                    initial={{ opacity: 0, y: 40 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.6, ease: EASE }}
-                    className="relative w-full max-w-5xl shrink-0 overflow-hidden rounded-[2.5rem] px-2 py-6 text-center sm:px-8"
+                <div className="relative">
+                  <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
+                  <h2
+                    id="pricing-title"
+                    className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl"
                   >
-                    <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-orange/25 blur-3xl" />
-                    <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl" />
-                    <div className="relative">
-                      <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
-                      <h2 id="pricing-title" className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl">
-                        Simple plans from ₹99/month.
-                      </h2>
-                      <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70">
-                        Start free. Upgrade when it sticks — cancel anytime.
-                      </p>
-                      <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                        <Link
-                          to={startTo}
-                          className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
-                        >
-                          Start free
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPaywallTier("premium");
-                            setPaywallOpen(true);
-                          }}
-                          className="inline-flex min-h-12 items-center gap-2 rounded-full border border-white/40 px-7 text-sm font-semibold text-white transition-colors hover:bg-white hover:text-ink"
-                        >
-                          View plans
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
+                    Simple plans from ₹99/month.
+                  </h2>
+                  <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70">
+                    Start free. Upgrade when it sticks — cancel anytime.
+                  </p>
+                  <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                    <Link
+                      to={startTo}
+                      className="inline-flex min-h-12 items-center gap-3 rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
+                    >
+                      Start free
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaywallTier("premium");
+                        setPaywallOpen(true);
+                      }}
+                      className="inline-flex min-h-12 items-center gap-2 rounded-full border border-white/40 px-7 text-sm font-semibold text-white transition-colors hover:bg-white hover:text-ink"
+                    >
+                      View plans
+                    </button>
+                  </div>
                 </div>
-              </section>
+              </motion.div>
+            </div>
+          </section>
 
-              <section id="footer" className="starfield sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
-                <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-10 pt-4">
-                  <div className="border-t border-white/15 pt-6">
-                    <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
-                      <div>
-                        <Wordmark className="text-white" />
-                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/65">
-                          Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
-                        </p>
-                        <ul className="mt-4 space-y-1.5 text-xs font-semibold text-white/75">
-                          <li>✓ Workouts that adapt to your equipment</li>
-                          <li>✓ Meals from your own kitchen</li>
-                          <li>✓ A coach that knows your plan</li>
-                          <li>✓ Free to start — no card needed</li>
-                        </ul>
-                        <Link
-                          to={startTo}
-                          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-xs font-semibold uppercase tracking-[0.1em] text-white transition-transform hover:-translate-y-0.5"
-                        >
-                          {loggedIn ? "Open app" : "Start free"} <ArrowRight className="h-4 w-4" />
-                        </Link>
-                      </div>
-                      <div className="flex gap-12">
-                        <div>
-                          <p className="label-micro text-white/50">Product</p>
-                          <ul className="mt-3 space-y-2 text-sm text-white/75">
-                            <li>
-                              <a href="#train" className="hover:text-white">
-                                Training
-                              </a>
-                            </li>
-                            <li>
-                              <a href="#fuel" className="hover:text-white">
-                                Nutrition
-                              </a>
-                            </li>
-                            <li>
-                              <a href="#coach" className="hover:text-white">
-                                Coach
-                              </a>
-                            </li>
-                          </ul>
-                        </div>
-                        <div>
-                          <p className="label-micro text-white/50">Account</p>
-                          <ul className="mt-3 space-y-2 text-sm text-white/75">
-                            <li>
-                              <Link to={startTo} className="hover:text-white">
-                                {loggedIn ? "Dashboard" : "Create account"}
-                              </Link>
-                            </li>
-                            <li>
-                              <Link to="/signin" className="hover:text-white">
-                                Sign in
-                              </Link>
-                            </li>
-                          </ul>
-                        </div>
-                      </div>
+          <section
+            id="footer"
+            className="starfield sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8"
+          >
+            <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-10 pt-4">
+              <div className="border-t border-white/15 pt-6">
+                <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
+                  <div>
+                    <Wordmark className="text-white" />
+                    <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/65">
+                      Fitness coaching that fits home kitchens, small gyms, and busy weeks —
+                      everywhere.
+                    </p>
+                    <ul className="mt-4 space-y-1.5 text-xs font-semibold text-white/75">
+                      <li>✓ Workouts that adapt to your equipment</li>
+                      <li>✓ Meals from your own kitchen</li>
+                      <li>✓ A coach that knows your plan</li>
+                      <li>✓ Free to start — no card needed</li>
+                    </ul>
+                    <Link
+                      to={startTo}
+                      className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-xs font-semibold uppercase tracking-[0.1em] text-white transition-transform hover:-translate-y-0.5"
+                    >
+                      {loggedIn ? "Open app" : "Start free"} <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </div>
+                  <div className="flex gap-12">
+                    <div>
+                      <p className="label-micro text-white/50">Product</p>
+                      <ul className="mt-3 space-y-2 text-sm text-white/75">
+                        <li>
+                          <a href="#train" className="hover:text-white">
+                            Training
+                          </a>
+                        </li>
+                        <li>
+                          <a href="#fuel" className="hover:text-white">
+                            Nutrition
+                          </a>
+                        </li>
+                        <li>
+                          <a href="#coach" className="hover:text-white">
+                            Coach
+                          </a>
+                        </li>
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="label-micro text-white/50">Account</p>
+                      <ul className="mt-3 space-y-2 text-sm text-white/75">
+                        <li>
+                          <Link to={startTo} className="hover:text-white">
+                            {loggedIn ? "Dashboard" : "Create account"}
+                          </Link>
+                        </li>
+                        <li>
+                          <Link to="/signin" className="hover:text-white">
+                            Sign in
+                          </Link>
+                        </li>
+                      </ul>
                     </div>
                   </div>
                 </div>
-                <div aria-hidden className="pointer-events-none relative z-0 select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-white/[0.08] lg:pl-8">
-                  FITMENTOR
-                </div>
-                <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-col pb-16 pt-2">
-                  <div className="border-t border-white/15 pt-6">
-                    <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
-                      <div>
-                        <p className="text-[11px] text-white/55">© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/55">
-                        <Link to="/privacy" className="hover:text-white">
-                          Privacy Policy
-                        </Link>
-                        <Link to="/terms" className="hover:text-white">
-                          Terms of Service
-                        </Link>
-                        <span>Train · Fuel · Recover · Repeat</span>
-                      </div>
-                    </div>
+              </div>
+            </div>
+            <div
+              aria-hidden
+              className="pointer-events-none relative z-0 select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-white/[0.08] lg:pl-8"
+            >
+              FITMENTOR
+            </div>
+            <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-col pb-16 pt-2">
+              <div className="border-t border-white/15 pt-6">
+                <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
+                  <div>
+                    <p className="text-[11px] text-white/55">
+                      © {new Date().getFullYear()} FitMentor. All rights reserved.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/55">
+                    <Link to="/privacy" className="hover:text-white">
+                      Privacy Policy
+                    </Link>
+                    <Link to="/terms" className="hover:text-white">
+                      Terms of Service
+                    </Link>
+                    <a href="mailto:support@fitmentor.gt.tc" className="hover:text-white">
+                      support@fitmentor.gt.tc
+                    </a>
+                    <a href="mailto:privacy@fitmentor.gt.tc" className="hover:text-white">
+                      privacy@fitmentor.gt.tc
+                    </a>
+                    <span>Train · Fuel · Recover · Repeat</span>
                   </div>
                 </div>
-              </section>
-      </main>
+              </div>
+            </div>
+          </section>
+        </main>
 
-
-      {downloadUrl && !dlBarDismissed ? (
-        <aside
-          aria-label="Get the FitMentor app"
-          className="fixed inset-x-3 bottom-5 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5"
-        >
-          <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
-          <a
-            href={downloadUrl}
-            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-white"
+        {downloadUrl && !dlBarDismissed ? (
+          <aside
+            aria-label="Get the FitMentor app"
+            className="fixed inset-x-3 bottom-5 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5"
           >
-            {platform === "ios" ? (
-              <Apple className="h-4 w-4" aria-hidden />
-            ) : (
-              <Play className="h-4 w-4" aria-hidden />
-            )}
-            Download
-          </a>
-          <button
-            type="button"
-            aria-label="Dismiss download bar"
-            onClick={() => {
-              setDlBarDismissed(true);
-              try {
-                sessionStorage.setItem("fitmentor.dlBarDismissed", "1");
-              } catch {
-                // storage unavailable
-              }
-            }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink/60 transition-colors hover:bg-ink/5 hover:text-ink"
-          >
-            <X className="h-4 w-4" aria-hidden />
-          </button>
-        </aside>
-      ) : null}
+            <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
+            <a
+              href={downloadUrl}
+              className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-white"
+            >
+              {platform === "ios" ? (
+                <Apple className="h-4 w-4" aria-hidden />
+              ) : (
+                <Play className="h-4 w-4" aria-hidden />
+              )}
+              Download
+            </a>
+            <button
+              type="button"
+              aria-label="Dismiss download bar"
+              onClick={() => {
+                setDlBarDismissed(true);
+                try {
+                  sessionStorage.setItem("fitmentor.dlBarDismissed", "1");
+                } catch {
+                  // storage unavailable
+                }
+              }}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink/60 transition-colors hover:bg-ink/5 hover:text-ink"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </aside>
+        ) : null}
 
-      {paywallOpen ? (
-        <Suspense fallback={null}>
-          <PaywallDialog
-            open={paywallOpen}
-            preselected={paywallTier}
-            onClose={() => {
-              setPaywallOpen(false);
-              setPaywallTier(null);
-            }}
-          />
-        </Suspense>
-      ) : null}
-    </div>
+        {paywallOpen ? (
+          <Suspense fallback={null}>
+            <PaywallDialog
+              open={paywallOpen}
+              preselected={paywallTier}
+              onClose={() => {
+                setPaywallOpen(false);
+                setPaywallTier(null);
+              }}
+            />
+          </Suspense>
+        ) : null}
+      </div>
     </MotionConfig>
   );
 }
