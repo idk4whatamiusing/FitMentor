@@ -236,14 +236,55 @@ impl MediaStore {
 
     /// Download one object (presigned GET) with a hard size cap. Used for
     /// transient AI uploads such as PDFs, which are processed then deleted.
+    /// Idempotent request (GET/HEAD) with bounded retries: up to 3 attempts
+    /// on network errors and 5xx, exponential backoff with jitter between.
+    /// 4xx responses are returned immediately (retrying cannot help).
+    async fn request_idempotent(
+        method: reqwest::Method,
+        url: &str,
+        timeout_secs: u64,
+    ) -> Result<reqwest::Response, String> {
+        let client = reqwest::Client::new();
+        let mut last_err = "download_failed".to_string();
+        for attempt in 0..3u64 {
+            let request = match method {
+                reqwest::Method::HEAD => client.head(url),
+                _ => client.get(url),
+            };
+            match request
+                .timeout(std::time::Duration::from_secs(timeout_secs))
+                .send()
+                .await
+            {
+                Ok(response) if !response.status().is_server_error() => return Ok(response),
+                Ok(response) => {
+                    last_err = format!("download_status: {}", response.status());
+                }
+                Err(error) => {
+                    last_err = if error.is_timeout() {
+                        "download_timeout".to_string()
+                    } else {
+                        "download_failed".to_string()
+                    };
+                }
+            }
+            if attempt < 2 {
+                let jitter_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| (d.subsec_nanos() % 100) as u64)
+                    .unwrap_or(0);
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    200 * (1u64 << attempt) + jitter_ms,
+                ))
+                .await;
+            }
+        }
+        Err(last_err)
+    }
+
     pub async fn download_object(&self, key: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
         let url = self.presign_get(key, 900);
-        let response = reqwest::Client::new()
-            .get(&url)
-            .timeout(std::time::Duration::from_secs(120))
-            .send()
-            .await
-            .map_err(|_| "download_failed".to_string())?;
+        let response = Self::request_idempotent(reqwest::Method::GET, &url, 120).await?;
         if !response.status().is_success() {
             return Err(format!("download_status: {}", response.status()));
         }
@@ -269,10 +310,7 @@ impl MediaStore {
     /// before use (the client-declared size at presign time is untrusted).
     pub async fn object_size(&self, key: &str) -> Option<u64> {
         let url = self.presign("HEAD", key, 300, None);
-        let response = reqwest::Client::new()
-            .head(&url)
-            .timeout(std::time::Duration::from_secs(30))
-            .send()
+        let response = Self::request_idempotent(reqwest::Method::HEAD, &url, 30)
             .await
             .ok()?;
         if !response.status().is_success() {
