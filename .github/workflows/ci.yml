@@ -112,7 +112,7 @@ jobs:
           npx --yes wrangler@4.116.0 pages dev dist --port 8788 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 &
           WRANGLER_PID=$!
           trap 'kill "$WRANGLER_PID" 2>/dev/null || true' EXIT
-          for i in $(seq 1 60); do
+          for i in $(seq 1 120); do
             if curl -fsS http://127.0.0.1:8788/ >/dev/null; then break; fi
             sleep 1
           done
