@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 
 async function expectNoA11yViolations(page: import("@playwright/test").Page, path: string) {
   await page.goto(path);
+  await page.waitForLoadState("networkidle");
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
@@ -70,6 +71,30 @@ test("legal pages expose canonical metadata and noindex auth pages stay out of s
       "noindex, nofollow",
     );
   }
+});
+
+test("legal pages publish the current privacy, health, and AI wording", async ({ page }) => {
+  await page.goto("/privacy");
+  await expect(page.getByText("We do not sell your personal information")).toBeVisible();
+  await expect(
+    page.getByText(/retained.*90 days|expire after 90 days|90 days/i).first(),
+  ).toBeVisible();
+  await expect(page.locator('a[href="mailto:privacy@fitmentor.gt.tc"]').first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Age limit" })).toBeVisible();
+
+  await page.goto("/terms");
+  await expect(page.getByText(/not a medical provider/i)).toBeVisible();
+  await expect(page.getByText(/emergency services/i).first()).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "AI-generated content and automated tools" }),
+  ).toBeVisible();
+});
+
+test("sign-up requires the adult and terms confirmation", async ({ page }) => {
+  await page.goto("/signup");
+  const confirmation = page.locator("label", { hasText: "18 or older" });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("checkbox")).not.toBeChecked();
 });
 
 test("unknown routes render the custom not-found page", async ({ page }) => {

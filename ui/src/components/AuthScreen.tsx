@@ -97,7 +97,9 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
 
   const continueWithGoogle = async () => {
     if (isSignup && !agreed) {
-      setEmailError("Agree to the Terms of Service and Privacy Policy to create an account.");
+      setEmailError(
+        "Confirm you are 18 or older and agree to the Terms of Service and Privacy Policy to create an account.",
+      );
       return;
     }
     setLoading(true);
@@ -239,7 +241,9 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       return;
     }
     if (isSignup && !agreed) {
-      setEmailError("Agree to the Terms of Service and Privacy Policy to create an account.");
+      setEmailError(
+        "Confirm you are 18 or older and agree to the Terms of Service and Privacy Policy to create an account.",
+      );
       return;
     }
     setEmailBusy(true);
@@ -331,14 +335,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
             <h1 className="mt-5 text-5xl font-semibold leading-[0.92] tracking-[-0.045em] sm:text-6xl">
               {isSignup ? (
                 <>
-                  Start your{" "}
-                  <br />
+                  Start your <br />
                   first <span className="text-orange">week.</span>
                 </>
               ) : (
                 <>
-                  Back to{" "}
-                  <br />
+                  Back to <br />
                   the <span className="text-orange">work.</span>
                 </>
               )}
@@ -361,9 +363,11 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   className="mt-0.5 h-4 w-4 shrink-0 accent-orange"
                 />
                 <span>
-                  I agree to the{" "}
+                  I confirm I am 18 or older (or the legal age of majority where I live), and I
+                  agree to the{" "}
                   <Link
                     to="/terms"
+                    onClick={(event) => event.stopPropagation()}
                     className="underline underline-offset-2 hover:text-foreground"
                   >
                     Terms of Service
@@ -371,11 +375,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   and{" "}
                   <Link
                     to="/privacy"
+                    onClick={(event) => event.stopPropagation()}
                     className="underline underline-offset-2 hover:text-foreground"
                   >
                     Privacy Policy
                   </Link>
-                  .
+                  , including how FitMentor handles my personal information.
                 </span>
               </label>
             ) : null}
@@ -416,7 +421,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               <span className="h-px flex-1 bg-border" />
             </div>
 
-{totpChallenge ? (
+            {totpChallenge ? (
               <form onSubmit={submitTotp} className="mt-6 space-y-3">
                 <p className="text-sm leading-relaxed text-muted-foreground">
                   Two-factor check — enter the {totpUseRecovery ? "recovery code" : "6-digit code"}{" "}
@@ -447,7 +452,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 <button
                   type="submit"
                   disabled={emailBusy || totpCode.trim().length < (totpUseRecovery ? 4 : 6)}
-                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
                 >
                   {emailBusy ? "Verifying…" : "Verify and sign in"}
                 </button>
@@ -472,7 +477,9 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                     }}
                     className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
-                    {totpUseRecovery ? "Use an authenticator code instead" : "Use a recovery code instead"}
+                    {totpUseRecovery
+                      ? "Use an authenticator code instead"
+                      : "Use a recovery code instead"}
                   </button>
                 </p>
               </form>
@@ -526,7 +533,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   <button
                     type="submit"
                     disabled={emailBusy}
-                    className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                    className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
                   >
                     {emailBusy ? "Sending…" : "Email me a reset link"}
                   </button>
@@ -574,10 +581,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   />
                 </label>
                 <div>
-                  <label
-                    htmlFor="auth-password"
-                    className="label-micro text-muted-foreground"
-                  >
+                  <label htmlFor="auth-password" className="label-micro text-muted-foreground">
                     Password
                   </label>
                   <div className="relative mt-1.5">
@@ -615,7 +619,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 <button
                   type="submit"
                   disabled={emailBusy}
-                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+                  className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
                 >
                   {emailBusy
                     ? "One moment…"
@@ -625,8 +629,8 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 </button>
                 {isSignup ? (
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    We will email you a verification link. The AI coach and community unlock as
-                    soon as you tap it.
+                    We will email you a verification link. The AI coach and community unlock as soon
+                    as you tap it.
                   </p>
                 ) : (
                   <p className="text-right">
@@ -645,17 +649,24 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               </form>
             )}
 
-            <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
-              By continuing you agree to the{" "}
-              <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
-                Terms of Service
-              </Link>{" "}
-              and{" "}
-              <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
-                Privacy Policy
-              </Link>
-              .
-            </p>
+            {!isSignup ? (
+              <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
+                By signing in you agree to the{" "}
+                <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+            ) : (
+              <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
+                Your confirmation above applies whether you continue with Google or email. Health
+                information is optional and is asked for separately during setup.
+              </p>
+            )}
 
             <div className="mt-10 flex items-center gap-4 border-t border-border pt-6">
               {["No card required", "Home-style meal plans", "Coach included"].map((item) => (
@@ -670,9 +681,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
           </div>
         </div>
 
-        <p className="text-[11px] text-muted-foreground">
-          © {new Date().getFullYear()} FitMentor
-        </p>
+        <p className="text-[11px] text-muted-foreground">© {new Date().getFullYear()} FitMentor</p>
       </div>
 
       <div className="relative hidden overflow-hidden bg-ink lg:block">

@@ -244,8 +244,7 @@ export function MealPhotoLog({
     setEstimating(true);
     setStatus("Estimating with AI… this can take a minute.");
     try {
-      const blob =
-        photoFile ?? (photo ? await (await fetch(photo)).blob() : null);
+      const blob = photoFile ?? (photo ? await (await fetch(photo)).blob() : null);
       if (!blob) throw new Error("Add a photo first.");
       const attachment = await uploadAiBlob(blob);
       const reviewed = await reviewAiMedia("meal", [attachment]);
@@ -253,8 +252,7 @@ export function MealPhotoLog({
       const num = (value: unknown) => (typeof value === "number" ? value : Number.NaN);
       setDraft({
         ...draft,
-        name:
-          typeof result.name === "string" && result.name.trim() ? result.name : draft.name,
+        name: typeof result.name === "string" && result.name.trim() ? result.name : draft.name,
         calories: num(result.kcal),
         protein: num(result.protein),
         carbs: num(result.carbs),
@@ -262,9 +260,7 @@ export function MealPhotoLog({
       });
       setStatus("AI estimate filled in — check and edit the amounts before saving.");
     } catch (error) {
-      setStatus(
-        error instanceof Error ? error.message : "AI estimate is unavailable right now.",
-      );
+      setStatus(error instanceof Error ? error.message : "AI estimate is unavailable right now.");
     } finally {
       setEstimating(false);
     }
@@ -305,10 +301,10 @@ export function MealPhotoLog({
     <section className="rounded-[2rem] border border-border bg-card p-5 sm:p-7">
       <h2 className="text-xl font-semibold">Log a meal with a photo</h2>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-        Take a clear photo of your plate or choose one, then enter the meal name and macros
-        yourself — or tap Estimate with AI to prefill a suggestion you can edit before saving.
-        Only a small preview is saved with the meal in your account; AI-estimate uploads are
-        processed once by FitMentor AI, then deleted.
+        Take a clear photo of your plate or choose one, then enter the meal name and macros yourself
+        — or tap Estimate with AI to prefill a suggestion you can edit before saving. Only attach
+        photos you have the right to share. A small preview may be saved with the meal in your
+        account; AI-estimate uploads are processed once by FitMentor AI, then deleted.
       </p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {(
@@ -400,7 +396,11 @@ export function MealPhotoLog({
               ) : (
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
               )}
-              {estimating ? "Estimating…" : aiLocked ? "Estimate with AI · Plus" : "Estimate with AI"}
+              {estimating
+                ? "Estimating…"
+                : aiLocked
+                  ? "Estimate with AI · Plus"
+                  : "Estimate with AI"}
             </button>
             <button
               className="min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background disabled:opacity-50"
@@ -484,11 +484,7 @@ export function MealPhotoLog({
           </>
         )}
       </div>
-      <PaywallDialog
-        open={paywallOpen}
-        preselected="pro"
-        onClose={() => setPaywallOpen(false)}
-      />
+      <PaywallDialog open={paywallOpen} preselected="pro" onClose={() => setPaywallOpen(false)} />
     </section>
   );
 }

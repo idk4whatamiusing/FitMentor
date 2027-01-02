@@ -4,11 +4,9 @@ import type { ReactNode } from "react";
 import { Wordmark } from "@/components/editorial";
 
 /**
- * Shared layout for the public legal pages.
- *
- * The policy text is engineering scaffolding based on what the app actually
- * stores. It is intentionally free of jurisdiction-specific commitments and
- * must be reviewed by qualified counsel before launch.
+ * Shared layout for the public legal pages. The page copy is maintained with
+ * the product so it matches the data the app actually collects and the
+ * consent controls it presents.
  */
 export function LegalPage({
   title,
@@ -42,10 +40,21 @@ export function LegalPage({
           role="note"
           className="mt-8 rounded-2xl border border-border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground"
         >
-          <span className="font-medium text-foreground">Working draft.</span> This page describes
-          the app&apos;s current practices and is pending review by qualified legal counsel. It is
-          not legal advice, and final wording, jurisdiction-specific terms, and contact details must
-          be approved before launch.
+          Questions about this document? Email{" "}
+          <a
+            href="mailto:privacy@fitmentor.gt.tc"
+            className="font-medium text-foreground underline underline-offset-2"
+          >
+            privacy@fitmentor.gt.tc
+          </a>{" "}
+          for privacy matters or{" "}
+          <a
+            href="mailto:support@fitmentor.gt.tc"
+            className="font-medium text-foreground underline underline-offset-2"
+          >
+            support@fitmentor.gt.tc
+          </a>{" "}
+          for account help.
         </div>
         <div className="mt-10 space-y-10">{children}</div>
         <div className="mt-14 flex flex-wrap items-center gap-4 border-t border-border pt-6 text-xs text-muted-foreground">

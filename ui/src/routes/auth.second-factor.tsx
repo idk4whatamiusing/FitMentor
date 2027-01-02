@@ -7,10 +7,7 @@ import {
   getSecondFactorContext,
   verifySecondFactorCode,
 } from "@/utils/oauth";
-import {
-  authenticatePasskeyFromOptions,
-  passkeysSupported,
-} from "@/utils/passkey";
+import { authenticatePasskeyFromOptions, passkeysSupported } from "@/utils/passkey";
 
 import { pageHead } from "@/utils/seo";
 
@@ -150,7 +147,7 @@ function SecondFactor() {
                 type="button"
                 disabled={busy}
                 onClick={() => void usePasskey()}
-                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
               >
                 <Fingerprint className="h-4 w-4" aria-hidden />
                 {busy ? "Waiting for passkey…" : "Use passkey"}
@@ -196,7 +193,9 @@ function SecondFactor() {
                   }}
                   className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 >
-                  {useRecovery ? "Use an authenticator code instead" : "Use a recovery code instead"}
+                  {useRecovery
+                    ? "Use an authenticator code instead"
+                    : "Use a recovery code instead"}
                 </button>
               </p>
             </form>

@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   saveProfile,
@@ -59,6 +59,8 @@ function Onboarding() {
     }
   });
   const [refCode, setRefCode] = useState("");
+  const [ageError, setAgeError] = useState("");
+  const [healthConsent, setHealthConsent] = useState(false);
   const [draft, setDraft] = useState<Partial<Profile>>({
     daysPerWeek: 4,
     budgetPerDay: 150,
@@ -70,10 +72,24 @@ function Onboarding() {
     healthConditions: [],
   });
 
-  const next = () => setStep((s) => (s + 1) as Step);
+  const next = () => {
+    if (step === 2) {
+      const age = Number(draft.age);
+      if (!Number.isInteger(age) || age < 18 || age > 120) {
+        setAgeError(
+          "FitMentor is for adults aged 18 or older. Enter an age between 18 and 120 to continue.",
+        );
+        return;
+      }
+      setAgeError("");
+    }
+    if (step === 7 && (draft.healthConditions?.length ?? 0) > 0 && !healthConsent) return;
+    setStep((s) => (s + 1) as Step);
+  };
   const back = () => setStep((s) => Math.max(0, s - 1) as Step);
 
   const toggleHealth = (v: string) => {
+    setHealthConsent(false);
     const current = draft.healthConditions ?? [];
     if (v === "none") {
       setDraft({ ...draft, healthConditions: current.includes("none") ? [] : ["none"] });
@@ -88,6 +104,18 @@ function Onboarding() {
   };
 
   const finish = async () => {
+    const age = Number(draft.age);
+    if (!Number.isInteger(age) || age < 18 || age > 120) {
+      setAgeError(
+        "FitMentor is for adults aged 18 or older. Enter an age between 18 and 120 to continue.",
+      );
+      setStep(2);
+      return;
+    }
+    if ((draft.healthConditions?.length ?? 0) > 0 && !healthConsent) {
+      setStep(7);
+      return;
+    }
     const p: Profile = {
       name: draft.name ?? "Friend",
       age: Number(draft.age ?? 22),
@@ -198,10 +226,7 @@ function Onboarding() {
             {Array.from({ length: 9 }).map((_, i) => (
               <span
                 key={i}
-                className={cn(
-                  "h-1 flex-1 rounded-full",
-                  i <= step ? "bg-orange" : "bg-muted",
-                )}
+                className={cn("h-1 flex-1 rounded-full", i <= step ? "bg-orange" : "bg-muted")}
               />
             ))}
           </div>
@@ -224,13 +249,27 @@ function Onboarding() {
               </Field>
             )}
             {step === 2 && (
-              <Field index="03" title="Tell us about your body." sub="We use this for calories and targets.">
+              <Field
+                index="03"
+                title="Tell us about your body."
+                sub="We use this for calories and targets."
+              >
+                {ageError ? (
+                  <p id="onboarding-age-error" role="alert" className="mb-6 text-sm text-red-500">
+                    {ageError}
+                  </p>
+                ) : null}
                 <div className="grid grid-cols-2 gap-x-8 gap-y-9">
                   <NumInput
                     label="Age"
                     value={draft.age}
-                    onChange={(v) => setDraft({ ...draft, age: v })}
+                    onChange={(v) => {
+                      setAgeError("");
+                      setDraft({ ...draft, age: v });
+                    }}
                     suffix="years"
+                    invalid={Boolean(ageError)}
+                    describedBy={ageError ? "onboarding-age-error" : undefined}
                   />
                   <Select
                     label="Gender"
@@ -258,7 +297,11 @@ function Onboarding() {
               </Field>
             )}
             {step === 3 && (
-              <Field index="04" title="What matters most right now?" sub="Pick one. You can change it later.">
+              <Field
+                index="04"
+                title="What matters most right now?"
+                sub="Pick one. You can change it later."
+              >
                 <Choices
                   value={draft.goal}
                   onChange={(v) => setDraft({ ...draft, goal: v as Goal })}
@@ -273,7 +316,11 @@ function Onboarding() {
               </Field>
             )}
             {step === 4 && (
-              <Field index="05" title="Where will you train?" sub="The plan matches your equipment.">
+              <Field
+                index="05"
+                title="Where will you train?"
+                sub="The plan matches your equipment."
+              >
                 <Choices
                   value={draft.place}
                   onChange={(v) => setDraft({ ...draft, place: v as Place })}
@@ -285,7 +332,11 @@ function Onboarding() {
               </Field>
             )}
             {step === 5 && (
-              <Field index="06" title="How long have you been training?" sub="Honesty makes the plan better.">
+              <Field
+                index="06"
+                title="How long have you been training?"
+                sub="Honesty makes the plan better."
+              >
                 <Choices
                   value={draft.experience}
                   onChange={(v) => setDraft({ ...draft, experience: v as Experience })}
@@ -331,8 +382,29 @@ function Onboarding() {
               <Field
                 index="08"
                 title="Anything we should work around?"
-                sub="Select all that apply. This keeps the plan safe."
+                sub="Optional. Select all that apply, choose “None,” or leave this blank."
               >
+                <div
+                  role="note"
+                  className="mb-5 rounded-2xl border border-border bg-card p-4 text-sm leading-relaxed text-muted-foreground"
+                >
+                  <p className="font-medium text-foreground">
+                    Health information — only if you choose to share it.
+                  </p>
+                  <p className="mt-1">
+                    If you select anything, we&apos;ll store it and may use it to personalize
+                    workouts and meals and safety-check coach guidance. FitMentor does not diagnose
+                    or treat medical conditions. You can change or remove this later in Settings.
+                    See the{" "}
+                    <Link
+                      to="/privacy"
+                      className="underline underline-offset-2 hover:text-foreground"
+                    >
+                      Privacy Policy
+                    </Link>
+                    .
+                  </p>
+                </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {HEALTH_OPTIONS.map((o) => {
                     const selected = draft.healthConditions?.includes(o.v) ?? false;
@@ -360,10 +432,34 @@ function Onboarding() {
                     );
                   })}
                 </div>
+                {(draft.healthConditions?.length ?? 0) > 0 ? (
+                  <label className="mt-5 flex items-start gap-2.5 rounded-2xl border border-border bg-card p-4 text-sm leading-relaxed text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={healthConsent}
+                      onChange={(event) => setHealthConsent(event.target.checked)}
+                      aria-describedby="health-consent-help"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-orange"
+                    />
+                    <span>
+                      I consent to FitMentor storing and using the health information I selected
+                      above to personalize my plans and safety-check workouts, meals, and coach
+                      guidance. I understand I can withdraw this consent later by removing it in
+                      Settings or deleting my account.
+                      <span id="health-consent-help" className="mt-1 block text-xs">
+                        Untick your selections above to continue without sharing health information.
+                      </span>
+                    </span>
+                  </label>
+                ) : null}
               </Field>
             )}
             {step === 8 && (
-              <Field index="09" title="Food and budget." sub="Meals you can actually afford and cook.">
+              <Field
+                index="09"
+                title="Food and budget."
+                sub="Meals you can actually afford and cook."
+              >
                 <Choices
                   value={draft.diet}
                   onChange={(v) => setDraft({ ...draft, diet: v as Diet })}
@@ -395,7 +491,11 @@ function Onboarding() {
               </Field>
             )}
             {step === 9 && (
-              <Field index="10" title="How did you hear about us?" sub="One tap helps us grow — no wrong answers.">
+              <Field
+                index="10"
+                title="How did you hear about us?"
+                sub="One tap helps us grow — no wrong answers."
+              >
                 <Choices
                   value={heardFrom}
                   onChange={setHeardFrom}
@@ -442,7 +542,12 @@ function Onboarding() {
             {step === 0 ? (
               <span className="text-xs text-muted-foreground">Takes under a minute</span>
             ) : step < 9 ? (
-              <PrimaryButton onClick={next}>Continue</PrimaryButton>
+              <PrimaryButton
+                onClick={next}
+                disabled={step === 7 && (draft.healthConditions?.length ?? 0) > 0 && !healthConsent}
+              >
+                Continue
+              </PrimaryButton>
             ) : (
               <PrimaryButton onClick={finish}>Start my first week</PrimaryButton>
             )}
@@ -458,13 +563,12 @@ function Welcome({ onNext }: { onNext: () => void }) {
     <div>
       <SectionLabel index="01">Welcome</SectionLabel>
       <h1 className="mt-5 text-5xl font-semibold leading-[0.9] tracking-[-0.05em] sm:text-7xl">
-        Let's build{" "}
-        <br />
+        Let's build <br />
         your first <span className="text-orange">week.</span>
       </h1>
       <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-        Nine quick questions. We'll turn them into a training split, daily targets, and a
-        meal plan built around Indian food and your budget.
+        Nine quick questions. We'll turn them into a training split, daily targets, and a meal plan
+        built around Indian food and your budget.
       </p>
       <div className="mt-10">
         <PrimaryButton onClick={onNext}>Let's go</PrimaryButton>
@@ -540,11 +644,15 @@ function NumInput({
   value,
   onChange,
   suffix,
+  invalid,
+  describedBy,
 }: {
   label: string;
   value: unknown;
   onChange: (v: number) => void;
   suffix?: string;
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   return (
     <label className="block">
@@ -553,6 +661,8 @@ function NumInput({
         <input
           id={label.toLowerCase().replace(/\s+/g, "-")}
           inputMode="numeric"
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           value={(value as string | number) ?? ""}
           onChange={(e) => onChange(Number(e.target.value))}
           className="w-full bg-transparent text-4xl font-medium tabular-nums outline-none"

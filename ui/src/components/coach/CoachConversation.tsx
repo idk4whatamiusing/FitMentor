@@ -329,7 +329,9 @@ export function CoachConversation({
           </div>
         ) : null}
         <p className="mt-2 px-2 text-[11px] text-muted-foreground">
-          Attachments are processed once by FitMentor AI, then deleted.
+          Only attach files you have the right to share. Photos, voice notes, and PDFs can contain
+          health information: they are processed once by FitMentor AI and then deleted, while your
+          messages and the coach reply are saved to your account.
         </p>
       </form>
     </section>

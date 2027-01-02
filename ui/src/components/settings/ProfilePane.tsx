@@ -353,8 +353,8 @@ export function ProfilePane({
                 <Field label="Age">
                   <input
                     type="number"
-                    min={10}
-                    max={100}
+                    min={18}
+                    max={120}
                     className={inputClass}
                     value={draft.age}
                     onChange={(e) => setDraftField("age", Number(e.target.value))}
