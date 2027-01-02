@@ -135,14 +135,11 @@ impl DynamoStore {
         &self.table
     }
 
-    /// Cheap liveness-of-dependency check for readiness probes.
+    /// Cheap liveness-of-dependency check for readiness probes. Uses GetItem
+    /// (already granted to the Lambda role) on a never-written probe key
+    /// instead of DescribeTable, which the execution role cannot call.
     pub async fn ping(&self) -> Result<(), String> {
-        self.client
-            .describe_table()
-            .table_name(&self.table)
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
+        self.get_fresh("__health_probe__", "__probe__").await?;
         Ok(())
     }
 
