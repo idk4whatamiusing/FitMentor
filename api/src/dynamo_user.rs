@@ -24,6 +24,48 @@ fn lookup_item(
     store.put_item(&pk, "LOOKUP", &json!({ "user_id": user_id }), None, None)
 }
 
+fn deleted_pk(subject: &str) -> String {
+    format!("DELETED_ACCOUNT#SUB#{subject}")
+}
+
+/// Whether this subject was deleted recently (blocks implicit account
+/// resurrection through `/v1/user/me` or stale sessions). A deliberate new
+/// signup clears the tombstone.
+pub async fn is_account_deleted(store: &DynamoStore, subject: &str) -> Result<bool, String> {
+    Ok(store
+        .get_fresh(&deleted_pk(subject), "RECORD")
+        .await?
+        .is_some())
+}
+
+/// Records a short-lived deletion tombstone keyed by subject (no email/PII).
+/// It auto-expires after 30 days — longer than any session token can live.
+pub async fn mark_account_deleted(store: &DynamoStore, subject: &str) -> Result<(), String> {
+    let pk = deleted_pk(subject);
+    let existing = store.get_fresh(&pk, "RECORD").await?;
+    let expires = chrono::Utc::now().timestamp() + 30 * 86_400;
+    store
+        .put_with_ttl(
+            &pk,
+            "RECORD",
+            &json!({ "deleted_at": now_text() }),
+            existing.as_ref().map(|row| row.raw_payload.as_str()),
+            Some(expires),
+        )
+        .await
+}
+
+/// Clears a deletion tombstone when a user deliberately signs up again with
+/// the same identity, so a deleted account can be recreated.
+pub async fn clear_account_deleted(store: &DynamoStore, subject: &str) {
+    let pk = deleted_pk(subject);
+    if let Ok(Some(row)) = store.get_fresh(&pk, "RECORD").await {
+        let _ = store
+            .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
+            .await;
+    }
+}
+
 fn user_item(
     store: &DynamoStore,
     user_id: &str,
@@ -156,6 +198,9 @@ pub async fn upsert_user(
         return Err("invalid account identity".into());
     }
     for _ in 0..4 {
+        if is_account_deleted(store, subject).await? {
+            return Err("account deleted".into());
+        }
         if let Some((user, row)) = find_user_row_fresh(store, subject).await? {
             let mut updated = row.payload.clone();
             updated["email"] = Value::String(email.to_owned());
@@ -207,7 +252,9 @@ pub async fn upsert_user(
             // Google proved ownership of the email; email: accounts start
             // unverified and flip after clicking the verification link.
             "email_verified": subject.starts_with("google:"),
-            "token_version": 0,
+            // Timestamp version ensures tokens issued before a prior deletion
+            // of the same subject can never match a recreated account.
+            "token_version": chrono::Utc::now().timestamp(),
             "created_at": now,
             "updated_at": now,
         });

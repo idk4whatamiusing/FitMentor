@@ -23,6 +23,7 @@ import {
   Shield,
   Shuffle,
   Sun,
+  Trash2,
   User,
   X,
   type LucideIcon,
@@ -52,6 +53,8 @@ import {
   beginPasskeyRegistration,
   finishPasskeyRegistration,
   deletePasskey,
+  exportAccountData,
+  deleteAccount,
   type PasskeyMeta,
 } from "@/utils/oauth";
 import {
@@ -73,9 +76,7 @@ import {
 } from "@/utils/subscription";
 import {
   syncProfile,
-  fetchProfile,
   fetchSubscription,
-  fetchLogRange,
   requestAvatarUpload,
   saveAvatar,
   removeAvatar,
@@ -355,6 +356,11 @@ function SettingsPage() {
     };
   }, []);
   const [downloading, setDownloading] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteText, setDeleteText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [exportError, setExportError] = useState("");
 
   // Deep links: /settings#plan (coach badge), #privacy, etc.
   useEffect(() => {
@@ -651,43 +657,60 @@ function SettingsPage() {
   const downloadData = async () => {
     if (downloading) return;
     setDownloading(true);
+    setExportError("");
     try {
-      const { community } = await import("@/utils/community");
-      const to = new Date();
-      const from = new Date(to);
-      from.setDate(to.getDate() - 364);
-      const fmt = (d: Date) => d.toISOString().slice(0, 10);
-      const [serverProfile, logs, postsData, commentsData, subJson] = await Promise.all([
-        fetchProfile().catch(() => null),
-        fetchLogRange({ data: { from: fmt(from), to: fmt(to) } }).catch(() => []),
-        userId
-          ? community.postsByUser(userId, 50, "posts").catch(() => null)
-          : Promise.resolve(null),
-        userId
-          ? community.postsByUser(userId, 50, "comments").catch(() => null)
-          : Promise.resolve(null),
-        getSubServer().catch(() => null),
-      ]);
-      const payload = {
-        exportedAt: new Date().toISOString(),
-        profile: serverProfile ?? profile,
-        logs,
-        posts: postsData?.postsByUser ?? [],
-        comments: commentsData?.postsByUser ?? [],
-        subscription: (subJson as any)?.data?.subscription ?? null,
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const result = await exportAccountData();
+      if (!result.ok) {
+        setExportError(result.error || "Could not export your data");
+        toast.error(result.error || "Could not export your data");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(result.data, null, 2)], {
+        type: "application/json",
+      });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "fitmentor-data.json";
+      anchor.download = `fitmentor-data-${new Date().toISOString().slice(0, 10)}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
       toast.success("Your data export downloaded");
     } catch {
+      setExportError("Could not export your data");
       toast.error("Could not export your data");
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const confirmDeleteAccount = async () => {
+    if (deleteBusy) return;
+    if (deleteText.trim() !== "DELETE") {
+      setDeleteError("Type DELETE to confirm.");
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const result = await deleteAccount({ data: { confirm: "DELETE" } });
+      if (!result.ok) {
+        setDeleteError(result.error || "Could not delete your account");
+        return;
+      }
+      try {
+        clearSubscription();
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith("fitmentor.")) localStorage.removeItem(key);
+        }
+      } catch {
+        // storage unavailable
+      }
+      toast.success("Your account has been deleted");
+      window.location.href = isNative() ? "/signin" : "/";
+    } catch {
+      setDeleteError("Could not delete your account");
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -1206,7 +1229,7 @@ function SettingsPage() {
   const privacyPane = sectionShell(
     "privacy",
     "Privacy & your data",
-    "Blocked accounts, and a copy of everything we hold on you.",
+    "Blocked accounts, a complete copy of your data, and account deletion.",
     <>
       <div className="rounded-[2rem] border border-border bg-card p-6">
         <p className="text-sm font-medium">Blocked accounts</p>
@@ -1253,12 +1276,18 @@ function SettingsPage() {
       <div className="rounded-[2rem] border border-border bg-card p-6">
         <p className="text-sm font-medium">Download your data</p>
         <p className="mt-1 max-w-md text-sm text-muted-foreground">
-          A JSON copy of your profile, the last year of logs, your posts and comments, and your
-          subscription state.
+          A complete JSON copy of your account: profile, logs, meals, plans, coach history,
+          community posts and messages, subscriptions, and links to your uploaded media. Passwords,
+          two-factor secrets, recovery codes, and passkeys are never included.
         </p>
+        {exportError ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {exportError}
+          </p>
+        ) : null}
         <button
           type="button"
-          onClick={downloadData}
+          onClick={() => void downloadData()}
           disabled={downloading}
           className="mt-4 inline-flex items-center gap-2 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:opacity-50"
         >
@@ -1267,9 +1296,112 @@ function SettingsPage() {
           ) : (
             <Download className="h-3.5 w-3.5" />
           )}
-          Download data
+          {downloading ? "Preparing export…" : "Download data"}
         </button>
       </div>
+      <div className="rounded-[2rem] border border-destructive/30 bg-card p-6">
+        <p className="text-sm font-medium text-destructive">Delete account</p>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          Permanently delete your account, profile, logs, plans, coach history, posts, messages, and
+          uploaded media. You will be signed out everywhere and this cannot be undone. If you have
+          an active paid subscription, cancel it in Plan &amp; billing before deleting your account.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setDeleteText("");
+            setDeleteError("");
+            setDeleteOpen(true);
+          }}
+          className="mt-4 inline-flex items-center gap-2 rounded-full border border-destructive/50 px-4 py-2 text-xs font-semibold text-destructive hover:bg-destructive/10"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Delete account
+        </button>
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Read our{" "}
+        <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
+          Privacy Policy
+        </Link>{" "}
+        and{" "}
+        <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
+          Terms of Service
+        </Link>
+        .
+      </p>
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (deleteBusy) return;
+          setDeleteOpen(open);
+          if (!open) {
+            setDeleteText("");
+            setDeleteError("");
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-[2rem] p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <DialogTitle className="text-lg font-semibold">Delete your account?</DialogTitle>
+              <DialogDescription className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                This permanently removes your FitMentor account and personal data. It cannot be
+                undone. Type <span className="font-semibold text-foreground">DELETE</span> below to
+                confirm.
+              </DialogDescription>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              disabled={deleteBusy}
+              onClick={() => setDeleteOpen(false)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <label className="mt-4 block">
+            <span className="label-micro text-muted-foreground">Confirmation</span>
+            <input
+              type="text"
+              autoComplete="off"
+              value={deleteText}
+              onChange={(event) => {
+                setDeleteText(event.target.value);
+                setDeleteError("");
+              }}
+              placeholder="DELETE"
+              disabled={deleteBusy}
+              className={`${inputClass} mt-1.5`}
+            />
+          </label>
+          {deleteError ? (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {deleteError}
+            </p>
+          ) : null}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={deleteBusy || deleteText.trim() !== "DELETE"}
+              onClick={() => void confirmDeleteAccount()}
+              className="inline-flex items-center gap-2 rounded-full bg-destructive px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {deleteBusy ? <Loader className="h-3.5 w-3.5 animate-spin" /> : null}
+              {deleteBusy ? "Deleting…" : "Permanently delete"}
+            </button>
+            <button
+              type="button"
+              disabled={deleteBusy}
+              onClick={() => setDeleteOpen(false)}
+              className="rounded-full border border-border px-4 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </>,
   );
 

@@ -66,6 +66,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [canPasskey, setCanPasskey] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const [signupPending, setSignupPending] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const isSignup = mode === "signup";
 
   useEffect(() => {
@@ -95,6 +96,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   }, []);
 
   const continueWithGoogle = async () => {
+    if (isSignup && !agreed) {
+      setEmailError("Agree to the Terms of Service and Privacy Policy to create an account.");
+      return;
+    }
     setLoading(true);
     try {
       const url = await getGoogleAuthUrl({ data: { mode: isSignup ? "signup" : "signin" } });
@@ -233,6 +238,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       setEmailError("Password must be at least 10 characters.");
       return;
     }
+    if (isSignup && !agreed) {
+      setEmailError("Agree to the Terms of Service and Privacy Policy to create an account.");
+      return;
+    }
     setEmailBusy(true);
     try {
       const result = isSignup
@@ -329,9 +338,40 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 : "Pick up your plan, your streak, and your coach exactly where you left them."}
             </p>
 
+            {isSignup ? (
+              <label className="mt-6 flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  onChange={(event) => {
+                    setAgreed(event.target.checked);
+                    setEmailError("");
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-orange"
+                />
+                <span>
+                  I agree to the{" "}
+                  <Link
+                    to="/terms"
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    Terms of Service
+                  </Link>{" "}
+                  and{" "}
+                  <Link
+                    to="/privacy"
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    Privacy Policy
+                  </Link>
+                  .
+                </span>
+              </label>
+            ) : null}
+
             <button
               onClick={continueWithGoogle}
-              disabled={loading}
+              disabled={loading || (isSignup && !agreed)}
               className="group mt-9 flex w-full items-center justify-between rounded-full bg-foreground py-2 pl-5 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
             >
               <span className="flex items-center gap-3">
@@ -570,12 +610,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
 
             <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
               By continuing you agree to the{" "}
-              <Link to="/" className="underline underline-offset-2 hover:text-foreground">
-                terms
+              <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
+                Terms of Service
               </Link>{" "}
               and{" "}
-              <Link to="/" className="underline underline-offset-2 hover:text-foreground">
-                privacy policy
+              <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
+                Privacy Policy
               </Link>
               .
             </p>

@@ -35,6 +35,7 @@ pub struct DynamoStore {
 
 #[derive(Clone)]
 pub struct DynamoRow {
+    pub pk: String,
     pub key: String,
     pub payload: Value,
     pub raw_payload: String,
@@ -220,6 +221,52 @@ impl DynamoStore {
         }
     }
 
+    /// Scan every row whose partition key starts with `pk_prefix`.
+    ///
+    /// DynamoDB has no native prefix query without an index, so this paginates
+    /// a consistent Scan with a `begins_with` filter. Use it only for rare
+    /// account-lifecycle and admin paths where a partition's date suffix or
+    /// pair id cannot be predicted in advance.
+    pub async fn scan_prefix(&self, pk_prefix: &str) -> Result<Vec<DynamoRow>, String> {
+        let mut rows = Vec::new();
+        let mut next = None;
+        loop {
+            let mut request = self
+                .client
+                .scan()
+                .table_name(&self.table)
+                .consistent_read(true)
+                .filter_expression("begins_with(pk, :prefix)")
+                .expression_attribute_values(":prefix", AttributeValue::S(pk_prefix.to_owned()));
+            if let Some(key) = next {
+                request = request.set_exclusive_start_key(Some(key));
+            }
+            let response = request.send().await.map_err(|error| error.to_string())?;
+            for item in response.items() {
+                rows.push(parse_row(item)?);
+            }
+            next = response.last_evaluated_key().cloned();
+            if next.is_none() {
+                return Ok(rows);
+            }
+        }
+    }
+
+    /// Delete a row unconditionally (idempotent). Reserved for account purge
+    /// after sessions have been revoked; normal writes keep CAS protection.
+    pub async fn delete(&self, pk: &str, sk: &str) -> Result<(), String> {
+        self.cache.invalidate();
+        self.client
+            .delete_item()
+            .table_name(&self.table)
+            .key("pk", AttributeValue::S(pk.to_owned()))
+            .key("sk", AttributeValue::S(sk.to_owned()))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// Compare-and-swap protects an existing row against lost updates.
     /// New rows use deterministic keys in their caller to avoid duplicates.
     pub async fn put(
@@ -334,6 +381,11 @@ impl DynamoStore {
 fn parse_row(
     item: &std::collections::HashMap<String, AttributeValue>,
 ) -> Result<DynamoRow, String> {
+    let pk = item
+        .get("pk")
+        .and_then(|value| value.as_s().ok())
+        .ok_or("DynamoDB row has no partition key")?
+        .to_owned();
     let key = item
         .get("sk")
         .and_then(|value| value.as_s().ok())
@@ -347,6 +399,7 @@ fn parse_row(
     let payload = serde_json::from_str(&raw_payload)
         .map_err(|error| format!("invalid DynamoDB row payload: {error}"))?;
     Ok(DynamoRow {
+        pk,
         key,
         payload,
         raw_payload,
@@ -359,10 +412,32 @@ mod tests {
 
     fn row(payload: &str) -> DynamoRow {
         DynamoRow {
+            pk: "TABLE#test#USER#u1".to_string(),
             key: "KEY#[\"a\"]".to_string(),
             payload: serde_json::json!({ "v": payload }),
             raw_payload: payload.to_string(),
         }
+    }
+
+    #[test]
+    fn parsed_rows_keep_partition_and_sort_keys() {
+        let mut item = std::collections::HashMap::new();
+        item.insert(
+            "pk".to_string(),
+            AttributeValue::S("TABLE#daily_logs#USER#u1".into()),
+        );
+        item.insert(
+            "sk".to_string(),
+            AttributeValue::S("KEY#[\"2027-01-02\"]".into()),
+        );
+        item.insert(
+            "payload".to_string(),
+            AttributeValue::S("{\"date\":\"2027-01-02\"}".into()),
+        );
+        let parsed = parse_row(&item).expect("row");
+        assert_eq!(parsed.pk, "TABLE#daily_logs#USER#u1");
+        assert_eq!(parsed.key, "KEY#[\"2027-01-02\"]");
+        assert_eq!(parsed.payload["date"], "2027-01-02");
     }
 
     #[test]

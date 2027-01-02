@@ -118,6 +118,7 @@ fn totp_required_for_user(user: &UserRow) -> bool {
 
 async fn upsert_identity(state: &AppState, identity: &GoogleIdentity) -> Result<UserRow, ApiError> {
     let cf_sub = format!("google:{}", identity.sub);
+    dynamo_user::clear_account_deleted(&state.dynamo, &cf_sub).await;
     dynamo_user::upsert_user(
         &state.dynamo,
         &cf_sub,
@@ -510,6 +511,7 @@ pub(crate) async fn record_challenge_failure(
             return Some(ChallengeRecord {
                 pk: record.pk,
                 row: crate::dynamo::DynamoRow {
+                    pk: record.row.pk,
                     key: record.row.key,
                     payload,
                     raw_payload: new_raw,
@@ -733,6 +735,7 @@ pub async fn email_signup(
     }
 
     let sub = format!("email:{email}");
+    dynamo_user::clear_account_deleted(&state.dynamo, &sub).await;
     let user = dynamo_user::upsert_user(&state.dynamo, &sub, &email, name.as_deref())
         .await
         .map_err(|_| ApiError::Internal("account storage failed".into()))?;

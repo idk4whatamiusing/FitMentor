@@ -12,6 +12,7 @@ use crate::auth;
 use crate::config::Config;
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
+use crate::handlers::user_data;
 use crate::media;
 use crate::models::{ProfileRow, UserRow};
 
@@ -44,6 +45,58 @@ pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         Some(&profile),
         &state.config,
     )))
+}
+
+/// GET /v1/user/export — complete, secret-free export of the signed-in
+/// account's personal data.
+pub async fn export_data(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let (user, _) = dynamo_user::find_user_row_fresh(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| account_error())?
+        .ok_or(ApiError::Unauthorized)?;
+    let account = user_data::AccountIdentity::from_user(&user);
+    let export = user_data::export_account(&state.dynamo, &state.config, &account)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "account export failed");
+            ApiError::Internal("account export failed".into())
+        })?;
+    Ok(Json(json!({ "data": export })))
+}
+
+/// DELETE /v1/user — permanently delete the signed-in account and all of its
+/// personal data. Requires an explicit body `{ "confirm": "DELETE" }`.
+pub async fn delete_account(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    if !user_data::is_delete_confirmed(&parsed) {
+        return Err(ApiError::BadRequest(
+            "Set confirm to DELETE to delete your account".into(),
+        ));
+    }
+    let (user, _) = dynamo_user::find_user_row_fresh(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| account_error())?
+        .ok_or(ApiError::Unauthorized)?;
+    let account = user_data::AccountIdentity::from_user(&user);
+    let outcome = user_data::purge_account(&state.dynamo, &state.config, &account)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "account deletion failed");
+            ApiError::Internal("account deletion failed".into())
+        })?;
+    tracing::info!(
+        user_id = %user.id,
+        versions = outcome.object_versions_deleted,
+        media_skipped = outcome.media_skipped,
+        "account deleted"
+    );
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -297,6 +350,7 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, body: Bytes
         return Err(ApiError::BadRequest("missing cf_sub or email".into()));
     }
 
+    dynamo_user::clear_account_deleted(&state.dynamo, cf_sub).await;
     let user = dynamo_user::upsert_user(&state.dynamo, cf_sub, email, Some(name))
         .await
         .map_err(|_| account_error())?;

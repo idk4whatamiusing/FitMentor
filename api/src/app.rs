@@ -118,6 +118,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/platform-login", post(auth_api::platform_login))
         // user
         .route("/v1/user/me", get(user::get_me))
+        .route("/v1/user/export", get(user::export_data))
+        .route("/v1/user", delete(user::delete_account))
         .route("/v1/user/exists", get(user::exists))
         .route("/v1/user/profile", put(user::update_profile))
         .route(

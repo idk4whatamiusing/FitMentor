@@ -18,11 +18,13 @@ import { Route as FoodRouteImport } from './routes/food'
 import { Route as HomeRouteImport } from './routes/home'
 import { Route as NutritionRouteImport } from './routes/nutrition'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ProgressRouteImport } from './routes/progress'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ToolsRouteImport } from './routes/tools'
 import { Route as TrainRouteImport } from './routes/train'
 import { Route as WorkoutsRouteImport } from './routes/workouts'
@@ -85,6 +87,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
   path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -108,6 +115,11 @@ const SigninRoute = SigninRouteImport.update({
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ToolsRoute = ToolsRouteImport.update({
@@ -201,11 +213,13 @@ export interface FileRoutesByFullPath {
   '/home': typeof HomeRoute
   '/nutrition': typeof NutritionRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/progress': typeof ProgressRoute
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
@@ -232,11 +246,13 @@ export interface FileRoutesByTo {
   '/home': typeof HomeRoute
   '/nutrition': typeof NutritionRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/progress': typeof ProgressRoute
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
@@ -265,11 +281,13 @@ export interface FileRoutesById {
   '/home': typeof HomeRoute
   '/nutrition': typeof NutritionRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/progress': typeof ProgressRoute
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/tools': typeof ToolsRoute
   '/train': typeof TrainRoute
   '/workouts': typeof WorkoutsRoute
@@ -299,11 +317,13 @@ export interface FileRouteTypes {
     | '/home'
     | '/nutrition'
     | '/onboarding'
+    | '/privacy'
     | '/profile'
     | '/progress'
     | '/settings'
     | '/signin'
     | '/signup'
+    | '/terms'
     | '/tools'
     | '/train'
     | '/workouts'
@@ -330,11 +350,13 @@ export interface FileRouteTypes {
     | '/home'
     | '/nutrition'
     | '/onboarding'
+    | '/privacy'
     | '/profile'
     | '/progress'
     | '/settings'
     | '/signin'
     | '/signup'
+    | '/terms'
     | '/tools'
     | '/train'
     | '/workouts'
@@ -362,11 +384,13 @@ export interface FileRouteTypes {
     | '/home'
     | '/nutrition'
     | '/onboarding'
+    | '/privacy'
     | '/profile'
     | '/progress'
     | '/settings'
     | '/signin'
     | '/signup'
+    | '/terms'
     | '/tools'
     | '/train'
     | '/workouts'
@@ -395,11 +419,13 @@ export interface RootRouteChildren {
   HomeRoute: typeof HomeRoute
   NutritionRoute: typeof NutritionRoute
   OnboardingRoute: typeof OnboardingRoute
+  PrivacyRoute: typeof PrivacyRoute
   ProfileRoute: typeof ProfileRoute
   ProgressRoute: typeof ProgressRoute
   SettingsRoute: typeof SettingsRoute
   SigninRoute: typeof SigninRoute
   SignupRoute: typeof SignupRoute
+  TermsRoute: typeof TermsRoute
   ToolsRoute: typeof ToolsRoute
   TrainRoute: typeof TrainRoute
   WorkoutsRoute: typeof WorkoutsRoute
@@ -475,6 +501,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile': {
       id: '/profile'
       path: '/profile'
@@ -508,6 +541,13 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tools': {
@@ -659,11 +699,13 @@ const rootRouteChildren: RootRouteChildren = {
   HomeRoute: HomeRoute,
   NutritionRoute: NutritionRoute,
   OnboardingRoute: OnboardingRoute,
+  PrivacyRoute: PrivacyRoute,
   ProfileRoute: ProfileRoute,
   ProgressRoute: ProgressRoute,
   SettingsRoute: SettingsRoute,
   SigninRoute: SigninRoute,
   SignupRoute: SignupRoute,
+  TermsRoute: TermsRoute,
   ToolsRoute: ToolsRoute,
   TrainRoute: TrainRoute,
   WorkoutsRoute: WorkoutsRoute,

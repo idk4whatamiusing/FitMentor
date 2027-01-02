@@ -185,6 +185,7 @@ async fn create_dynamo(
         }
         if store.transact(actions).await.is_ok() {
             return meal_from_row(&DynamoRow {
+                pk: meal_partition(user_id),
                 key,
                 payload: payload.clone(),
                 raw_payload: payload.to_string(),

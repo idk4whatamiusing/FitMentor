@@ -91,9 +91,41 @@ impl MediaStore {
         self.presign("DELETE", key, expires, None)
     }
 
-    /// Delete one object. A missing object is treated as already deleted.
-    pub async fn delete_object(&self, key: &str) -> Result<(), String> {
-        let url = self.presign_delete(key, PUT_TTL_SECONDS);
+    pub fn presign_delete_version(&self, key: &str, version_id: &str, expires: u64) -> String {
+        self.presign_with(
+            "DELETE",
+            Some(key),
+            expires,
+            None,
+            &[("versionId", version_id.to_string())],
+        )
+    }
+
+    pub fn presign_list_versions(
+        &self,
+        prefix: &str,
+        key_marker: Option<&str>,
+        version_id_marker: Option<&str>,
+        expires: u64,
+    ) -> String {
+        let mut query: Vec<(&str, String)> = vec![
+            ("versions", String::new()),
+            ("prefix", prefix.to_string()),
+        ];
+        if let Some(marker) = key_marker.filter(|value| !value.is_empty()) {
+            query.push(("key-marker", marker.to_string()));
+        }
+        if let Some(marker) = version_id_marker.filter(|value| !value.is_empty()) {
+            query.push(("version-id-marker", marker.to_string()));
+        }
+        self.presign_with("GET", None, expires, None, &query)
+    }
+
+    async fn delete_one_version(&self, key: &str, version_id: Option<&str>) -> Result<(), String> {
+        let url = match version_id {
+            Some(version_id) => self.presign_delete_version(key, version_id, PUT_TTL_SECONDS),
+            None => self.presign_delete(key, PUT_TTL_SECONDS),
+        };
         let response = reqwest::Client::new()
             .delete(url)
             .send()
@@ -104,6 +136,108 @@ impl MediaStore {
         } else {
             Err(format!("delete_status: {}", response.status()))
         }
+    }
+
+    /// Delete one object and every stored version/delete marker for its exact
+    /// key. A missing object is treated as already deleted.
+    pub async fn delete_object(&self, key: &str) -> Result<(), String> {
+        let versions = self.list_all_versions(key).await?;
+        let matching: Vec<ObjectVersion> = versions
+            .into_iter()
+            .filter(|version| version.key == key)
+            .collect();
+        if matching.is_empty() {
+            return self.delete_one_version(key, None).await;
+        }
+        for version in matching {
+            self.delete_one_version(key, version.version_id.as_deref())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Delete every version (including delete markers) under a key prefix.
+    /// Used by account deletion for the per-user `u/` and `ai/` prefixes.
+    pub async fn delete_prefix(&self, prefix: &str) -> Result<usize, String> {
+        if prefix.is_empty() || !prefix.ends_with('/') {
+            return Err("invalid_prefix".into());
+        }
+        let versions = self.list_all_versions(prefix).await?;
+        let mut deleted = 0usize;
+        for version in versions {
+            if !version.key.starts_with(prefix) {
+                continue;
+            }
+            self.delete_one_version(&version.key, version.version_id.as_deref())
+                .await?;
+            deleted += 1;
+        }
+        Ok(deleted)
+    }
+
+    /// List distinct live object keys under a prefix (versions collapsed).
+    pub async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, String> {
+        let mut keys: Vec<String> = self
+            .list_all_versions(prefix)
+            .await?
+            .into_iter()
+            .filter(|version| !version.is_delete_marker && version.key.starts_with(prefix))
+            .map(|version| version.key)
+            .collect();
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    async fn list_versions_page(
+        &self,
+        prefix: &str,
+        key_marker: Option<&str>,
+        version_id_marker: Option<&str>,
+    ) -> Result<VersionPage, String> {
+        let url = self.presign_list_versions(prefix, key_marker, version_id_marker, 300);
+        let response = reqwest::Client::new()
+            .get(url)
+            .send()
+            .await
+            .map_err(|error| format!("list_request_failed: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("list_status: {}", response.status()));
+        }
+        let body = response
+            .text()
+            .await
+            .map_err(|error| format!("list_read_failed: {error}"))?;
+        parse_list_versions(&body)
+    }
+
+    async fn list_all_versions(&self, prefix: &str) -> Result<Vec<ObjectVersion>, String> {
+        let mut out = Vec::new();
+        let mut key_marker: Option<String> = None;
+        let mut version_id_marker: Option<String> = None;
+        for _ in 0..100 {
+            let page = self
+                .list_versions_page(
+                    prefix,
+                    key_marker.as_deref(),
+                    version_id_marker.as_deref(),
+                )
+                .await?;
+            out.extend(page.versions);
+            if !page.is_truncated {
+                return Ok(out);
+            }
+            let next_key = page.next_key_marker.filter(|value| !value.is_empty());
+            let next_version = page
+                .next_version_id_marker
+                .filter(|value| !value.is_empty());
+            if next_key.is_none() && next_version.is_none() {
+                return Ok(out);
+            }
+            key_marker = next_key;
+            version_id_marker = next_version;
+        }
+        Err("list_pagination_exhausted".into())
     }
 
     /// Download one object (presigned GET) with a hard size cap. Used for
@@ -137,13 +271,27 @@ impl MediaStore {
     }
 
     fn presign(&self, method: &str, key: &str, expires: u64, content_type: Option<&str>) -> String {
+        self.presign_with(method, Some(key), expires, content_type, &[])
+    }
+
+    fn presign_with(
+        &self,
+        method: &str,
+        key: Option<&str>,
+        expires: u64,
+        content_type: Option<&str>,
+        extra_params: &[(&str, String)],
+    ) -> String {
         let now = Utc::now();
         let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
         let date = now.format("%Y%m%d").to_string();
         let scope = format!("{date}/{}/s3/aws4_request", self.region);
         let credential = format!("{}/{}", self.access_key, scope);
         let host = self.host();
-        let canonical_uri = format!("/{}", encode_path(key));
+        let canonical_uri = match key {
+            Some(key) => format!("/{}", encode_path(key)),
+            None => "/".to_string(),
+        };
         let signed_headers = match content_type {
             Some(_) => "content-type;host",
             None => "host",
@@ -158,6 +306,7 @@ impl MediaStore {
             params.push(("X-Amz-Security-Token", token.clone()));
         }
         params.push(("X-Amz-SignedHeaders", signed_headers.to_string()));
+        params.extend(extra_params.iter().map(|(name, value)| (*name, value.clone())));
         params.sort_by(|a, b| a.0.cmp(b.0));
         let canonical_query = params
             .iter()
@@ -179,6 +328,89 @@ impl MediaStore {
         let signature = hex::encode(hmac(&signing_key, string_to_sign.as_bytes()));
         format!("https://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}")
     }
+}
+
+/// One entry from S3 ListObjectVersions. `is_delete_marker` distinguishes
+/// actual object versions from versioned-delete tombstones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectVersion {
+    pub key: String,
+    pub version_id: Option<String>,
+    pub is_delete_marker: bool,
+    pub is_latest: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct VersionPage {
+    pub versions: Vec<ObjectVersion>,
+    pub is_truncated: bool,
+    pub next_key_marker: Option<String>,
+    pub next_version_id_marker: Option<String>,
+}
+
+fn xml_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let Some(end) = after.find(&close) else {
+            break;
+        };
+        out.push(&after[..end]);
+        rest = &after[end + close.len()..];
+    }
+    out
+}
+
+fn xml_unescape(value: &str) -> String {
+    value
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn xml_text(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = block.find(&open)? + open.len();
+    let rest = &block[start..];
+    let end = rest.find(&close)?;
+    Some(xml_unescape(rest[..end].trim()))
+}
+
+fn parse_list_versions(xml: &str) -> Result<VersionPage, String> {
+    if !xml.contains("<ListVersionsResult") {
+        return Err("unexpected_list_response".into());
+    }
+    let mut versions = Vec::new();
+    for block in xml_blocks(xml, "Version") {
+        let key = xml_text(block, "Key").ok_or("version entry has no key")?;
+        versions.push(ObjectVersion {
+            key,
+            version_id: xml_text(block, "VersionId"),
+            is_delete_marker: false,
+            is_latest: xml_text(block, "IsLatest").as_deref() == Some("true"),
+        });
+    }
+    for block in xml_blocks(xml, "DeleteMarker") {
+        let key = xml_text(block, "Key").ok_or("delete marker has no key")?;
+        versions.push(ObjectVersion {
+            key,
+            version_id: xml_text(block, "VersionId"),
+            is_delete_marker: true,
+            is_latest: xml_text(block, "IsLatest").as_deref() == Some("true"),
+        });
+    }
+    Ok(VersionPage {
+        versions,
+        is_truncated: xml_text(xml, "IsTruncated").as_deref() == Some("true"),
+        next_key_marker: xml_text(xml, "NextKeyMarker"),
+        next_version_id_marker: xml_text(xml, "NextVersionIdMarker"),
+    })
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -223,6 +455,13 @@ fn encode(value: &str, keep_slash: bool) -> String {
 fn user_prefix(user_id: &str) -> String {
     let prefix = hex::encode(Sha256::digest(user_id.as_bytes()));
     prefix[..16].to_string()
+}
+
+/// The two object-key prefixes owned by one user (`u/` media + avatars and
+/// `ai/` transient uploads), used by account export/deletion.
+pub fn user_object_prefixes(user_id: &str) -> (String, String) {
+    let hash = user_prefix(user_id);
+    (format!("u/{hash}/"), format!("ai/{hash}/"))
 }
 
 pub fn object_key(user_id: &str, content_type: &str) -> String {
@@ -689,5 +928,87 @@ mod tests {
     fn path_encoding_keeps_slashes_but_encodes_reserved_bytes() {
         assert_eq!(encode_path("u/abc/def.webp"), "u/abc/def.webp");
         assert_eq!(encode_query("a/b;c"), "a%2Fb%3Bc");
+    }
+
+    #[test]
+    fn versioned_delete_and_list_urls_include_query_parameters() {
+        let store = MediaStore::new(
+            "fitmentor-media-test",
+            "ap-south-1",
+            "ASIAEXAMPLE",
+            "secret",
+            None,
+        )
+        .expect("store");
+        let delete = store.presign_delete_version("u/a/file.webp", "v123", PUT_TTL_SECONDS);
+        assert!(delete.starts_with(
+            "https://fitmentor-media-test.s3.ap-south-1.amazonaws.com/u/a/file.webp?"
+        ));
+        assert!(delete.contains("versionId=v123"));
+        assert!(delete.contains("X-Amz-Signature="));
+        let list = store.presign_list_versions(
+            "u/abc/",
+            Some("u/abc/a.webp"),
+            Some("v2"),
+            PUT_TTL_SECONDS,
+        );
+        assert!(list.starts_with("https://fitmentor-media-test.s3.ap-south-1.amazonaws.com/?"));
+        assert!(list.contains("versions="));
+        assert!(list.contains("prefix=u%2Fabc%2F"));
+        assert!(list.contains("key-marker=u%2Fabc%2Fa.webp"));
+        assert!(list.contains("version-id-marker=v2"));
+        assert!(list.contains("X-Amz-Signature="));
+        assert_ne!(delete, list);
+    }
+
+    #[test]
+    fn list_versions_xml_is_parsed_with_markers_and_delete_markers() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <IsTruncated>true</IsTruncated>
+  <NextKeyMarker>u%2Fabc%2Ffile%20one.webp</NextKeyMarker>
+  <NextVersionIdMarker>v2</NextVersionIdMarker>
+  <Version>
+    <Key>u/abc/file.webp</Key>
+    <VersionId>v1</VersionId>
+    <IsLatest>false</IsLatest>
+  </Version>
+  <DeleteMarker>
+    <Key>u/abc/file.webp</Key>
+    <VersionId>v2</VersionId>
+    <IsLatest>true</IsLatest>
+  </DeleteMarker>
+</ListVersionsResult>"#;
+        let page = parse_list_versions(xml).expect("page");
+        assert!(page.is_truncated);
+        assert_eq!(
+            page.next_key_marker.as_deref(),
+            Some("u%2Fabc%2Ffile%20one.webp")
+        );
+        assert_eq!(page.next_version_id_marker.as_deref(), Some("v2"));
+        assert_eq!(page.versions.len(), 2);
+        assert_eq!(page.versions[0].version_id.as_deref(), Some("v1"));
+        assert!(!page.versions[0].is_delete_marker);
+        assert_eq!(page.versions[1].version_id.as_deref(), Some("v2"));
+        assert!(page.versions[1].is_delete_marker);
+        assert!(page.versions[1].is_latest);
+        assert!(parse_list_versions("<Error>NoSuchBucket</Error>").is_err());
+    }
+
+    #[test]
+    fn user_object_prefixes_cover_both_upload_roots() {
+        let (media_prefix, ai_prefix) = user_object_prefixes("google:123");
+        assert!(media_prefix.starts_with("u/"));
+        assert!(media_prefix.ends_with('/'));
+        assert!(ai_prefix.starts_with("ai/"));
+        assert!(ai_prefix.ends_with('/'));
+        let key = object_key("google:123", "image/webp");
+        assert!(key.starts_with(&media_prefix));
+        let ai_key = ai_object_key("google:123", "image/webp");
+        assert!(ai_key.starts_with(&ai_prefix));
+        assert_ne!(
+            user_object_prefixes("google:123"),
+            user_object_prefixes("google:999")
+        );
     }
 }

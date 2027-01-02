@@ -6,6 +6,8 @@ const publicPages = new Set([
   "/auth/verify",
   "/auth/reset",
   "/auth/second-factor",
+  "/privacy",
+  "/terms",
 ]);
 
 const privatePages = new Set([

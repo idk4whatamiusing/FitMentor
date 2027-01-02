@@ -143,7 +143,7 @@ export type EmailAuthResult =
 
 async function apiJson(
   path: string,
-  init: { method?: string; body?: unknown; authed?: boolean } = {},
+  init: { method?: string; body?: unknown; authed?: boolean; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; status: number; data: any }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (init.authed) {
@@ -155,7 +155,7 @@ async function apiJson(
       method: init.method ?? "POST",
       headers,
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 10000),
     });
     const data = await res.json().catch(() => null);
     return { ok: res.ok, status: res.status, data };
@@ -460,6 +460,50 @@ export async function setUserPassword(input: {
     markSessionVerified(true);
   }
   return { ok: true as const };
+}
+
+export async function exportAccountData(): Promise<
+  { ok: true; data: unknown } | { ok: false; error: string }
+> {
+  const res = await apiJson("/v1/user/export", {
+    method: "GET",
+    authed: true,
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: apiErrorMessage(res.data, "Could not export your data. Please try again."),
+    };
+  }
+  return { ok: true, data: res.data?.data ?? res.data };
+}
+
+export async function deleteAccount(input?: {
+  data?: { confirm?: string };
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (input?.data?.confirm !== "DELETE") {
+    return { ok: false, error: "Type DELETE to confirm account deletion." };
+  }
+  const res = await apiJson("/v1/user", {
+    method: "DELETE",
+    authed: true,
+    body: { confirm: "DELETE" },
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: apiErrorMessage(res.data, "Could not delete your account. Please try again."),
+    };
+  }
+  await setToken(null);
+  try {
+    localStorage.removeItem("fitmentor.adminToken");
+  } catch {
+    // storage unavailable
+  }
+  return { ok: true };
 }
 
 export async function resendVerification() {

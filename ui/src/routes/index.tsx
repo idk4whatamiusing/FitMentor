@@ -755,7 +755,15 @@ function Landing() {
                       <div>
                         <p className="text-[11px] text-white/55">© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       </div>
-                      <p className="text-[11px] text-white/55">Train · Fuel · Recover · Repeat</p>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/55">
+                        <Link to="/privacy" className="hover:text-white">
+                          Privacy Policy
+                        </Link>
+                        <Link to="/terms" className="hover:text-white">
+                          Terms of Service
+                        </Link>
+                        <span>Train · Fuel · Recover · Repeat</span>
+                      </div>
                     </div>
                   </div>
                 </div>

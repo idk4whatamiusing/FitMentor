@@ -22,9 +22,20 @@ resource "aws_dynamodb_table" "app_data" {
     enabled = true
   }
 
+  # Keep 35 days of continuous backups for accidental-delete or corruption
+  # recovery, and block accidental table destruction from Terraform.
+  point_in_time_recovery {
+    enabled = true
+  }
+  deletion_protection_enabled = true
+
   ttl {
     attribute_name = "ttl"
     enabled        = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 
   tags = {
@@ -43,6 +54,7 @@ resource "aws_iam_role_policy" "app_data" {
       Action = [
         "dynamodb:GetItem",
         "dynamodb:Query",
+        "dynamodb:Scan",
         "dynamodb:PutItem",
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",

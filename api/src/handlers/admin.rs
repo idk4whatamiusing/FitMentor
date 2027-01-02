@@ -21,7 +21,7 @@ use crate::auth;
 use crate::dynamo::{entity_partition, table_partition, user_partition, DynamoRow, DynamoStore};
 use crate::dynamo_user;
 use crate::error::{ApiError, ApiResult};
-use crate::handlers::{community_dynamo, quota};
+use crate::handlers::{quota, user_data};
 use crate::media;
 
 fn field<'a>(row: &'a DynamoRow, name: &str) -> &'a str {
@@ -1524,18 +1524,6 @@ pub async fn comp_plan(
     Ok(Json(json!({ "ok": true, "tier": tier, "days": days })))
 }
 
-async fn payloads_of(store: &DynamoStore, pk: &str) -> Vec<Value> {
-    store
-        .query(pk)
-        .await
-        .map(|rows| {
-            rows.iter()
-                .map(|r| r.payload.clone())
-                .collect::<Vec<Value>>()
-        })
-        .unwrap_or_default()
-}
-
 /// GET /v1/admin/users/{id}/export — full data export for one user.
 pub async fn export_user(
     State(state): State<AppState>,
@@ -1546,15 +1534,17 @@ pub async fn export_user(
     require_admin(&state, &auth_user, &headers)?;
     let store = &state.dynamo;
     let target = load_target(store, &id).await?;
-    let logs = payloads_of(store, &user_partition("daily_logs", &target.id)).await;
-    let posts = payloads_of(store, &user_partition("community_posts", &target.sub)).await;
-    let subscriptions = payloads_of(store, &user_partition("subscriptions", &target.id)).await;
-    let quota_rows = payloads_of(store, &user_partition("ai_quota_v2", &target.sub)).await;
-    let profile = dynamo_user::find_profile(store, &target.id)
+    let account = user_data::AccountIdentity {
+        internal_id: &target.id,
+        subject: &target.sub,
+        email: &target.email,
+    };
+    let export = user_data::export_account(store, &state.config, &account)
         .await
-        .ok()
-        .flatten()
-        .map(|(row, _)| row.to_json());
+        .map_err(|error| {
+            tracing::error!(%error, "admin account export failed");
+            ApiError::Internal("export failed".into())
+        })?;
     audit(
         store,
         &auth_user.user_id,
@@ -1563,36 +1553,7 @@ pub async fn export_user(
         json!({}),
     )
     .await;
-    Ok(Json(json!({
-        "exportedAt": crate::db::now_text(),
-        "user": {
-            "id": target.id, "sub": target.sub, "email": target.email,
-            "name": target.name, "createdAt": target.created_at, "accountKind": target.kind,
-        },
-        "profile": profile,
-        "logs": logs,
-        "posts": posts,
-        "subscriptions": subscriptions,
-        "quotaCounters": quota_rows,
-    })))
-}
-
-async fn purge_community(store: &DynamoStore, community: &DynamoRow) {
-    let slug = field(community, "id").to_string();
-    if let Ok(posts) = store
-        .query(&entity_partition("community_posts", "COMMUNITY", &slug))
-        .await
-    {
-        for post in &posts {
-            let _ = community_dynamo::delete_post_tree(store, post).await;
-        }
-    }
-    delete_all(
-        store,
-        &entity_partition("community_members", "COMMUNITY", &slug),
-    )
-    .await;
-    delete_row(store, &table_partition("communities"), community).await;
+    Ok(Json(export))
 }
 
 /// DELETE /v1/admin/users/{id} — permanently delete one account + its data.
@@ -1610,20 +1571,23 @@ pub async fn delete_user(
             "cannot delete your own account".into(),
         ));
     }
-    if let Ok(communities) = store.query(&table_partition("communities")).await {
-        for community in &communities {
-            if field(community, "creator_id") == target.sub {
-                purge_community(store, community).await;
-            }
-        }
-    }
-    purge_user_data(store, &target).await;
+    let account = user_data::AccountIdentity {
+        internal_id: &target.id,
+        subject: &target.sub,
+        email: &target.email,
+    };
+    user_data::purge_account(store, &state.config, &account)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "admin account deletion failed");
+            ApiError::Internal("delete failed".into())
+        })?;
     audit(
         store,
         &auth_user.user_id,
         "delete_user",
         &target.id,
-        json!({ "email": target.email }),
+        json!({}),
     )
     .await;
     Ok(Json(json!({ "ok": true })))
@@ -1744,6 +1708,7 @@ pub async fn create_broadcast(
     )
     .await;
     Ok(Json(json!({ "broadcast": broadcast_row_json(&DynamoRow {
+        pk: crate::dynamo::table_partition("broadcasts"),
         key: DynamoStore::key_for_id(&id),
         payload,
         raw_payload: String::new(),
@@ -1831,169 +1796,6 @@ async fn delete_all(store: &DynamoStore, pk: &str) -> usize {
         }
         Err(_) => 0,
     }
-}
-
-async fn delete_key(store: &DynamoStore, pk: &str, sk: &str) {
-    if let Ok(Some(row)) = store.get(pk, sk).await {
-        delete_row(store, pk, &row).await;
-    }
-}
-
-async fn purge_user_data(store: &DynamoStore, target: &AdminUser) {
-    let sub = target.sub.clone();
-    let internal = target.id.clone();
-
-    // Posts (top-level trees first, then any leftover replies).
-    if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
-        let tops: Vec<DynamoRow> = rows
-            .iter()
-            .filter(|r| r.payload.get("parent_id").is_none_or(Value::is_null))
-            .cloned()
-            .collect();
-        for row in &tops {
-            let _ = community_dynamo::delete_post_tree(store, row).await;
-        }
-    }
-    if let Ok(rows) = store.query(&user_partition("community_posts", &sub)).await {
-        for row in &rows {
-            let _ = community_dynamo::delete_post_tree(store, row).await;
-        }
-    }
-
-    // Votes + legacy likes (main rows and by-user mirrors).
-    for (by_user_table, main_table) in [
-        ("community_votes_by_user", "community_votes"),
-        ("community_likes_by_user", "community_likes"),
-    ] {
-        let pk = user_partition(by_user_table, &sub);
-        if let Ok(rows) = store.query(&pk).await {
-            for row in &rows {
-                let post_id = field(row, "post_id").to_string();
-                delete_row(store, &pk, row).await;
-                if !post_id.is_empty() {
-                    let main_pk = entity_partition(main_table, "POST", &post_id);
-                    delete_key(store, &main_pk, &DynamoStore::key_for_pair(&post_id, &sub)).await;
-                }
-            }
-        }
-    }
-
-    // Poll votes left on other people's posts.
-    if let Ok(feed) = store.query(&table_partition("community_posts")).await {
-        for post in &feed {
-            let post_id = field(post, "id").to_string();
-            if post_id.is_empty() {
-                continue;
-            }
-            let pk = entity_partition("community_poll_votes", "POST", &post_id);
-            if let Ok(rows) = store.query(&pk).await {
-                for row in &rows {
-                    if field(row, "user_id") == sub {
-                        delete_row(store, &pk, row).await;
-                    }
-                }
-            }
-        }
-    }
-
-    // Follows both directions.
-    let follows_pk = user_partition("community_follows", &sub);
-    if let Ok(rows) = store.query(&follows_pk).await {
-        for row in &rows {
-            let followee = field(row, "followee_id").to_string();
-            delete_row(store, &follows_pk, row).await;
-            if !followee.is_empty() {
-                delete_key(
-                    store,
-                    &user_partition("community_followers", &followee),
-                    &DynamoStore::key_for_pair(&sub, &followee),
-                )
-                .await;
-            }
-        }
-    }
-    let followers_pk = user_partition("community_followers", &sub);
-    if let Ok(rows) = store.query(&followers_pk).await {
-        for row in &rows {
-            let follower = field(row, "follower_id").to_string();
-            delete_row(store, &followers_pk, row).await;
-            if !follower.is_empty() {
-                delete_key(
-                    store,
-                    &user_partition("community_follows", &follower),
-                    &DynamoStore::key_for_pair(&follower, &sub),
-                )
-                .await;
-            }
-        }
-    }
-
-    // Blocks both directions.
-    let blocks_pk = user_partition("community_blocks", &sub);
-    if let Ok(rows) = store.query(&blocks_pk).await {
-        for row in &rows {
-            let blocked = field(row, "blocked_id").to_string();
-            delete_row(store, &blocks_pk, row).await;
-            if !blocked.is_empty() {
-                delete_key(
-                    store,
-                    &entity_partition("community_blocks", "TARGET", &blocked),
-                    &DynamoStore::key_for_pair(&sub, &blocked),
-                )
-                .await;
-            }
-        }
-    }
-    let blocks_target_pk = entity_partition("community_blocks", "TARGET", &sub);
-    if let Ok(rows) = store.query(&blocks_target_pk).await {
-        for row in &rows {
-            let blocker = field(row, "blocker_id").to_string();
-            delete_row(store, &blocks_target_pk, row).await;
-            if !blocker.is_empty() {
-                delete_key(
-                    store,
-                    &user_partition("community_blocks", &blocker),
-                    &DynamoStore::key_for_pair(&blocker, &sub),
-                )
-                .await;
-            }
-        }
-    }
-
-    // Notifications, quota counters, community memberships (both mirrors).
-    delete_all(store, &user_partition("community_notifications", &sub)).await;
-    delete_all(store, &user_partition("ai_quota_v2", &sub)).await;
-    let members_pk = user_partition("community_members", &sub);
-    if let Ok(rows) = store.query(&members_pk).await {
-        for row in &rows {
-            let slug = field(row, "community_id").to_string();
-            delete_row(store, &members_pk, row).await;
-            if !slug.is_empty() {
-                delete_key(
-                    store,
-                    &entity_partition("community_members", "COMMUNITY", &slug),
-                    &DynamoStore::key_for_pair(&sub, &slug),
-                )
-                .await;
-            }
-        }
-    }
-
-    // Subscriptions, logs, profile (keyed by internal id).
-    delete_all(store, &user_partition("subscriptions", &internal)).await;
-    delete_all(store, &user_partition("daily_logs", &internal)).await;
-    delete_all(store, &user_partition("profiles", &internal)).await;
-
-    // User row + identity lookups.
-    delete_key(
-        store,
-        &table_partition("users"),
-        &DynamoStore::key_for_id(&internal),
-    )
-    .await;
-    delete_key(store, &format!("IDENTITY#SUB#{sub}"), "LOOKUP").await;
-    let email = target.email.to_lowercase();
-    delete_key(store, &format!("IDENTITY#EMAIL#{email}"), "LOOKUP").await;
 }
 
 /// POST /v1/admin/cleanup-test-data — owner-only removal of synthetic
@@ -2201,27 +2003,17 @@ pub async fn cleanup_test_data(
         return Ok(Json(report));
     }
 
-    // Communities created by test accounts: posts, memberships, row.
-    for community in &target_communities {
-        let slug = field(community, "id").to_string();
-        if let Ok(posts) = store
-            .query(&entity_partition("community_posts", "COMMUNITY", &slug))
-            .await
-        {
-            for post in &posts {
-                let _ = community_dynamo::delete_post_tree(store, post).await;
-            }
-        }
-        delete_all(
-            store,
-            &entity_partition("community_members", "COMMUNITY", &slug),
-        )
-        .await;
-        delete_row(store, &table_partition("communities"), community).await;
-    }
-
+    // Each test account is removed through the same complete purge used for
+    // self-service deletion (hosted communities, DMs, media, auth records).
     for target in &targets {
-        purge_user_data(store, target).await;
+        let account = user_data::AccountIdentity {
+            internal_id: &target.id,
+            subject: &target.sub,
+            email: &target.email,
+        };
+        if let Err(error) = user_data::purge_account(store, &state.config, &account).await {
+            tracing::error!(%error, user = %target.id, "test account purge failed");
+        }
     }
 
     Ok(Json(report))

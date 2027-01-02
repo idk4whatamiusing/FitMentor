@@ -355,7 +355,12 @@ export type EmailAuthResult =
 
 async function apiJson(
   path: string,
-  init: { method?: string; body?: unknown; user?: { sub: string; email: string } } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    user?: { sub: string; email: string };
+    timeoutMs?: number;
+  } = {},
 ): Promise<{ ok: boolean; status: number; data: any }> {
   const apiUrl = getEnv("API_URL");
   const apiKey = getApiKey();
@@ -370,7 +375,7 @@ async function apiJson(
         ...(init.user ? { "X-User-Id": init.user.sub, "X-User-Email": init.user.email } : {}),
       },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 10000),
     });
     const data = await res.json().catch(() => null);
     return { ok: res.ok, status: res.status, data };
@@ -529,6 +534,50 @@ export const setUserPassword = createServerFn({ method: "POST" })
     }
     // Keep this browser signed in; every other web session is revoked.
     await revokeUserSessions(session.sub, currentSid ?? undefined);
+    return { ok: true as const };
+  });
+
+export const exportAccountData = createServerFn({ method: "GET" }).handler(async () => {
+  const session = await currentSession();
+  if (!session) return { ok: false as const, error: "You need to sign in first." };
+  const res = await apiJson("/v1/user/export", {
+    method: "GET",
+    user: { sub: session.sub, email: session.email },
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "Could not export your data. Please try again."),
+    };
+  }
+  return { ok: true as const, data: res.data?.data ?? res.data };
+});
+
+export const deleteAccount = createServerFn({ method: "POST" })
+  .validator((d?: { confirm?: string }) => d ?? {})
+  .handler(async (ctx) => {
+    if (ctx.data?.confirm !== "DELETE") {
+      return { ok: false as const, error: "Type DELETE to confirm account deletion." };
+    }
+    const session = await currentSession();
+    if (!session) return { ok: false as const, error: "You need to sign in first." };
+    const res = await apiJson("/v1/user", {
+      method: "DELETE",
+      user: { sub: session.sub, email: session.email },
+      body: { confirm: "DELETE" },
+      timeoutMs: 30_000,
+    });
+    if (!res.ok) {
+      return {
+        ok: false as const,
+        error: apiErrorMessage(res.data, "Could not delete your account. Please try again."),
+      };
+    }
+    // The API already removed the account and auth records; clear any KV
+    // sessions still referencing this subject and expire the cookie.
+    await revokeUserSessions(session.sub);
+    clearSessionCookie();
     return { ok: true as const };
   });
 

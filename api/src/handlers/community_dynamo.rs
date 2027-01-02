@@ -1230,6 +1230,7 @@ pub(crate) async fn delete_post_tree(store: &DynamoStore, root: &DynamoRow) -> R
 
 fn clone_row(row: &DynamoRow) -> DynamoRow {
     DynamoRow {
+        pk: row.pk.clone(),
         key: row.key.clone(),
         payload: row.payload.clone(),
         raw_payload: row.raw_payload.clone(),
@@ -3546,6 +3547,424 @@ pub async fn execute(
         "requestUploadUrl" => request_upload(store, config, user_id, vars).await,
         _ => Err(format!("unknown_operation: {operation}")),
     }
+}
+
+async fn delete_pair_key(store: &DynamoStore, pk: &str, first: &str, second: &str) {
+    let key = DynamoStore::key_for_pair(first, second);
+    if let Ok(Some(row)) = store.get_fresh(pk, &key).await {
+        let _ = store.delete_if_unchanged(pk, &row.key, &row.raw_payload).await;
+    }
+}
+
+async fn purge_community_rows(store: &DynamoStore, community: &DynamoRow) -> Result<(), String> {
+    let slug = s(&community.payload, "id").to_string();
+    if slug.is_empty() {
+        return Ok(());
+    }
+    let posts_pk = posts_community_partition(&slug);
+    for post in store.query(&posts_pk).await.map_err(failure)? {
+        if let Err(error) = delete_post_tree(store, &post).await {
+            tracing::warn!(%error, %slug, "failed to delete community post during purge");
+        }
+    }
+    // Fallback for index rows left behind if a CAS delete raced an edit.
+    for post in store.query(&posts_pk).await.map_err(failure)? {
+        let _ = store.delete(&posts_pk, &post.key).await;
+    }
+    let members_pk = community_members_by_community_partition(&slug);
+    for member in store.query(&members_pk).await.map_err(failure)? {
+        let member_sub = s(&member.payload, "user_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&members_pk, &member.key, &member.raw_payload)
+            .await;
+        if !member_sub.is_empty() {
+            delete_pair_key(
+                store,
+                &community_members_by_user_partition(&member_sub),
+                &member_sub,
+                &slug,
+            )
+            .await;
+        }
+    }
+    let _ = store
+        .delete_if_unchanged(&communities_partition(), &community.key, &community.raw_payload)
+        .await;
+    Ok(())
+}
+
+/// Complete sanitized export of a user's community, DM, upload, follow, and
+/// notification data (subject-keyed partitions plus table-wide scans for
+/// mixed partitions).
+pub(crate) async fn export_account_data(
+    store: &DynamoStore,
+    subject: &str,
+) -> Result<Value, String> {
+    let posts = store
+        .query(&posts_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let votes = store
+        .query(&votes_by_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let likes = store
+        .query(&likes_by_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let follows = store
+        .query(&follows_by_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let followers = store
+        .query(&followers_by_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let blocks = store
+        .query(&blocks_partition(subject))
+        .await
+        .map_err(failure)?;
+    let memberships = store
+        .query(&community_members_by_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let notifications = store
+        .query(&notifications_partition(subject))
+        .await
+        .map_err(failure)?;
+    let uploads = store
+        .query(&uploads_partition(subject))
+        .await
+        .map_err(failure)?;
+
+    let poll_votes: Vec<DynamoRow> = store
+        .scan_prefix("TABLE#community_poll_votes#POST#")
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .filter(|row| s(&row.payload, "user_id") == subject)
+        .collect();
+    let reports: Vec<DynamoRow> = store
+        .scan_prefix("TABLE#community_reports#POST#")
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .filter(|row| s(&row.payload, "reporter_id") == subject)
+        .collect();
+    let direct_messages: Vec<DynamoRow> = store
+        .scan_prefix("TABLE#dm_threads#PAIR#")
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .filter(|row| {
+            s(&row.payload, "sender_id") == subject
+                || s(&row.payload, "recipient_id") == subject
+        })
+        .collect();
+
+    let communities: Vec<Value> = store
+        .query(&communities_partition())
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .filter(|row| {
+            s(&row.payload, "creator_id") == subject
+                || community_mods(&row.payload).iter().any(|m| m == subject)
+        })
+        .map(|row| row.payload)
+        .collect();
+
+    let payloads = |rows: Vec<DynamoRow>| -> Vec<Value> {
+        rows.into_iter().map(|row| row.payload).collect()
+    };
+
+    Ok(json!({
+        "posts": payloads(posts),
+        "votes": payloads(votes),
+        "likes": payloads(likes),
+        "pollVotes": payloads(poll_votes),
+        "follows": payloads(follows),
+        "followers": payloads(followers),
+        "blocks": payloads(blocks),
+        "memberships": payloads(memberships),
+        "notifications": payloads(notifications),
+        "reports": payloads(reports),
+        "mediaUploads": payloads(uploads),
+        "directMessages": payloads(direct_messages),
+        "moderatedCommunities": communities,
+    }))
+}
+
+/// Remove every community/DM/upload row owned by or referencing `subject`,
+/// including posts/replies trees, hosted communities, mirrored social rows,
+/// notifications where the user was the actor, reports they filed, and DMs.
+pub(crate) async fn purge_account_data(
+    store: &DynamoStore,
+    subject: &str,
+) -> Result<(), String> {
+    let user_posts = store
+        .query(&posts_user_partition(subject))
+        .await
+        .map_err(failure)?;
+    let user_post_ids: HashSet<String> = user_posts
+        .iter()
+        .map(|row| s(&row.payload, "id").to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+
+    // Communities hosted by this user are deleted as a whole; elsewhere the
+    // user is removed from moderator lists and sticky references are cleared.
+    for community in store
+        .query(&communities_partition())
+        .await
+        .map_err(failure)?
+    {
+        let slug = s(&community.payload, "id").to_string();
+        if slug.is_empty() {
+            continue;
+        }
+        if s(&community.payload, "creator_id") == subject {
+            purge_community_rows(store, &community).await?;
+            continue;
+        }
+        let mods = community.payload.get("mods").and_then(Value::as_array);
+        let had_mod = mods.is_some_and(|mods| mods.iter().any(|m| m.as_str() == Some(subject)));
+        let sticky = s(&community.payload, "sticky_post_id");
+        let sticky_matches = !sticky.is_empty() && user_post_ids.contains(sticky);
+        if had_mod || sticky_matches {
+            let mut updated = community.payload.clone();
+            if let Some(mods) = mods {
+                updated["mods"] = json!(mods
+                    .iter()
+                    .filter(|m| m.as_str() != Some(subject))
+                    .cloned()
+                    .collect::<Vec<_>>());
+            }
+            if sticky_matches {
+                updated["sticky_post_id"] = Value::Null;
+            }
+            let _ = store
+                .put(
+                    &communities_partition(),
+                    &community.key,
+                    &updated,
+                    Some(&community.raw_payload),
+                )
+                .await;
+        }
+    }
+
+    // Delete the user's top-level posts first (removes reply trees), then any
+    // remaining replies or index rows.
+    let tops: Vec<DynamoRow> = user_posts
+        .iter()
+        .filter(|row| is_top_level(&row.payload))
+        .cloned()
+        .collect();
+    for root in &tops {
+        if let Err(error) = delete_post_tree(store, root).await {
+            tracing::warn!(%error, "failed to delete user post tree during purge");
+        }
+    }
+    let user_posts_pk = posts_user_partition(subject);
+    for row in store.query(&user_posts_pk).await.map_err(failure)? {
+        if let Err(error) = delete_post_tree(store, &row).await {
+            tracing::warn!(%error, "failed to delete leftover user post during purge");
+        }
+        if let Ok(Some(current)) = store.get_fresh(&user_posts_pk, &row.key).await {
+            let _ = store
+                .delete_if_unchanged(&user_posts_pk, &current.key, &current.raw_payload)
+                .await;
+        }
+    }
+
+    // Votes and legacy likes (mirror + main post row).
+    for (by_user_table, main_table) in [
+        ("community_votes_by_user", "community_votes"),
+        ("community_likes_by_user", "community_likes"),
+    ] {
+        let pk = user_partition(by_user_table, subject);
+        for row in store.query(&pk).await.map_err(failure)? {
+            let post_id = s(&row.payload, "post_id").to_string();
+            let _ = store
+                .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
+                .await;
+            if !post_id.is_empty() {
+                delete_pair_key(
+                    store,
+                    &entity_partition(main_table, "POST", &post_id),
+                    &post_id,
+                    subject,
+                )
+                .await;
+            }
+        }
+    }
+
+    for row in store
+        .scan_prefix("TABLE#community_poll_votes#POST#")
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "user_id") == subject {
+            let _ = store
+                .delete_if_unchanged(&row.pk, &row.key, &row.raw_payload)
+                .await;
+        }
+    }
+
+    // Follows both directions.
+    let follows_pk = follows_by_user_partition(subject);
+    for row in store.query(&follows_pk).await.map_err(failure)? {
+        let followee = s(&row.payload, "followee_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&follows_pk, &row.key, &row.raw_payload)
+            .await;
+        if !followee.is_empty() {
+            delete_pair_key(
+                store,
+                &followers_by_user_partition(&followee),
+                subject,
+                &followee,
+            )
+            .await;
+        }
+    }
+    let followers_pk = followers_by_user_partition(subject);
+    for row in store.query(&followers_pk).await.map_err(failure)? {
+        let follower = s(&row.payload, "follower_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&followers_pk, &row.key, &row.raw_payload)
+            .await;
+        if !follower.is_empty() {
+            delete_pair_key(
+                store,
+                &follows_by_user_partition(&follower),
+                &follower,
+                subject,
+            )
+            .await;
+        }
+    }
+
+    // Blocks both directions.
+    let blocks_pk = blocks_partition(subject);
+    for row in store.query(&blocks_pk).await.map_err(failure)? {
+        let blocked = s(&row.payload, "blocked_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&blocks_pk, &row.key, &row.raw_payload)
+            .await;
+        if !blocked.is_empty() {
+            delete_pair_key(
+                store,
+                &blocks_target_partition(&blocked),
+                subject,
+                &blocked,
+            )
+            .await;
+        }
+    }
+    let blocks_target_pk = blocks_target_partition(subject);
+    for row in store.query(&blocks_target_pk).await.map_err(failure)? {
+        let blocker = s(&row.payload, "blocker_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&blocks_target_pk, &row.key, &row.raw_payload)
+            .await;
+        if !blocker.is_empty() {
+            delete_pair_key(store, &blocks_partition(&blocker), &blocker, subject).await;
+        }
+    }
+
+    // Community memberships (both mirrors).
+    let members_pk = community_members_by_user_partition(subject);
+    for row in store.query(&members_pk).await.map_err(failure)? {
+        let slug = s(&row.payload, "community_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&members_pk, &row.key, &row.raw_payload)
+            .await;
+        if !slug.is_empty() {
+            delete_pair_key(
+                store,
+                &community_members_by_community_partition(&slug),
+                subject,
+                &slug,
+            )
+            .await;
+        }
+    }
+
+    // Notifications addressed to the user, plus notifications where the user
+    // was the actor in someone else's inbox, and their per-post indexes.
+    let own_notifications_pk = notifications_partition(subject);
+    for row in store.query(&own_notifications_pk).await.map_err(failure)? {
+        let post_id = s(&row.payload, "post_id").to_string();
+        let _ = store
+            .delete_if_unchanged(&own_notifications_pk, &row.key, &row.raw_payload)
+            .await;
+        let _ = store
+            .delete(&notifications_post_partition(&post_id), &row.key)
+            .await;
+    }
+    for row in store
+        .scan_prefix("TABLE#community_notifications#USER#")
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "actor_id") != subject {
+            continue;
+        }
+        let recipient = s(&row.payload, "user_id").to_string();
+        let post_id = s(&row.payload, "post_id").to_string();
+        if !recipient.is_empty() {
+            let recipient_pk = notifications_partition(&recipient);
+            if let Ok(Some(current)) = store.get_fresh(&recipient_pk, &row.key).await {
+                let _ = store
+                    .delete_if_unchanged(&recipient_pk, &current.key, &current.raw_payload)
+                    .await;
+            }
+        }
+        let _ = store
+            .delete(&notifications_post_partition(&post_id), &row.key)
+            .await;
+    }
+
+    // Reports filed by the user on other posts.
+    for row in store
+        .scan_prefix("TABLE#community_reports#POST#")
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "reporter_id") == subject {
+            let _ = store
+                .delete_if_unchanged(&row.pk, &row.key, &row.raw_payload)
+                .await;
+        }
+    }
+
+    // Direct messages sent or received by the user.
+    for row in store
+        .scan_prefix("TABLE#dm_threads#PAIR#")
+        .await
+        .map_err(failure)?
+    {
+        if s(&row.payload, "sender_id") == subject
+            || s(&row.payload, "recipient_id") == subject
+        {
+            let _ = store
+                .delete_if_unchanged(&row.pk, &row.key, &row.raw_payload)
+                .await;
+        }
+    }
+
+    // Media upload rows (S3 objects are removed by the account layer).
+    let uploads_pk = uploads_partition(subject);
+    for row in store.query(&uploads_pk).await.map_err(failure)? {
+        let _ = store
+            .delete_if_unchanged(&uploads_pk, &row.key, &row.raw_payload)
+            .await;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
