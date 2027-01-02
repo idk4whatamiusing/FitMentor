@@ -154,7 +154,7 @@ function apiKeyHeaders(): Record<string, string> {
 function setAdminCookie(token: string) {
   setResponseHeader(
     "Set-Cookie",
-    `${ADMIN_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200`,
+    `${ADMIN_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=7200`,
   );
 }
 

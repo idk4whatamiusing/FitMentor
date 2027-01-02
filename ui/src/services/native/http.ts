@@ -92,6 +92,8 @@ type RequestInitLite = {
   body?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Do not clear the stored user token when this request returns 401. */
+  keepSessionOn401?: boolean;
 };
 
 /** Performs an authenticated request and returns the parsed JSON body. */
@@ -120,9 +122,22 @@ export async function request<T>(path: string, init: RequestInitLite = {}): Prom
   });
 
   if (res.status === 401) {
-    // The token expired or was revoked — drop it so the UI can sign in again.
-    await setToken(null);
-    throw new ApiError(401, "Session expired. Please sign in again.");
+    if (!init.keepSessionOn401) {
+      // The token expired or was revoked — drop it so the UI can sign in again.
+      await setToken(null);
+      throw new ApiError(401, "Session expired. Please sign in again.");
+    }
+    const text = await res.text().catch(() => "");
+    let message = "Unauthorized";
+    try {
+      const parsed = JSON.parse(text);
+      if (typeof parsed?.error?.message === "string" && parsed.error.message) {
+        message = parsed.error.message;
+      }
+    } catch {
+      // keep generic message
+    }
+    throw new ApiError(401, message);
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");

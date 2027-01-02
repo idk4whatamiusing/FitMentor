@@ -12,7 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::milestones;
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let uid = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?

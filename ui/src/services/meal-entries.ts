@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
-import { resolveSessionFromToken } from "@/utils/session";
+import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import type { MealEntry, NewMealEntry } from "@/utils/meal-entries";
 
@@ -8,7 +8,7 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 async function callApi<T>(path: string, method = "GET", body?: unknown): Promise<Result<T>> {
   const raw = getCookie("fitmentor_session");
-  const session = raw ? await resolveSessionFromToken(raw) : null;
+  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
   const secret = getEnv("API_SHARED_SECRET");
   if (!session || !secret) return { ok: false, error: "Sign in to log meals." };
   try {
@@ -55,7 +55,7 @@ export const deleteMeal = createServerFn({ method: "POST" })
   .validator((id: unknown) => id as string)
   .handler(async ({ data }) => {
     const raw = getCookie("fitmentor_session");
-    const session = raw ? await resolveSessionFromToken(raw) : null;
+    const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
     const secret = getEnv("API_SHARED_SECRET");
     if (!session || !secret) return { ok: false, error: "Sign in to manage meals." };
     try {

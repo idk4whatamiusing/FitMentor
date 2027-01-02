@@ -35,6 +35,7 @@ struct GoogleClaims {
     aud: Option<String>,
     iss: Option<String>,
     exp: Option<Value>,
+    email_verified: Option<Value>,
 }
 
 struct GoogleIdentity {
@@ -53,7 +54,10 @@ async fn verify_google_id_token(
         .query(&[("id_token", id_token)])
         .send()
         .await
-        .map_err(|error| ApiError::Internal(format!("Google tokeninfo failed: {error}")))?;
+        .map_err(|error| {
+            tracing::warn!(%error, "google tokeninfo request failed");
+            ApiError::Unauthorized
+        })?;
 
     if !response.status().is_success() {
         return Err(ApiError::Unauthorized);
@@ -86,10 +90,20 @@ async fn verify_google_id_token(
     if expires <= Utc::now().timestamp() || claims.sub.is_empty() {
         return Err(ApiError::Unauthorized);
     }
+    let email_verified = claims.email_verified.as_ref().is_some_and(|value| {
+        value.as_bool() == Some(true)
+            || value
+                .as_str()
+                .is_some_and(|text| text.eq_ignore_ascii_case("true"))
+    });
+    if !email_verified {
+        return Err(ApiError::Unauthorized);
+    }
 
     let email = claims
         .email
-        .unwrap_or_else(|| format!("{}@google", claims.sub));
+        .filter(|value| !value.trim().is_empty())
+        .ok_or(ApiError::Unauthorized)?;
     let name = claims.name.unwrap_or_else(|| email.clone());
     Ok(GoogleIdentity {
         sub: claims.sub,
@@ -98,21 +112,59 @@ async fn verify_google_id_token(
     })
 }
 
-async fn issue_for_identity(
-    state: &AppState,
-    identity: &GoogleIdentity,
-) -> Result<(String, UserRow), ApiError> {
+fn totp_required_for_user(user: &UserRow) -> bool {
+    user.totp_enabled == Some(true) && user.totp_secret_enc.is_some()
+}
+
+async fn upsert_identity(state: &AppState, identity: &GoogleIdentity) -> Result<UserRow, ApiError> {
     let cf_sub = format!("google:{}", identity.sub);
-    let user = dynamo_user::upsert_user(
+    dynamo_user::upsert_user(
         &state.dynamo,
         &cf_sub,
         &identity.email,
         Some(&identity.name),
     )
     .await
-    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
-    let token = auth::issue_token(&state.config, &cf_sub, &identity.email)?;
-    Ok((token, user))
+    .map_err(|_| ApiError::Internal("account storage failed".into()))
+}
+
+fn google_user_json(user: &UserRow, identity: &GoogleIdentity) -> Value {
+    json!({
+        "id": user.id,
+        "sub": format!("google:{}", identity.sub),
+        "email": identity.email,
+        "name": identity.name,
+    })
+}
+
+enum GoogleSession {
+    Token(String),
+    Totp(String),
+}
+
+/// Upserts the Google account and either issues a session JWT or, when TOTP
+/// 2FA is enabled, a short-lived single-use challenge. Never returns a
+/// session token to a 2FA-protected account before the second factor.
+async fn create_google_session(
+    state: &AppState,
+    identity: &GoogleIdentity,
+) -> Result<(Value, GoogleSession), ApiError> {
+    let user = upsert_identity(state, identity).await?;
+    let session = if totp_required_for_user(&user) {
+        let challenge = issue_challenge(
+            state,
+            &format!("totp:{}", user.cf_access_sub),
+            "totp",
+            &user.cf_access_sub,
+            &user.email,
+            CHALLENGE_TTL_SECS,
+        )
+        .await?;
+        GoogleSession::Totp(challenge)
+    } else {
+        GoogleSession::Token(auth::issue_token_for_user(&state.config, &user)?)
+    };
+    Ok((google_user_json(&user, identity), session))
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +267,7 @@ fn hour_bucket(now: chrono::DateTime<Utc>) -> String {
 pub(crate) async fn attempt_count(store: &crate::dynamo::DynamoStore, email: &str) -> i64 {
     let pk = entity_partition("auth_attempts", "HOUR", &hour_bucket(Utc::now()));
     match store
-        .get(&pk, &crate::dynamo::DynamoStore::key_for_id(email))
+        .get_fresh(&pk, &crate::dynamo::DynamoStore::key_for_id(email))
         .await
     {
         Ok(Some(row)) => row
@@ -233,7 +285,7 @@ pub(crate) async fn bump_attempts(store: &crate::dynamo::DynamoStore, email: &st
     let sk = crate::dynamo::DynamoStore::key_for_id(email);
     let expires = now.timestamp() + 7200;
     for _ in 0..3 {
-        let old = store.get(&pk, &sk).await.ok().flatten();
+        let old = store.get_fresh(&pk, &sk).await.ok().flatten();
         let fails = old
             .as_ref()
             .and_then(|row| row.payload.get("fails"))
@@ -258,7 +310,7 @@ pub(crate) async fn bump_attempts(store: &crate::dynamo::DynamoStore, email: &st
 pub(crate) async fn clear_attempts(store: &crate::dynamo::DynamoStore, email: &str) {
     let pk = entity_partition("auth_attempts", "HOUR", &hour_bucket(Utc::now()));
     let sk = crate::dynamo::DynamoStore::key_for_id(email);
-    if let Ok(Some(row)) = store.get(&pk, &sk).await {
+    if let Ok(Some(row)) = store.get_fresh(&pk, &sk).await {
         let _ = store
             .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
             .await;
@@ -298,7 +350,7 @@ async fn take_token(
     purpose: &str,
 ) -> Option<(String, String)> {
     let pk = entity_partition("auth_tokens", "TOKEN", &token_hash(raw));
-    let row = store.get(&pk, "RECORD").await.ok()??;
+    let row = store.get_fresh(&pk, "RECORD").await.ok()??;
     let expires = row
         .payload
         .get("expires_at")
@@ -314,10 +366,19 @@ async fn take_token(
     if payload_purpose != purpose {
         return None;
     }
-    let _ = store
-        .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
-        .await;
     if expires <= Utc::now().timestamp() {
+        let _ = store
+            .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
+            .await;
+        return None;
+    }
+    // Consuming the token must be atomic: if another request already deleted
+    // it (or the condition failed), do not accept it a second time.
+    if store
+        .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
+        .await
+        .is_err()
+    {
         return None;
     }
     let email = row
@@ -327,6 +388,183 @@ async fn take_token(
         .to_string();
     let sub = row.payload.get("sub").and_then(Value::as_str)?.to_string();
     Some((email, sub))
+}
+
+// Short-lived second-factor / admin challenges are single-use server-side
+// records. Attempts are counted per challenge and per owner per hour.
+
+const CHALLENGE_TTL_SECS: i64 = 300;
+const CHALLENGE_MAX_ATTEMPTS: i64 = 5;
+
+pub(crate) struct ChallengeRecord {
+    pk: String,
+    row: crate::dynamo::DynamoRow,
+    pub(crate) owner: String,
+    expires_at: i64,
+}
+
+pub(crate) async fn issue_challenge(
+    state: &AppState,
+    token_subject: &str,
+    purpose: &str,
+    owner: &str,
+    email: &str,
+    ttl_secs: i64,
+) -> Result<String, ApiError> {
+    let token = auth::issue_token_with_ttl(&state.config, token_subject, email, ttl_secs, 0)?;
+    let expires_at = Utc::now().timestamp() + ttl_secs;
+    let pk = entity_partition("auth_challenges", "TOKEN", &token_hash(&token));
+    state
+        .dynamo
+        .put_with_ttl(
+            &pk,
+            "RECORD",
+            &json!({
+                "purpose": purpose,
+                "owner": owner,
+                "attempts": 0,
+                "expires_at": expires_at,
+            }),
+            None,
+            Some(expires_at),
+        )
+        .await
+        .map_err(|_| ApiError::Internal("challenge storage failed".into()))?;
+    Ok(token)
+}
+
+pub(crate) async fn load_challenge(
+    state: &AppState,
+    token: &str,
+    purpose: &str,
+) -> Option<ChallengeRecord> {
+    if auth::verify_token_subject(&state.config, token).is_none() {
+        return None;
+    }
+    let pk = entity_partition("auth_challenges", "TOKEN", &token_hash(token));
+    let row = state.dynamo.get_fresh(&pk, "RECORD").await.ok()??;
+    let stored_purpose = row
+        .payload
+        .get("purpose")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if stored_purpose != purpose {
+        return None;
+    }
+    let expires_at = row
+        .payload
+        .get("expires_at")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let attempts = row
+        .payload
+        .get("attempts")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if expires_at <= Utc::now().timestamp() || attempts >= CHALLENGE_MAX_ATTEMPTS {
+        return None;
+    }
+    let owner = row
+        .payload
+        .get("owner")
+        .and_then(Value::as_str)?
+        .to_string();
+    Some(ChallengeRecord {
+        pk,
+        row,
+        owner,
+        expires_at,
+    })
+}
+
+pub(crate) async fn record_challenge_failure(
+    state: &AppState,
+    mut record: ChallengeRecord,
+) -> Option<ChallengeRecord> {
+    for _ in 0..3 {
+        let attempts = record
+            .row
+            .payload
+            .get("attempts")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            + 1;
+        let mut payload = record.row.payload.clone();
+        payload["attempts"] = json!(attempts);
+        let new_raw = serde_json::to_string(&payload).unwrap_or_default();
+        if state
+            .dynamo
+            .put_with_ttl(
+                &record.pk,
+                "RECORD",
+                &payload,
+                Some(&record.row.raw_payload),
+                Some(record.expires_at),
+            )
+            .await
+            .is_ok()
+        {
+            if attempts >= CHALLENGE_MAX_ATTEMPTS {
+                return None;
+            }
+            return Some(ChallengeRecord {
+                pk: record.pk,
+                row: crate::dynamo::DynamoRow {
+                    key: record.row.key,
+                    payload,
+                    raw_payload: new_raw,
+                },
+                owner: record.owner,
+                expires_at: record.expires_at,
+            });
+        }
+        let Some(fresh) = state.dynamo.get_fresh(&record.pk, "RECORD").await.ok().flatten() else {
+            return None;
+        };
+        record.row = fresh;
+    }
+    None
+}
+
+pub(crate) async fn consume_challenge(
+    state: &AppState,
+    record: &ChallengeRecord,
+) -> bool {
+    state
+        .dynamo
+        .delete_if_unchanged(&record.pk, "RECORD", &record.row.raw_payload)
+        .await
+        .is_ok()
+}
+
+fn client_ip(headers: &HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+async fn hourly_attempt_limited(
+    store: &crate::dynamo::DynamoStore,
+    key: &str,
+    limit: i64,
+) -> bool {
+    attempt_count(store, key).await >= limit
+}
+
+fn too_many_attempts() -> ApiError {
+    ApiError::BadRequest("Too many attempts. Try again in an hour.".into())
 }
 
 async fn send_email(state: &AppState, to: &str, subject: &str, html: &str) -> bool {
@@ -412,8 +650,8 @@ pub(crate) async fn email_verification_block(
     if !sub.starts_with("email:") {
         return None;
     }
-    match dynamo_user::find_user(store, sub).await {
-        Ok(Some((user, _))) if !effective_email_verified(&user) => Some(
+    match dynamo_user::find_user_fresh(store, sub).await {
+        Ok(Some(user)) if !effective_email_verified(&user) => Some(
             "Verify your email first — check your inbox for the FitMentor verification link."
                 .to_string(),
         ),
@@ -435,7 +673,15 @@ fn email_auth_response(token: &str, user: &UserRow) -> Value {
 }
 
 /// POST /v1/auth/email/signup
-pub async fn email_signup(State(state): State<AppState>, body: Bytes) -> ApiResult {
+///
+/// Always answers with the same shape whether or not the address already has
+/// an account, and never returns a session token here: the account is only
+/// usable after consuming the emailed verification link.
+pub async fn email_signup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
     let request: EmailSignupRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let email = normalize_email(&request.email);
@@ -453,26 +699,43 @@ pub async fn email_signup(State(state): State<AppState>, body: Bytes) -> ApiResu
             "Sign-ups are temporarily disabled".into(),
         ));
     }
-    if dynamo_user::find_user_by_email(&state.dynamo, &email)
-        .await
-        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-        .is_some()
+    let email_key = format!("signup:{email}");
+    let ip = client_ip(&headers);
+    let ip_key = format!("signup-ip:{ip}");
+    if hourly_attempt_limited(&state.dynamo, &email_key, 5).await
+        || (ip != "unknown" && hourly_attempt_limited(&state.dynamo, &ip_key, 20).await)
     {
-        return Err(ApiError::BadRequest(
-            "An account with this email already exists. Sign in with Google, or sign in and set a password in Settings.".into(),
-        ));
+        return Err(too_many_attempts());
     }
+    bump_attempts(&state.dynamo, &email_key).await;
+    if ip != "unknown" {
+        bump_attempts(&state.dynamo, &ip_key).await;
+    }
+
     let name = request
         .name
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(|value| value.chars().take(80).collect::<String>());
+    // Hash before the existence check so timing does not distinguish new and
+    // existing addresses.
+    let hash = hash_password_value(&request.password)?;
+    let existing = dynamo_user::find_user_by_email_fresh(&state.dynamo, &email)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
+    if existing.is_some() {
+        let html = format!(
+            "<p>Someone tried to create a FitMentor account with this email. If this was you, sign in instead or reset your password.</p>"
+        );
+        let _ = send_email(&state, &email, "FitMentor sign-up notice", &html).await;
+        return Ok(Json(json!({ "ok": true, "requiresEmailVerification": true })));
+    }
+
     let sub = format!("email:{email}");
     let user = dynamo_user::upsert_user(&state.dynamo, &sub, &email, name.as_deref())
         .await
         .map_err(|_| ApiError::Internal("account storage failed".into()))?;
-    let hash = hash_password_value(&request.password)?;
     dynamo_user::set_user_fields(
         &state.dynamo,
         &user.id,
@@ -484,8 +747,7 @@ pub async fn email_signup(State(state): State<AppState>, body: Bytes) -> ApiResu
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
     let _ = send_verification_email(&state, &email, &sub).await;
-    let token = auth::issue_token(&state.config, &sub, &email)?;
-    Ok(Json(email_auth_response(&token, &user)))
+    Ok(Json(json!({ "ok": true, "requiresEmailVerification": true })))
 }
 
 /// POST /v1/auth/email/login
@@ -507,7 +769,7 @@ pub async fn email_login(
             "Too many attempts. Try again in an hour.".into(),
         ));
     }
-    let found = dynamo_user::find_user_by_email(&state.dynamo, &email)
+    let found = dynamo_user::find_user_by_email_fresh(&state.dynamo, &email)
         .await
         .ok()
         .flatten();
@@ -519,7 +781,13 @@ pub async fn email_login(
         None => false,
     };
     if !verified {
-        if found.is_none() {
+        // Equalize password-hashing work for unknown addresses and accounts
+        // that only have a Google sign-in (no password hash yet).
+        if found
+            .as_ref()
+            .and_then(|user| user.password_hash.as_deref())
+            .is_none()
+        {
             dummy_hash_work(&request.password);
         }
         bump_attempts(&state.dynamo, &email).await;
@@ -528,19 +796,22 @@ pub async fn email_login(
     let user = found.expect("verified implies user exists");
     crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
     bump_login_platform(&state.dynamo, &headers).await;
-    if user.totp_enabled == Some(true) && user.totp_secret_enc.is_some() {
-        let challenge = auth::issue_token_with_ttl(
-            &state.config,
+    clear_attempts(&state.dynamo, &email).await;
+    if totp_required_for_user(&user) {
+        let challenge = issue_challenge(
+            &state,
             &format!("totp:{}", user.cf_access_sub),
+            "totp",
+            &user.cf_access_sub,
             &email,
-            300,
-        )?;
+            CHALLENGE_TTL_SECS,
+        )
+        .await?;
         return Ok(Json(
             json!({ "requiresTotp": true, "challenge": challenge }),
         ));
     }
-    clear_attempts(&state.dynamo, &email).await;
-    let token = auth::issue_token(&state.config, &user.cf_access_sub, &email)?;
+    let token = auth::issue_token_for_user(&state.config, &user)?;
     Ok(Json(email_auth_response(&token, &user)))
 }
 
@@ -553,7 +824,7 @@ pub async fn email_verify(State(state): State<AppState>, body: Bytes) -> ApiResu
             "This verification link is invalid or expired".into(),
         ));
     };
-    let Some(user) = dynamo_user::find_user_by_email(&state.dynamo, &email)
+    let Some(user) = dynamo_user::find_user_by_email_fresh(&state.dynamo, &email)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
     else {
@@ -568,7 +839,7 @@ pub async fn email_verify(State(state): State<AppState>, body: Bytes) -> ApiResu
     )
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
-    let token = auth::issue_token(&state.config, &user.cf_access_sub, &email)?;
+    let token = auth::issue_token_for_user(&state.config, &user)?;
     Ok(Json(json!({
         "ok": true,
         "token": token,
@@ -583,11 +854,10 @@ pub async fn email_resend_verification(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let Some(user) =
-        dynamo_user::find_user_by_email(&state.dynamo, &normalize_email(&auth_user.email))
-            .await
-            .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let Some(user) = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
     else {
         return Ok(Json(json!({ "ok": true })));
     };
@@ -610,7 +880,7 @@ pub async fn email_request_reset(State(state): State<AppState>, body: Bytes) -> 
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let email = normalize_email(parsed.get("email").and_then(Value::as_str).unwrap_or(""));
     if valid_email(&email) {
-        if let Ok(Some(user)) = dynamo_user::find_user_by_email(&state.dynamo, &email).await {
+        if let Ok(Some(user)) = dynamo_user::find_user_by_email_fresh(&state.dynamo, &email).await {
             let key = format!("reset:{email}");
             if attempt_count(&state.dynamo, &key).await < 5 {
                 bump_attempts(&state.dynamo, &key).await;
@@ -635,7 +905,7 @@ pub async fn email_reset(State(state): State<AppState>, body: Bytes) -> ApiResul
             "This reset link is invalid or expired".into(),
         ));
     };
-    let Some(user) = dynamo_user::find_user_by_email(&state.dynamo, &email)
+    let Some(user) = dynamo_user::find_user_by_email_fresh(&state.dynamo, &email)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
     else {
@@ -654,7 +924,12 @@ pub async fn email_reset(State(state): State<AppState>, body: Bytes) -> ApiResul
     )
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
-    Ok(Json(json!({ "ok": true })))
+    // Invalidate every existing API session token for this account.
+    dynamo_user::bump_token_version(&state.dynamo, &user.id)
+        .await
+        .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    clear_attempts(&state.dynamo, &normalize_email(&user.email)).await;
+    Ok(Json(json!({ "ok": true, "sub": user.cf_access_sub })))
 }
 
 /// PUT /v1/user/password — set/change password for the signed-in user.
@@ -663,7 +938,7 @@ pub async fn set_password(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let request: SetPasswordRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     if !valid_password(&request.new_password) {
@@ -671,7 +946,7 @@ pub async fn set_password(
             "Password must be at least 10 characters".into(),
         ));
     }
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -685,13 +960,39 @@ pub async fn set_password(
     dynamo_user::set_password_hash(&state.dynamo, &user.id, &hash)
         .await
         .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    // Changing the password logs out every other device/session. Return a
+    // fresh token so the caller can keep its own native session alive.
+    let new_version = dynamo_user::bump_token_version(&state.dynamo, &user.id)
+        .await
+        .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    let token = auth::issue_token_with_ttl(
+        &state.config,
+        &user.cf_access_sub,
+        &user.email,
+        state.config.jwt_ttl_days * 86_400,
+        new_version,
+    )?;
+    Ok(Json(json!({ "ok": true, "token": token })))
+}
+
+/// POST /v1/auth/logout — revoke all API session tokens for the account.
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&state, &headers).await?;
+    if let Some(user) = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+    {
+        dynamo_user::bump_token_version(&state.dynamo, &user.id)
+            .await
+            .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
 /// GET /v1/me/ban-status — for the suspended-account screen.
 pub async fn ban_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    match dynamo_user::find_user(&state.dynamo, &auth_user.user_id).await {
+    let auth_user = auth::require_user(&state, &headers).await?;
+    match dynamo_user::find_user_row_fresh(&state.dynamo, &auth_user.user_id).await {
         Ok(Some((_, row))) => Ok(Json(json!({
             "banned": row.payload.get("banned").and_then(Value::as_bool).unwrap_or(false),
             "reason": row.payload.get("banned_reason").and_then(Value::as_str).unwrap_or(""),
@@ -702,7 +1003,7 @@ pub async fn ban_status(State(state): State<AppState>, headers: HeaderMap) -> Ap
 
 /// POST /v1/me/appeal — banned users request a review (admin queue).
 pub async fn appeal(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let message = parsed
         .get("message")
@@ -742,7 +1043,7 @@ pub async fn attribution(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let clean = |name: &str| -> Option<String> {
         parsed
@@ -1039,8 +1340,8 @@ fn random_recovery_code() -> String {
 
 /// POST /v1/user/2fa/setup — generate a pending TOTP secret for the caller.
 pub async fn totp_setup(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1071,11 +1372,11 @@ pub async fn totp_enable(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let request: TotpCodeRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let code = request.code.as_deref().unwrap_or("");
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1119,10 +1420,10 @@ pub async fn totp_disable(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let request: TotpCodeRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1140,14 +1441,7 @@ pub async fn totp_disable(
     }
     if !ok {
         if let Some(recovery) = &request.recovery_code {
-            if let Some(hashes) = &user.recovery_code_hashes {
-                if hashes
-                    .iter()
-                    .any(|h| verify_password_value(recovery.trim(), h))
-                {
-                    ok = true;
-                }
-            }
+            ok = consume_recovery_code(&state, &user.id, recovery.trim()).await?;
         }
     }
     if !ok {
@@ -1175,57 +1469,130 @@ struct TotpLoginRequest {
     challenge: String,
 }
 
+/// Removes a matching recovery-code hash from the user row using compare-and-
+/// swap so the same code cannot be redeemed twice under concurrency.
+async fn consume_recovery_code(
+    state: &AppState,
+    internal_id: &str,
+    recovery: &str,
+) -> Result<bool, ApiError> {
+    let pk = crate::dynamo::table_partition("users");
+    let key = crate::dynamo::DynamoStore::key_for_id(internal_id);
+    for _ in 0..6 {
+        let Some(row) = state
+            .dynamo
+            .get_fresh(&pk, &key)
+            .await
+            .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        else {
+            return Ok(false);
+        };
+        let hashes: Vec<String> = row
+            .payload
+            .get("recovery_code_hashes")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(pos) = hashes
+            .iter()
+            .position(|hash| verify_password_value(recovery.trim(), hash))
+        else {
+            return Ok(false);
+        };
+        let mut remaining = hashes;
+        remaining.remove(pos);
+        let mut payload = row.payload.clone();
+        payload["recovery_code_hashes"] = json!(remaining);
+        payload["updated_at"] = json!(crate::db::now_text());
+        if state
+            .dynamo
+            .put(&pk, &key, &payload, Some(&row.raw_payload))
+            .await
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// POST /v1/auth/email/verify-totp — second factor after email password.
+///
+/// The challenge is a single-use server record with its own attempt counter,
+/// plus an hourly per-account failure budget so an attacker who knows the
+/// password cannot brute-force codes across freshly issued challenges.
 pub async fn totp_login_verify(State(state): State<AppState>, body: Bytes) -> ApiResult {
     let request: TotpLoginRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let invalid = || ApiError::BadRequest("Invalid code".into());
+    let expired = || ApiError::BadRequest("Session expired — sign in again".into());
+    let Some(record) = load_challenge(&state, &request.challenge, "totp").await else {
+        return Err(expired());
+    };
     let subject =
-        auth::verify_token_subject(&state.config, &request.challenge).ok_or_else(invalid)?;
+        auth::verify_token_subject(&state.config, &request.challenge).ok_or_else(expired)?;
     let sub = subject
         .strip_prefix("totp:")
-        .ok_or_else(invalid)?
+        .ok_or_else(expired)?
         .to_string();
-    let (mut user, _) = dynamo_user::find_user(&state.dynamo, &sub)
+    if sub != record.owner {
+        return Err(expired());
+    }
+    let limit_key = format!("totp-login:{sub}");
+    if attempt_count(&state.dynamo, &limit_key).await >= 10 {
+        return Err(too_many_attempts());
+    }
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &sub)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-        .ok_or_else(invalid)?;
-    if user.totp_enabled != Some(true) {
+        .ok_or_else(expired)?;
+    if !totp_required_for_user(&user) {
         return Err(invalid());
     }
+    let encrypted = user.totp_secret_enc.as_deref().ok_or_else(invalid)?;
+    let secret = totp_decrypt(&state.config, encrypted).ok_or_else(invalid)?;
+
+    let mut matched_recovery: Option<String> = None;
     let mut ok = false;
     if let Some(recovery) = &request.recovery_code {
         if let Some(hashes) = &user.recovery_code_hashes {
-            if let Some(pos) = hashes
+            if hashes
                 .iter()
-                .position(|h| verify_password_value(recovery.trim(), h))
+                .any(|h| verify_password_value(recovery.trim(), h))
             {
-                let mut remaining = hashes.clone();
-                remaining.remove(pos);
-                dynamo_user::set_user_fields(
-                    &state.dynamo,
-                    &user.id,
-                    &[("recovery_code_hashes".to_string(), json!(remaining))],
-                )
-                .await
-                .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+                matched_recovery = Some(recovery.trim().to_string());
                 ok = true;
             }
         }
     } else if let Some(code) = &request.code {
-        let encrypted = user.totp_secret_enc.as_deref().ok_or_else(invalid)?;
-        let secret = totp_decrypt(&state.config, encrypted).ok_or_else(invalid)?;
         if let Some(counter) = totp_verify(&secret, code, Utc::now().timestamp()) {
             ok = totp_consume(&state.dynamo, &sub, counter).await;
         }
     }
     if !ok {
+        bump_attempts(&state.dynamo, &limit_key).await;
+        let _ = record_challenge_failure(&state, record).await;
         return Err(invalid());
     }
+    if !consume_challenge(&state, &record).await {
+        return Err(expired());
+    }
+    if let Some(recovery) = matched_recovery {
+        // Atomically consume the recovery code with a CAS loop so concurrent
+        // requests cannot reuse the same code or resurrect each other's
+        // removals.
+        if !consume_recovery_code(&state, &user.id, &recovery).await? {
+            return Err(invalid());
+        }
+    }
     crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
-    clear_attempts(&state.dynamo, &normalize_email(&user.email)).await;
-    let token = auth::issue_token(&state.config, &user.cf_access_sub, &user.email)?;
-    user.totp_enabled = Some(true);
+    clear_attempts(&state.dynamo, &limit_key).await;
+    let token = auth::issue_token_for_user(&state.config, &user)?;
     Ok(Json(email_auth_response(&token, &user)))
 }
 
@@ -1413,7 +1780,7 @@ async fn take_webauthn_state(
     purpose: &str,
 ) -> Option<(String, Value)> {
     let pk = entity_partition("webauthn_challenges", "STATE", &token_hash(pending_id));
-    let row = state.dynamo.get(&pk, "RECORD").await.ok()??;
+    let row = state.dynamo.get_fresh(&pk, "RECORD").await.ok()??;
     let expires = row
         .payload
         .get("expires_at")
@@ -1424,11 +1791,12 @@ async fn take_webauthn_state(
         .get("purpose")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let _ = state
+    let consumed = state
         .dynamo
         .delete_if_unchanged(&pk, &row.key, &row.raw_payload)
-        .await;
-    if expires <= Utc::now().timestamp() || stored_purpose != purpose {
+        .await
+        .is_ok();
+    if expires <= Utc::now().timestamp() || stored_purpose != purpose || !consumed {
         return None;
     }
     let user_sub = row
@@ -1446,8 +1814,8 @@ pub async fn passkey_register_begin(
     headers: HeaderMap,
     _body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1492,7 +1860,7 @@ pub async fn passkey_register_finish(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let request: PasskeyFinishRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let (user_sub, state_json) = take_webauthn_state(&state, &request.pending_id, "register")
@@ -1501,7 +1869,7 @@ pub async fn passkey_register_finish(
     if user_sub != auth_user.user_id {
         return Err(ApiError::Unauthorized);
     }
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1621,8 +1989,8 @@ pub async fn passkey_register_finish(
 
 /// GET /v1/user/passkeys — list enrolled passkeys (metadata only).
 pub async fn passkey_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1637,8 +2005,8 @@ pub async fn passkey_delete(
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::Unauthorized)?;
@@ -1663,7 +2031,7 @@ pub async fn passkey_login_begin(State(state): State<AppState>, body: Bytes) -> 
     let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let email = normalize_email(parsed.get("email").and_then(Value::as_str).unwrap_or(""));
     let (expected_sub, allow) = if !email.is_empty() {
-        match dynamo_user::find_user_by_email(&state.dynamo, &email).await {
+        match dynamo_user::find_user_by_email_fresh(&state.dynamo, &email).await {
             Ok(Some(user)) => {
                 let allow: Vec<Value> = stored_passkeys(&user)
                     .iter()
@@ -1709,6 +2077,25 @@ struct PasskeyLoginFinishRequest {
 pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) -> ApiResult {
     let request: PasskeyLoginFinishRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    let session_expired = || ApiError::BadRequest("Session expired — sign in again".into());
+    let mut second_factor_record = None;
+    let mut challenged_sub: Option<String> = None;
+    if let Some(challenge) = &request.challenge {
+        let record = load_challenge(&state, challenge, "totp")
+            .await
+            .ok_or_else(session_expired)?;
+        let subject = auth::verify_token_subject(&state.config, challenge)
+            .ok_or_else(session_expired)?;
+        let sub = subject
+            .strip_prefix("totp:")
+            .ok_or_else(session_expired)?
+            .to_string();
+        if sub != record.owner {
+            return Err(session_expired());
+        }
+        challenged_sub = Some(sub);
+        second_factor_record = Some(record);
+    }
     let (expected_sub, state_json) = take_webauthn_state(&state, &request.pending_id, "login")
         .await
         .ok_or_else(|| ApiError::BadRequest("Passkey sign-in expired — try again".into()))?;
@@ -1769,7 +2156,7 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     // otherwise scan stored passkeys for this credential id.
     let mut owner: Option<UserRow> = None;
     if !expected_sub.is_empty() {
-        if let Ok(Some((user, _))) = dynamo_user::find_user(&state.dynamo, &expected_sub).await {
+        if let Ok(Some(user)) = dynamo_user::find_user_fresh(&state.dynamo, &expected_sub).await {
             if stored_passkeys(&user).iter().any(|p| p.id == cred_id_str) {
                 owner = Some(user);
             }
@@ -1790,7 +2177,7 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
             if sub.is_empty() {
                 continue;
             }
-            if let Ok(Some((user, _))) = dynamo_user::find_user(&state.dynamo, sub).await {
+            if let Ok(Some(user)) = dynamo_user::find_user_fresh(&state.dynamo, sub).await {
                 if stored_passkeys(&user).iter().any(|p| p.id == cred_id_str) {
                     owner = Some(user);
                     break;
@@ -1826,17 +2213,39 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
         return Err(ApiError::BadRequest("Passkey verification failed".into()));
     }
 
-    // Second-factor mode: the assertion must belong to the challenged user.
-    if let Some(challenge) = &request.challenge {
-        let subject = auth::verify_token_subject(&state.config, challenge)
-            .ok_or_else(|| ApiError::BadRequest("Session expired — sign in again".into()))?;
-        let challenged_sub = subject
-            .strip_prefix("totp:")
-            .ok_or_else(|| ApiError::BadRequest("Session expired — sign in again".into()))?;
-        if challenged_sub != user.cf_access_sub {
+    // Accounts with TOTP enrolled must complete the second factor: a passkey
+    // signs in directly only when 2FA is not enabled, otherwise the passkey
+    // ceremony yields a TOTP challenge (or is accepted as the second factor
+    // when bound to a live totp:{sub} challenge).
+    if totp_required_for_user(&user) && challenged_sub.is_none() {
+        crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+        let challenge = issue_challenge(
+            &state,
+            &format!("totp:{}", user.cf_access_sub),
+            "totp",
+            &user.cf_access_sub,
+            &user.email,
+            CHALLENGE_TTL_SECS,
+        )
+        .await?;
+        return Ok(Json(
+            json!({ "requiresTotp": true, "challenge": challenge }),
+        ));
+    }
+
+    // Second-factor mode: the assertion must belong to the challenged user and
+    // the single-use challenge record must still be live.
+    if let Some(challenged_sub) = &challenged_sub {
+        if challenged_sub != &user.cf_access_sub {
             return Err(ApiError::BadRequest(
                 "Passkey does not match this account".into(),
             ));
+        }
+        let Some(record) = second_factor_record.take() else {
+            return Err(session_expired());
+        };
+        if !consume_challenge(&state, &record).await {
+            return Err(session_expired());
         }
     }
 
@@ -1857,8 +2266,13 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     )
     .await;
     user.passkeys = Some(list);
+    // Re-read the fresh row so the issued token carries the current version.
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &user.cf_access_sub)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
 
-    let token = auth::issue_token(&state.config, &user.cf_access_sub, &user.email)?;
+    let token = auth::issue_token_for_user(&state.config, &user)?;
     Ok(Json(email_auth_response(&token, &user)))
 }
 
@@ -1877,10 +2291,13 @@ pub async fn second_factor_status(
     auth::require_api_key(&headers, &state.config)?;
     let request: SecondFactorStatusRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let enabled = match dynamo_user::find_user(&state.dynamo, &request.sub).await {
-        Ok(Some((user, _))) => user.totp_enabled == Some(true),
-        _ => false,
-    };
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &request.sub)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .map(|user| user);
+    let enabled = user
+        .as_ref()
+        .is_some_and(totp_required_for_user);
     Ok(Json(json!({ "required": enabled })))
 }
 
@@ -1893,19 +2310,22 @@ pub async fn totp_challenge(
     auth::require_api_key(&headers, &state.config)?;
     let request: SecondFactorStatusRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let (user, _) = dynamo_user::find_user(&state.dynamo, &request.sub)
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &request.sub)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?
         .ok_or(ApiError::BadRequest("unknown account".into()))?;
-    if user.totp_enabled != Some(true) {
+    if !totp_required_for_user(&user) {
         return Ok(Json(json!({ "required": false })));
     }
-    let challenge = auth::issue_token_with_ttl(
-        &state.config,
+    let challenge = issue_challenge(
+        &state,
         &format!("totp:{}", user.cf_access_sub),
+        "totp",
+        &user.cf_access_sub,
         &user.email,
-        300,
-    )?;
+        CHALLENGE_TTL_SECS,
+    )
+    .await?;
     Ok(Json(json!({ "required": true, "challenge": challenge })))
 }
 
@@ -1923,18 +2343,20 @@ pub async fn google(State(state): State<AppState>, body: Bytes) -> ApiResult {
     }
 
     let identity = verify_google_id_token(&state, &request.id_token).await?;
-    let (token, user) = issue_for_identity(&state, &identity).await?;
+    let (user_json, session) = create_google_session(&state, &identity).await?;
     crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
 
-    Ok(Json(json!({
-        "token": token,
-        "user": {
-            "id": user.id,
-            "sub": format!("google:{}", identity.sub),
-            "email": identity.email,
-            "name": identity.name,
-        }
-    })))
+    match session {
+        GoogleSession::Token(token) => Ok(Json(json!({
+            "token": token,
+            "user": user_json,
+        }))),
+        GoogleSession::Totp(challenge) => Ok(Json(json!({
+            "requiresTotp": true,
+            "challenge": challenge,
+            "user": user_json,
+        }))),
+    }
 }
 
 /// POST /v1/auth/google/device
@@ -1970,7 +2392,10 @@ pub async fn google_device(State(state): State<AppState>, body: Bytes) -> ApiRes
         ])
         .send()
         .await
-        .map_err(|error| ApiError::Internal(format!("Google device poll failed: {error}")))?;
+        .map_err(|error| {
+            tracing::warn!(%error, "google device poll failed");
+            ApiError::Unauthorized
+        })?;
 
     let status = response.status();
     let value: Value = response.json().await.unwrap_or_else(|_| json!({}));
@@ -1981,17 +2406,20 @@ pub async fn google_device(State(state): State<AppState>, body: Bytes) -> ApiRes
             .and_then(Value::as_str)
             .ok_or(ApiError::Unauthorized)?;
         let identity = verify_google_id_token(&state, id_token).await?;
-        let (token, user) = issue_for_identity(&state, &identity).await?;
-        return Ok(Json(json!({
-            "status": "ok",
-            "token": token,
-            "user": {
-                "id": user.id,
-                "sub": format!("google:{}", identity.sub),
-                "email": identity.email,
-                "name": identity.name,
-            }
-        })));
+        let (user_json, session) = create_google_session(&state, &identity).await?;
+        return Ok(match session {
+            GoogleSession::Token(token) => Json(json!({
+                "status": "ok",
+                "token": token,
+                "user": user_json,
+            })),
+            GoogleSession::Totp(challenge) => Json(json!({
+                "status": "totp_required",
+                "requiresTotp": true,
+                "challenge": challenge,
+                "user": user_json,
+            })),
+        });
     }
 
     let error = value.get("error").and_then(Value::as_str).unwrap_or("");
@@ -2004,11 +2432,10 @@ pub async fn google_device(State(state): State<AppState>, body: Bytes) -> ApiRes
 
 /// POST /v1/auth/me — validates a mobile token and returns its user.
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
-    let user = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+    let auth_user = auth::require_user(&state, &headers).await?;
+    let user = dynamo_user::find_user_fresh(&state.dynamo, &auth_user.user_id)
         .await
-        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-        .map(|(user, _)| user);
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
     match user {
         Some(user) => Ok(Json(json!({
             "user": {
@@ -2024,11 +2451,6 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult 
 }
 
 // ── Browser redirect + poll flow ───────────────────────────────────
-
-#[derive(Deserialize)]
-struct StartRequest {
-    state: Option<String>,
-}
 
 #[derive(Deserialize)]
 struct PollRequest {
@@ -2049,6 +2471,8 @@ struct AuthStateRow {
     user_json: Option<String>,
     error: Option<String>,
     expires_at: i64,
+    #[serde(default)]
+    code_verifier: Option<String>,
 }
 
 fn auth_state_error() -> ApiError {
@@ -2062,7 +2486,7 @@ fn auth_state_pk(id: &str) -> String {
 async fn get_auth_state(state: &AppState, id: &str) -> Result<Option<AuthStateRow>, ApiError> {
     let row = state
         .dynamo
-        .get(
+        .get_fresh(
             &auth_state_pk(id),
             &crate::dynamo::DynamoStore::key_for_id(id),
         )
@@ -2072,13 +2496,18 @@ async fn get_auth_state(state: &AppState, id: &str) -> Result<Option<AuthStateRo
         .transpose()
 }
 
-async fn insert_auth_state(state: &AppState, id: &str, expires_at: i64) -> Result<(), ApiError> {
+async fn insert_auth_state(
+    state: &AppState,
+    id: &str,
+    expires_at: i64,
+    code_verifier: &str,
+) -> Result<(), ApiError> {
     let store = &state.dynamo;
     let key = crate::dynamo::DynamoStore::key_for_id(id);
     let partition = auth_state_pk(id);
     for _ in 0..4 {
         let old = store
-            .get(&partition, &key)
+            .get_fresh(&partition, &key)
             .await
             .map_err(|_| auth_state_error())?;
         let payload = json!({
@@ -2087,6 +2516,7 @@ async fn insert_auth_state(state: &AppState, id: &str, expires_at: i64) -> Resul
             "token": null,
             "user_json": null,
             "error": null,
+            "code_verifier": code_verifier,
             "created_at": crate::db::now_text(),
             "expires_at": expires_at,
         });
@@ -2120,7 +2550,7 @@ async fn update_auth_state(
     let partition = auth_state_pk(id);
     for _ in 0..4 {
         let Some(old) = store
-            .get(&partition, &key)
+            .get_fresh(&partition, &key)
             .await
             .map_err(|_| auth_state_error())?
         else {
@@ -2154,7 +2584,7 @@ async fn delete_auth_state(state: &AppState, id: &str) -> Result<(), ApiError> {
     let key = crate::dynamo::DynamoStore::key_for_id(id);
     let partition = auth_state_pk(id);
     let Some(old) = store
-        .get(&partition, &key)
+        .get_fresh(&partition, &key)
         .await
         .map_err(|_| auth_state_error())?
     else {
@@ -2198,29 +2628,39 @@ fn auth_page(title: &str, message: &str, success: bool) -> Html<String> {
     ))
 }
 
+fn pkce_challenge(verifier: &str) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
 /// POST /v1/auth/google/start — app starts a browser login.
-pub async fn google_start(State(state): State<AppState>, body: Bytes) -> ApiResult {
-    let request: StartRequest =
-        serde_json::from_slice(&body).unwrap_or(StartRequest { state: None });
-    let state_id = request
-        .state
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
-    if state_id.len() > 160 {
-        return Err(ApiError::BadRequest("state is too long".into()));
-    }
+///
+/// State and PKCE verifier are always generated server-side; a caller-supplied
+/// state is ignored so nobody can fixate a state they already know.
+pub async fn google_start(State(state): State<AppState>, _body: Bytes) -> ApiResult {
+    let state_id = format!(
+        "{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    );
+    let code_verifier = format!(
+        "{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    );
     if state.config.google_web_client_id.is_empty()
         || state.config.google_web_client_secret.is_empty()
+        || state.config.google_web_redirect_uri.is_empty()
     {
         return Err(ApiError::BadRequest(
-            "Google web auth is not configured. Set GOOGLE_WEB_CLIENT_ID and GOOGLE_WEB_CLIENT_SECRET."
+            "Google web auth is not configured. Set GOOGLE_WEB_CLIENT_ID, GOOGLE_WEB_CLIENT_SECRET and GOOGLE_WEB_REDIRECT_URI."
                 .into(),
         ));
     }
 
     let expires_at = Utc::now().timestamp() + 600;
-    insert_auth_state(&state, &state_id, expires_at).await?;
+    insert_auth_state(&state, &state_id, expires_at, &code_verifier).await?;
 
     let mut auth_url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
         .map_err(|error| ApiError::Internal(error.to_string()))?;
@@ -2231,6 +2671,8 @@ pub async fn google_start(State(state): State<AppState>, body: Bytes) -> ApiResu
         .append_pair("response_type", "code")
         .append_pair("scope", "openid email profile")
         .append_pair("state", &state_id)
+        .append_pair("code_challenge", &pkce_challenge(&code_verifier))
+        .append_pair("code_challenge_method", "S256")
         .append_pair("access_type", "online")
         .append_pair("prompt", "select_account");
 
@@ -2253,7 +2695,16 @@ pub async fn google_callback(
     };
 
     if let Some(error) = query.error {
-        let _ = update_auth_state(&state, &state_id, "error", None, None, Some(&error)).await;
+        tracing::warn!(%error, "google oauth callback returned error");
+        let _ = update_auth_state(
+            &state,
+            &state_id,
+            "error",
+            None,
+            None,
+            Some("Sign-in was cancelled."),
+        )
+        .await;
         return (
             StatusCode::OK,
             auth_page(
@@ -2265,6 +2716,15 @@ pub async fn google_callback(
     }
 
     let Some(code) = query.code.filter(|value| !value.is_empty()) else {
+        let _ = update_auth_state(
+            &state,
+            &state_id,
+            "error",
+            None,
+            None,
+            Some("Missing authorization code."),
+        )
+        .await;
         return (
             StatusCode::BAD_REQUEST,
             auth_page("Sign-in failed", "Missing authorization code.", false),
@@ -2294,6 +2754,26 @@ pub async fn google_callback(
             ),
         );
     }
+    if row.status != "pending" {
+        return (
+            StatusCode::BAD_REQUEST,
+            auth_page(
+                "Sign-in expired",
+                "This sign-in link was already used. Return to FitMentor and try again.",
+                false,
+            ),
+        );
+    }
+    let Some(code_verifier) = row.code_verifier.as_deref().filter(|value| !value.is_empty()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            auth_page(
+                "Sign-in expired",
+                "This sign-in link is incomplete. Return to FitMentor and try again.",
+                false,
+            ),
+        );
+    };
 
     let response = state
         .http
@@ -2309,6 +2789,7 @@ pub async fn google_callback(
                 "redirect_uri",
                 state.config.google_web_redirect_uri.as_str(),
             ),
+            ("code_verifier", code_verifier),
             ("grant_type", "authorization_code"),
         ])
         .send()
@@ -2319,11 +2800,13 @@ pub async fn google_callback(
             let status = response.status();
             let value: Value = response.json().await.unwrap_or_else(|_| json!({}));
             if !status.is_success() {
-                let message = value
+                let upstream = value
                     .get("error_description")
                     .or_else(|| value.get("error"))
                     .and_then(Value::as_str)
-                    .unwrap_or("Google rejected the authorization code.");
+                    .unwrap_or("unknown");
+                tracing::warn!(%upstream, "google token exchange rejected");
+                let message = "Google rejected the sign-in request.";
                 let _ =
                     update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
                 return (
@@ -2334,61 +2817,72 @@ pub async fn google_callback(
             value
         }
         Err(error) => {
-            let message = format!("Could not reach Google: {error}");
-            let _ = update_auth_state(&state, &state_id, "error", None, None, Some(&message)).await;
+            tracing::warn!(%error, "google token exchange request failed");
+            let message = "Could not reach Google.";
+            let _ = update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
             return (
                 StatusCode::BAD_REQUEST,
-                auth_page("Sign-in failed", &message, false),
+                auth_page("Sign-in failed", message, false),
             );
         }
     };
 
     let Some(id_token) = value.get("id_token").and_then(Value::as_str) else {
+        let message = "Google did not return an ID token.";
+        let _ = update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
         return (
             StatusCode::UNAUTHORIZED,
-            auth_page(
-                "Sign-in failed",
-                "Google did not return an ID token.",
-                false,
-            ),
+            auth_page("Sign-in failed", message, false),
         );
     };
 
     let identity = match verify_google_id_token(&state, id_token).await {
         Ok(identity) => identity,
         Err(_) => {
+            let message = "Google token verification failed.";
+            let _ = update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
             return (
                 StatusCode::UNAUTHORIZED,
-                auth_page("Sign-in failed", "Google token verification failed.", false),
-            )
+                auth_page("Sign-in failed", message, false),
+            );
         }
     };
-    let (token, user) = match issue_for_identity(&state, &identity).await {
-        Ok(result) => result,
+    let user = match upsert_identity(&state, &identity).await {
+        Ok(user) => user,
         Err(_) => {
+            let message = "Could not create your FitMentor session.";
+            let _ = update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                auth_page(
-                    "Sign-in failed",
-                    "Could not create your FitMentor session.",
-                    false,
-                ),
-            )
+                auth_page("Sign-in failed", message, false),
+            );
         }
     };
-    let user_json = json!({
-        "id": user.id,
-        "sub": format!("google:{}", identity.sub),
-        "email": identity.email,
-        "name": identity.name,
-    });
-
-    let totp_required = user.totp_enabled == Some(true) && user.totp_secret_enc.is_some();
+    let user_json = google_user_json(&user, &identity);
+    let totp_required = totp_required_for_user(&user);
+    // Never mint a session token for a 2FA-protected account before the
+    // second factor; the app receives a challenge via /google/poll instead.
+    let token = if totp_required {
+        None
+    } else {
+        match auth::issue_token_for_user(&state.config, &user) {
+            Ok(token) => Some(token),
+            Err(_) => {
+                let message = "Could not create your FitMentor session.";
+                let _ =
+                    update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    auth_page("Sign-in failed", message, false),
+                );
+            }
+        }
+    };
     if update_auth_state(
         &state,
         &state_id,
         if totp_required { "totp_required" } else { "ok" },
-        if totp_required { None } else { Some(&token) },
+        token.as_deref(),
         Some(&user_json.to_string()),
         None,
     )
@@ -2403,11 +2897,19 @@ pub async fn google_callback(
 
     (
         StatusCode::OK,
-        auth_page(
-            "You're signed in",
-            "You can close this tab and return to FitMentor.",
-            true,
-        ),
+        if totp_required {
+            auth_page(
+                "Verify your sign-in",
+                "Return to FitMentor and enter your authenticator code.",
+                true,
+            )
+        } else {
+            auth_page(
+                "You're signed in",
+                "You can close this tab and return to FitMentor.",
+                true,
+            )
+        },
     )
 }
 
@@ -2433,8 +2935,11 @@ pub async fn google_poll(State(state): State<AppState>, body: Bytes) -> ApiResul
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_else(|| json!({}));
+            let Some(token) = row.token.filter(|token| !token.is_empty()) else {
+                let _ = delete_auth_state(&state, &request.state).await;
+                return Ok(Json(json!({ "status": "expired" })));
+            };
             crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
-            let token = row.token.unwrap_or_default();
             delete_auth_state(&state, &request.state).await?;
             Ok(Json(json!({
                 "status": "ok",
@@ -2443,36 +2948,109 @@ pub async fn google_poll(State(state): State<AppState>, body: Bytes) -> ApiResul
             })))
         }
         "totp_required" => {
-            let user: Value = row
+            let user_json: Value = row
                 .user_json
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_else(|| json!({}));
-            let sub = user
+            let sub = user_json
                 .get("sub")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let email = user
-                .get("email")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            match auth::issue_token_with_ttl(&state.config, &format!("totp:{sub}"), &email, 300) {
-                Ok(challenge) => {
-                    crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
-                    let _ = delete_auth_state(&state, &request.state).await;
-                    Ok(Json(
-                        json!({ "status": "totp_required", "challenge": challenge }),
-                    ))
-                }
-                Err(e) => Err(e),
-            }
+            let user = dynamo_user::find_user_fresh(&state.dynamo, &sub)
+                .await
+                .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+                .ok_or(ApiError::Unauthorized)?;
+            crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+            let response = if totp_required_for_user(&user) {
+                let challenge = issue_challenge(
+                    &state,
+                    &format!("totp:{}", user.cf_access_sub),
+                    "totp",
+                    &user.cf_access_sub,
+                    &user.email,
+                    CHALLENGE_TTL_SECS,
+                )
+                .await?;
+                json!({ "status": "totp_required", "challenge": challenge })
+            } else {
+                let token = auth::issue_token_for_user(&state.config, &user)?;
+                json!({ "status": "ok", "token": token, "user": user_json })
+            };
+            crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
+            delete_auth_state(&state, &request.state).await?;
+            Ok(Json(response))
         }
-        "error" => Ok(Json(json!({
-            "status": "error",
-            "message": row.error.unwrap_or_else(|| "Sign-in failed".to_string()),
-        }))),
+        "error" => {
+            let message = row.error.unwrap_or_else(|| "Sign-in failed".to_string());
+            delete_auth_state(&state, &request.state).await?;
+            Ok(Json(json!({
+                "status": "error",
+                "message": message,
+            })))
+        }
         _ => Ok(Json(json!({ "status": "pending" }))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn base32_roundtrips_arbitrary_lengths() {
+        for len in 0..=40 {
+            let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(37)).collect();
+            let encoded = base32_encode(&data);
+            let decoded = base32_decode(&encoded).expect("valid base32");
+            assert_eq!(decoded, data, "length {len}");
+        }
+    }
+
+    #[test]
+    fn totp_matches_rfc6238_vector_and_window() {
+        // "12345678901234567890" in base32; RFC 6238 SHA-1 6-digit code at
+        // T=59s (counter 1) is 287082.
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assert_eq!(totp_verify(secret, "287082", 59), Some(1));
+        assert_eq!(totp_verify(secret, "287 082", 59), Some(1));
+        assert_eq!(totp_verify(secret, "287082", 89), Some(1)); // +1 step
+        assert_eq!(totp_verify(secret, "287082", 90), None); // outside ±1
+        assert_eq!(totp_verify(secret, "000000", 59), None);
+        assert_eq!(totp_verify(secret, "28708", 59), None);
+        assert_eq!(totp_verify("not base32!", "287082", 59), None);
+    }
+
+    #[test]
+    fn totp_secret_encryption_roundtrips_and_binds_key() {
+        let config = Config::test_default();
+        let encrypted = totp_encrypt(&config, "JBSWY3DPEHPK3PXP").expect("encrypted");
+        assert_ne!(encrypted, "JBSWY3DPEHPK3PXP");
+        assert_eq!(
+            totp_decrypt(&config, &encrypted).as_deref(),
+            Some("JBSWY3DPEHPK3PXP")
+        );
+        let encrypted_again = totp_encrypt(&config, "JBSWY3DPEHPK3PXP").expect("encrypted");
+        assert_ne!(encrypted, encrypted_again, "fresh nonce per encryption");
+
+        let mut other = config.clone();
+        other.jwt_secret = "another-secret-another-secret-00".to_string();
+        assert!(totp_decrypt(&other, &encrypted).is_none());
+        assert!(totp_decrypt(&config, "not-base64").is_none());
+    }
+
+    #[test]
+    fn email_and_password_validation_bounds() {
+        assert!(valid_email("a@b.co"));
+        assert!(!valid_email("a@b"));
+        assert!(!valid_email("@b.co"));
+        assert!(!valid_email("a b@c.co"));
+        assert!(!valid_email("a@b@c.co"));
+        assert!(valid_password("0123456789"));
+        assert!(!valid_password("012345678"));
+        assert!(valid_password(&"x".repeat(128)));
+        assert!(!valid_password(&"x".repeat(129)));
     }
 }

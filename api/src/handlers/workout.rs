@@ -18,7 +18,7 @@ fn today() -> String {
 }
 
 pub async fn complete(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
 
@@ -70,7 +70,7 @@ pub async fn complete(State(state): State<AppState>, headers: HeaderMap, body: B
 }
 
 pub async fn completions(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let uid = dynamo_user::find_user(store, &auth_user.user_id)
         .await

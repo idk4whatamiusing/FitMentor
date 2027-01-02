@@ -281,7 +281,7 @@ pub async fn list(
     headers: HeaderMap,
     Query(query): Query<DateQuery>,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let date = query
         .date
         .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
@@ -301,7 +301,7 @@ pub async fn list(
 }
 
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let input: MealInput =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid meal".into()))?;
     valid_date(&input.date)?;
@@ -334,7 +334,7 @@ pub async fn delete(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let uid = dynamo_user_id(store, &auth_user.user_id).await?;
     if !delete_dynamo(store, &uid, &id)

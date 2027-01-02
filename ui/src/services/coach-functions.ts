@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie, getRequestHeader } from "@tanstack/react-start/server";
+import { getCookie } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { resolveSessionFromToken } from "@/utils/session";
+import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { requestCoachReply } from "./coach-request.server";
 import { getChatTitle } from "./coach-title";
@@ -9,7 +9,7 @@ import { getChatTitle } from "./coach-title";
 function resolveSession() {
   const cookie = getCookie("fitmentor_session");
   return cookie
-    ? resolveSessionFromToken(cookie, getRequestHeader("cf-connecting-ip"))
+    ? resolveSessionFromToken(cookie, getRequestClientIp())
     : Promise.resolve(null);
 }
 

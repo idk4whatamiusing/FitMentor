@@ -315,7 +315,7 @@ pub(crate) async fn grant_quota_reduction(store: &DynamoStore, user_id: &str, am
 
 /// GET /v1/coach/quota — window usage for display (no consumption).
 pub async fn peek(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let tier = tier_for_user(&state.dynamo, &auth_user.user_id).await?;
     let result = peek_dynamo(&state.dynamo, &auth_user.user_id, &tier)
         .await
@@ -497,7 +497,7 @@ pub async fn check_and_consume(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let tier = tier_key(body.get("tier").and_then(Value::as_str).unwrap_or("free"));

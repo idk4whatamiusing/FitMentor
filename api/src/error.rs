@@ -31,7 +31,16 @@ impl IntoResponse for ApiError {
                 message,
             ),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found", "not found".to_string()),
-            ApiError::Internal(message) => (StatusCode::INTERNAL_SERVER_ERROR, "internal", message),
+            ApiError::Internal(message) => {
+                // Log the diagnostic detail server-side, but never return
+                // internal error strings (storage/HTTP details) to clients.
+                tracing::error!(error = %message, "internal API error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    "Internal server error".to_string(),
+                )
+            }
         };
 
         (

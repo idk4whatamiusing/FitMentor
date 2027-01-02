@@ -46,7 +46,7 @@ fn gql_err(message: impl Into<String>) -> Value {
 
 /// POST /v1/community/graphql
 pub async fn graphql(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let request: GraphqlRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let variables = request.variables.unwrap_or_else(|| json!({}));

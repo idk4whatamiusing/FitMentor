@@ -138,6 +138,7 @@ export type EmailUser = { sub: string; email: string; name: string; emailVerifie
 export type EmailAuthResult =
   | { ok: true; user: EmailUser }
   | { ok: true; requiresTotp: true; challenge: string }
+  | { ok: true; requiresEmailVerification: true }
   | { ok: false; error: string };
 
 async function apiJson(
@@ -177,10 +178,17 @@ function toEmailUser(user: any): EmailUser {
   };
 }
 
-async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
+async function emailLoginOrSignup(
+  path: string,
+  payload: unknown,
+  isSignup = false,
+): Promise<EmailAuthResult> {
   const res = await apiJson(path, { body: payload });
   if (res.data?.requiresTotp && res.data?.challenge) {
     return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+  }
+  if (isSignup && res.ok && res.data?.requiresEmailVerification === true) {
+    return { ok: true, requiresEmailVerification: true };
   }
   const token = res.data?.token;
   if (!res.ok || !token || !res.data?.user?.sub) {
@@ -212,11 +220,31 @@ export async function checkAdminSession() {
     return { valid: false };
   }
   if (!token) return { valid: false };
-  const res = await apiJson("/v1/admin/unlock/status", {
-    authed: true,
-    body: {},
-  });
-  return { valid: Boolean(res.data?.valid) };
+  try {
+    const body = await request<{ valid?: boolean }>("/v1/admin/unlock/status", {
+      method: "POST",
+      body: JSON.stringify({}),
+      headers: { "X-Admin-Token": token },
+      keepSessionOn401: true,
+    });
+    if (!body?.valid) {
+      try {
+        localStorage.removeItem("fitmentor.adminToken");
+      } catch {
+        // ignore
+      }
+    }
+    return { valid: Boolean(body?.valid) };
+  } catch (e) {
+    if ((e as any)?.status === 401) {
+      try {
+        localStorage.removeItem("fitmentor.adminToken");
+      } catch {
+        // ignore
+      }
+    }
+    return { valid: false };
+  }
 }
 
 export interface PasskeyMeta {
@@ -295,6 +323,9 @@ export async function finishPasskeyLogin(input: {
   data: { pendingId: string; credential: unknown; challenge?: string };
 }): Promise<EmailAuthResult> {
   const res = await apiJson("/v1/auth/passkey/finish", { body: input.data });
+  if (res.data?.requiresTotp && res.data?.challenge) {
+    return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+  }
   const token = res.data?.token;
   if (!res.ok || !token || !res.data?.user?.sub) {
     return { ok: false, error: apiErrorMessage(res.data, "Passkey could not be verified") };
@@ -374,7 +405,7 @@ export async function signInWithEmail(input: {
 export async function signUpWithEmail(input: {
   data: { email: string; password: string; name: string };
 }): Promise<EmailAuthResult> {
-  return emailLoginOrSignup("/v1/auth/email/signup", input.data);
+  return emailLoginOrSignup("/v1/auth/email/signup", input.data, true);
 }
 
 export async function verifyEmailToken(input: { data: { token: string } }): Promise<EmailAuthResult> {
@@ -422,6 +453,12 @@ export async function setUserPassword(input: {
   if (!res.ok) {
     return { ok: false as const, error: apiErrorMessage(res.data, "Could not save the password.") };
   }
+  // Password change bumps the token version; keep this device signed in with
+  // the replacement token returned by the API.
+  if (res.data?.token) {
+    await setToken(String(res.data.token));
+    markSessionVerified(true);
+  }
   return { ok: true as const };
 }
 
@@ -452,12 +489,27 @@ export async function exchangeGoogleCode(_data?: unknown): Promise<never> {
   throw new Error("Code exchange is not used in the native app");
 }
 
+async function revokeServerSession(): Promise<void> {
+  try {
+    await apiJson("/v1/auth/logout", { authed: true, body: {} });
+  } catch {
+    // best effort — local session is still cleared below
+  }
+}
+
 export async function clearSession(): Promise<{ ok: true }> {
+  await revokeServerSession();
   await setToken(null);
+  try {
+    localStorage.removeItem("fitmentor.adminToken");
+  } catch {
+    // ignore
+  }
   return { ok: true };
 }
 
 export async function forgetDevice(): Promise<{ ok: true }> {
+  await revokeServerSession();
   await setToken(null);
   return { ok: true };
 }
@@ -468,6 +520,7 @@ export function logout() {
   } catch {
     // ignore
   }
-  void setToken(null);
-  window.location.href = "/signin";
+  void clearSession().finally(() => {
+    window.location.href = "/signin";
+  });
 }

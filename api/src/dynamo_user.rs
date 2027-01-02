@@ -66,6 +66,39 @@ pub async fn find_user(
     Ok(Some((user, row)))
 }
 
+/// Uncached user lookup for auth revocation/version checks.
+pub async fn find_user_fresh(
+    store: &DynamoStore,
+    subject: &str,
+) -> Result<Option<UserRow>, String> {
+    Ok(find_user_row_fresh(store, subject)
+        .await?
+        .map(|(user, _)| user))
+}
+
+pub async fn find_user_row_fresh(
+    store: &DynamoStore,
+    subject: &str,
+) -> Result<Option<(UserRow, DynamoRow)>, String> {
+    let Some(lookup) = store.get_fresh(&subject_pk(subject), "LOOKUP").await? else {
+        return Ok(None);
+    };
+    let id = lookup
+        .payload
+        .get("user_id")
+        .and_then(Value::as_str)
+        .ok_or("subject lookup has no user_id")?;
+    let row = store
+        .get_fresh(&table_partition("users"), &DynamoStore::key_for_id(id))
+        .await?
+        .ok_or("subject lookup points to a missing user")?;
+    let user = parse_user(&row)?;
+    if user.cf_access_sub != subject {
+        return Err("subject lookup points to the wrong user".into());
+    }
+    Ok(Some((user, row)))
+}
+
 pub async fn find_user_by_email(
     store: &DynamoStore,
     email: &str,
@@ -89,6 +122,30 @@ pub async fn find_user_by_email(
     Ok(Some(user))
 }
 
+/// Uncached email lookup for sign-in flows (fresh password/2FA/token state).
+pub async fn find_user_by_email_fresh(
+    store: &DynamoStore,
+    email: &str,
+) -> Result<Option<UserRow>, String> {
+    let Some(lookup) = store.get_fresh(&email_pk(email), "LOOKUP").await? else {
+        return Ok(None);
+    };
+    let id = lookup
+        .payload
+        .get("user_id")
+        .and_then(Value::as_str)
+        .ok_or("email lookup has no user_id")?;
+    let row = store
+        .get_fresh(&table_partition("users"), &DynamoStore::key_for_id(id))
+        .await?
+        .ok_or("email lookup points to a missing user")?;
+    let user = parse_user(&row)?;
+    if user.email.to_lowercase() != email.to_lowercase() {
+        return Err("email lookup points to the wrong user".into());
+    }
+    Ok(Some(user))
+}
+
 pub async fn upsert_user(
     store: &DynamoStore,
     subject: &str,
@@ -99,7 +156,7 @@ pub async fn upsert_user(
         return Err("invalid account identity".into());
     }
     for _ in 0..4 {
-        if let Some((user, row)) = find_user(store, subject).await? {
+        if let Some((user, row)) = find_user_row_fresh(store, subject).await? {
             let mut updated = row.payload.clone();
             updated["email"] = Value::String(email.to_owned());
             if let Some(name) = name.filter(|value| !value.is_empty()) {
@@ -122,7 +179,7 @@ pub async fn upsert_user(
                 continue;
             }
             let old_lookup = store
-                .get(&email_pk(&user.email), "LOOKUP")
+                .get_fresh(&email_pk(&user.email), "LOOKUP")
                 .await?
                 .ok_or("old email lookup is missing")?;
             if old_lookup.payload.get("user_id").and_then(Value::as_str) != Some(&user.id) {
@@ -150,6 +207,7 @@ pub async fn upsert_user(
             // Google proved ownership of the email; email: accounts start
             // unverified and flip after clicking the verification link.
             "email_verified": subject.starts_with("google:"),
+            "token_version": 0,
             "created_at": now,
             "updated_at": now,
         });
@@ -228,7 +286,7 @@ pub async fn set_user_fields(
     for _ in 0..4 {
         let pk = table_partition("users");
         let Some(row) = store
-            .get(&pk, &DynamoStore::key_for_id(internal_id))
+            .get_fresh(&pk, &DynamoStore::key_for_id(internal_id))
             .await?
         else {
             return Err("user not found".into());
@@ -261,6 +319,37 @@ pub async fn set_password_hash(
     )
     .await?;
     Ok(())
+}
+
+/// Increment the account's token version, invalidating every previously
+/// issued API JWT for this user. Returns the new version.
+pub async fn bump_token_version(store: &DynamoStore, internal_id: &str) -> Result<i64, String> {
+    for _ in 0..4 {
+        let pk = table_partition("users");
+        let Some(row) = store
+            .get_fresh(&pk, &DynamoStore::key_for_id(internal_id))
+            .await?
+        else {
+            return Err("user not found".into());
+        };
+        let current = row
+            .payload
+            .get("token_version")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let next = current + 1;
+        let mut payload = row.payload.clone();
+        payload["token_version"] = json!(next);
+        payload["updated_at"] = Value::String(now_text());
+        if store
+            .put(&pk, &row.key, &payload, Some(&row.raw_payload))
+            .await
+            .is_ok()
+        {
+            return Ok(next);
+        }
+    }
+    Err("user update failed".into())
 }
 
 pub async fn update_profile(

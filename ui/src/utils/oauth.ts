@@ -1,6 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
-import { getSession, createSession, deleteSession, deleteRememberToken, extractSessionId, resolveSessionFromToken, putPendingSecondFactor, getPendingSecondFactor, deletePendingSecondFactor } from "@/utils/session";
+import {
+  getSession,
+  createSession,
+  deleteSession,
+  extractSessionId,
+  resolveSessionFromToken,
+  putPendingSecondFactor,
+  getPendingSecondFactor,
+  deletePendingSecondFactor,
+  getPendingSecondFactorChallenge,
+  putPendingSecondFactorChallenge,
+  deletePendingSecondFactorChallenge,
+  putOAuthState,
+  consumeOAuthState,
+  revokeUserSessions,
+} from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { useState, useEffect } from "react";
 
@@ -21,8 +36,13 @@ interface ProviderConfig {
   tokenUrl: string;
   subPrefix: string;
   emailFallback: string;
-  exchangeToken: (code: string, redirectUri: string, clientId: string, clientSecret: string) => Promise<{ accessToken: string; user: ProviderUser }>;
-  fetchUser: (accessToken: string) => Promise<ProviderUser>;
+  exchangeToken: (
+    code: string,
+    redirectUri: string,
+    clientId: string,
+    clientSecret: string,
+    codeVerifier: string,
+  ) => Promise<{ accessToken: string; user: ProviderUser }>;
 }
 
 const SESSION_COOKIE = "fitmentor_session";
@@ -41,22 +61,49 @@ function getAppUrl(): string {
   return getEnv("APP_URL") || "https://app.fitmentor.gt.tc";
 }
 
-function base64UrlDecode(str: string): string {
-  let base64 = str.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4) base64 += "=";
-  const bin = atob(base64);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+function base64UrlEncodeBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function decodeJwtPayload(token: string): Record<string, unknown> {
-  const parts = token.split(".");
-  if (parts.length < 2) return {};
-  try {
-    return JSON.parse(base64UrlDecode(parts[1])) as Record<string, unknown>;
-  } catch {
-    return {};
+async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64UrlEncodeBytes(new Uint8Array(digest));
+}
+
+async function verifyGoogleIdToken(
+  idToken: string,
+  clientId: string,
+): Promise<ProviderUser & { email: string; emailVerified: boolean }> {
+  const tokeninfoUrl =
+    getEnv("GOOGLE_TOKENINFO_URL") || "https://oauth2.googleapis.com/tokeninfo";
+  const res = await fetch(`${tokeninfoUrl}?id_token=${encodeURIComponent(idToken)}`, {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error("id_token_invalid");
+  const claims = (await res.json()) as Record<string, unknown>;
+  const issuer = String(claims.iss ?? "");
+  if (issuer !== "accounts.google.com" && issuer !== "https://accounts.google.com") {
+    throw new Error("id_token_invalid");
   }
+  const audiences = Array.isArray(claims.aud)
+    ? claims.aud.map(String)
+    : [String(claims.aud ?? "")];
+  if (!audiences.includes(clientId)) throw new Error("id_token_invalid");
+  const exp = Number(claims.exp ?? 0);
+  if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) throw new Error("id_token_invalid");
+  const emailVerified =
+    claims.email_verified === true || String(claims.email_verified ?? "").toLowerCase() === "true";
+  const sub = String(claims.sub ?? "");
+  const email = String(claims.email ?? "").trim();
+  if (!emailVerified || !sub || !email) throw new Error("id_token_invalid");
+  return {
+    id: sub,
+    name: String(claims.name || claims.given_name || ""),
+    email,
+    emailVerified: true,
+  };
 }
 
 const providers: Record<Provider, ProviderConfig> = {
@@ -69,7 +116,8 @@ const providers: Record<Provider, ProviderConfig> = {
     tokenUrl: "https://oauth2.googleapis.com/token",
     subPrefix: "google",
     emailFallback: "google",
-    exchangeToken: async (code, redirectUri, clientId, clientSecret) => {
+    exchangeToken: async (code, redirectUri, clientId, clientSecret, codeVerifier) => {
+      if (!clientId || !clientSecret) throw new Error("google_not_configured");
       const res = await fetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -79,47 +127,54 @@ const providers: Record<Provider, ProviderConfig> = {
           grant_type: "authorization_code",
           code,
           redirect_uri: redirectUri,
+          code_verifier: codeVerifier,
         }),
+        signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) throw new Error(`token_exchange_failed:${res.status}:${await res.text()}`);
+      if (!res.ok) throw new Error("token_exchange_failed");
       const data = (await res.json()) as { access_token?: string; id_token?: string };
       if (!data.id_token) throw new Error("id_token_missing");
-      const claims = decodeJwtPayload(data.id_token);
+      const user = await verifyGoogleIdToken(data.id_token, clientId);
       return {
         accessToken: data.access_token || "",
-        user: {
-          id: String(claims.sub || ""),
-          name: String(claims.name || claims.given_name || ""),
-          email: claims.email ? String(claims.email) : undefined,
-        },
+        user,
       } as { accessToken: string; user: ProviderUser };
-    },
-    fetchUser: async () => {
-      return { id: "", name: "" };
     },
   },
 };
 
-function buildAuthUrl(provider: Provider, mode?: string): string {
+async function buildAuthUrl(provider: Provider, mode?: string): Promise<string> {
   const cfg = providers[provider];
   const clientId = getEnv(cfg.clientIdEnv);
+  if (!clientId) throw new Error("google_not_configured");
   const appUrl = getAppUrl();
   const redirectUri = `${appUrl.replace(/\/+$/, "")}${cfg.callbackPath}`;
+  const modeValue = mode === "signup" ? "signup" : "signin";
+  const random = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "")}`;
+  const state = `${modeValue}.${random}`;
+  const codeVerifier = base64UrlEncodeBytes(crypto.getRandomValues(new Uint8Array(32)));
+  const stateSaved = await putOAuthState(state, {
+    provider,
+    mode: modeValue,
+    codeVerifier,
+  });
+  if (!stateSaved) throw new Error("oauth_state_unavailable");
+
   const url = new URL(cfg.authUrl);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", cfg.scope);
+  url.searchParams.set("state", state);
   if (provider === "google") {
+    url.searchParams.set("code_challenge", await pkceChallenge(codeVerifier));
+    url.searchParams.set("code_challenge_method", "S256");
     url.searchParams.set("prompt", "select_account");
-  }
-  if (mode) {
-    url.searchParams.set("state", mode);
   }
   return url.toString();
 }
 
-const codec = (d: { code: string; state?: string }) => d;
+const codec = (d: { code: string; state: string }) => d;
 
 function getClientIp(): string {
   try {
@@ -187,7 +242,15 @@ async function syncUser(sub: string, email: string, name: string): Promise<boole
   }
 }
 
-async function exchangeProviderCode(provider: Provider, code: string, state?: string) {
+async function exchangeProviderCode(provider: Provider, code: string, state: string) {
+  const saved = state ? await consumeOAuthState(state) : null;
+  if (!saved || saved.provider !== provider) {
+    return { ok: false, error: "oauth_state_invalid" } as const;
+  }
+  const mode = saved.mode === "signup" ? "signup" : "signin";
+  const codeVerifier = typeof saved.codeVerifier === "string" ? saved.codeVerifier : "";
+  if (!codeVerifier) return { ok: false, error: "oauth_state_invalid" } as const;
+
   const cfg = providers[provider];
   const clientId = getEnv(cfg.clientIdEnv);
   const clientSecret = getEnv(cfg.clientSecretEnv);
@@ -196,11 +259,13 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
 
   let exchange: { accessToken: string; user: ProviderUser };
   try {
-    exchange = await cfg.exchangeToken(code, redirectUri, clientId, clientSecret);
-    const user = await cfg.fetchUser(exchange.accessToken);
-    if (user.id && !exchange.user.id) exchange.user = user;
-    if (user.email && !exchange.user.email) exchange.user.email = user.email;
-    if (user.name && !exchange.user.name) exchange.user.name = user.name;
+    exchange = await cfg.exchangeToken(
+      code,
+      redirectUri,
+      clientId,
+      clientSecret,
+      codeVerifier,
+    );
   } catch (e: any) {
     return { ok: false, error: e?.message || "token_exchange_failed" } as const;
   }
@@ -213,7 +278,6 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
   const name = user.name || email;
 
   const userExists = await checkUserExists(sub);
-  const mode = state === "signup" ? "signup" : "signin";
   if (userExists === null) return { ok: false, error: "account_lookup_unavailable" } as const;
 
   if (userExists && mode === "signup") {
@@ -229,28 +293,30 @@ async function exchangeProviderCode(provider: Provider, code: string, state?: st
 
   // Enrolled second factor (TOTP) also gates Google sign-in: hold the
   // identity as a short-lived pending record until the code is verified.
-  try {
-    const sf = await apiJson("/v1/auth/second-factor/status", { body: { sub } });
-    if (sf.data?.required) {
-      const pendingId = await putPendingSecondFactor({
-        sub,
-        email,
-        name,
-        provider,
-        userExists: userExists ?? false,
-      });
-      if (pendingId) {
-        return {
-          ok: true,
-          secondFactor: true,
-          pendingId,
-          user: { sub, email, name, provider },
-          userExists,
-        } as const;
-      }
+  // Fail closed if the status lookup itself fails — never fall through to a
+  // full session for a 2FA-protected account.
+  const sf = await apiJson("/v1/auth/second-factor/status", { body: { sub } });
+  if (!sf.ok || typeof sf.data?.required !== "boolean") {
+    return { ok: false, error: "second_factor_unavailable" } as const;
+  }
+  if (sf.data.required) {
+    const pendingId = await putPendingSecondFactor({
+      sub,
+      email,
+      name,
+      provider,
+      userExists: userExists ?? false,
+    });
+    if (!pendingId) {
+      return { ok: false, error: "second_factor_unavailable" } as const;
     }
-  } catch {
-    // fall through to normal session on lookup failure
+    return {
+      ok: true,
+      secondFactor: true,
+      pendingId,
+      user: { sub, email, name, provider },
+      userExists,
+    } as const;
   }
 
   const ip = getClientIp();
@@ -284,6 +350,7 @@ export type EmailUser = { sub: string; email: string; name: string; emailVerifie
 export type EmailAuthResult =
   | { ok: true; user: EmailUser }
   | { ok: true; requiresTotp: true; challenge: string }
+  | { ok: true; requiresEmailVerification: true }
   | { ok: false; error: string };
 
 async function apiJson(
@@ -331,10 +398,19 @@ async function startEmailSession(user: EmailUser, provider = "email"): Promise<b
   return true;
 }
 
-async function emailLoginOrSignup(path: string, payload: unknown): Promise<EmailAuthResult> {
+async function emailLoginOrSignup(
+  path: string,
+  payload: unknown,
+  isSignup = false,
+): Promise<EmailAuthResult> {
   const res = await apiJson(path, { body: payload });
   if (res.data?.requiresTotp && res.data?.challenge) {
     return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+  }
+  if (isSignup && res.ok && res.data?.requiresEmailVerification === true) {
+    // Signup never starts a session: the account unlocks after the emailed
+    // verification link is consumed.
+    return { ok: true, requiresEmailVerification: true };
   }
   const user = res.data?.user;
   if (!res.ok || !user?.sub || !user?.email) {
@@ -371,11 +447,15 @@ export const signInWithEmail = createServerFn({ method: "POST" })
 export const signUpWithEmail = createServerFn({ method: "POST" })
   .validator(signUpCodec)
   .handler(async (ctx) =>
-    emailLoginOrSignup("/v1/auth/email/signup", {
-      email: String(ctx.data.email ?? ""),
-      password: String(ctx.data.password ?? ""),
-      name: String(ctx.data.name ?? ""),
-    }),
+    emailLoginOrSignup(
+      "/v1/auth/email/signup",
+      {
+        email: String(ctx.data.email ?? ""),
+        password: String(ctx.data.password ?? ""),
+        name: String(ctx.data.name ?? ""),
+      },
+      true,
+    ),
   );
 
 export const verifyEmailToken = createServerFn({ method: "POST" })
@@ -424,6 +504,8 @@ export const resetEmailPassword = createServerFn({ method: "POST" })
     if (!res.ok) {
       return { ok: false as const, error: apiErrorMessage(res.data, "This reset link is invalid or expired.") };
     }
+    // Password reset invalidates every existing web session for the account.
+    if (res.data?.sub) await revokeUserSessions(String(res.data.sub));
     return { ok: true as const };
   });
 
@@ -432,6 +514,8 @@ export const setUserPassword = createServerFn({ method: "POST" })
   .handler(async (ctx) => {
     const session = await currentSession();
     if (!session) return { ok: false as const, error: "You need to sign in first." };
+    const rawCookie = getCookie(SESSION_COOKIE);
+    const currentSid = rawCookie ? await extractSessionId(rawCookie) : null;
     const res = await apiJson("/v1/user/password", {
       method: "PUT",
       user: { sub: session.sub, email: session.email },
@@ -443,6 +527,8 @@ export const setUserPassword = createServerFn({ method: "POST" })
     if (!res.ok) {
       return { ok: false as const, error: apiErrorMessage(res.data, "Could not save the password.") };
     }
+    // Keep this browser signed in; every other web session is revoked.
+    await revokeUserSessions(session.sub, currentSid ?? undefined);
     return { ok: true as const };
   });
 
@@ -615,6 +701,9 @@ export const finishPasskeyLogin = createServerFn({ method: "POST" })
         challenge: ctx.data.challenge ? String(ctx.data.challenge) : undefined,
       },
     });
+    if (res.data?.requiresTotp && res.data?.challenge) {
+      return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
+    }
     const user = res.data?.user;
     if (!res.ok || !user?.sub || !user?.email) {
       return { ok: false, error: apiErrorMessage(res.data, "Passkey could not be verified") };
@@ -634,15 +723,21 @@ export const finishPasskeyLogin = createServerFn({ method: "POST" })
 export const getSecondFactorContext = createServerFn({ method: "POST" })
   .validator((d: { pendingId: string }) => d)
   .handler(async (ctx) => {
-    const pending = await getPendingSecondFactor(String(ctx.data.pendingId ?? ""));
+    const pendingId = String(ctx.data.pendingId ?? "");
+    const pending = await getPendingSecondFactor(pendingId);
     if (!pending) return null;
-    const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
+    let challenge = await getPendingSecondFactorChallenge(pendingId);
+    if (!challenge) {
+      const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
+      if (!ch.ok || !ch.data?.required || !ch.data?.challenge) return null;
+      challenge = String(ch.data.challenge);
+      await putPendingSecondFactorChallenge(pendingId, challenge);
+    }
     return {
       email: String(pending.email ?? ""),
       name: String(pending.name ?? ""),
       userExists: Boolean(pending.userExists),
-      challenge:
-        ch.data?.required && ch.data?.challenge ? String(ch.data.challenge) : null,
+      challenge,
     };
   });
 
@@ -656,23 +751,34 @@ export const verifySecondFactorCode = createServerFn({ method: "POST" })
     if (!pending) {
       return { ok: false as const, error: "Session expired — sign in again" };
     }
-    const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
-    const challenge = ch.data?.challenge;
+    let challenge = await getPendingSecondFactorChallenge(pendingId);
     if (!challenge) {
-      return { ok: false as const, error: "Second factor no longer required" };
+      const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
+      if (!ch.ok || !ch.data?.required || !ch.data?.challenge) {
+        return { ok: false as const, error: "Session expired — sign in again" };
+      }
+      challenge = String(ch.data.challenge);
+      await putPendingSecondFactorChallenge(pendingId, challenge);
     }
     const res = await apiJson("/v1/auth/email/verify-totp", {
       body: {
         code: ctx.data.code ? String(ctx.data.code) : undefined,
         recoveryCode: ctx.data.recoveryCode ? String(ctx.data.recoveryCode) : undefined,
-        challenge: String(challenge),
+        challenge,
       },
     });
     const user = res.data?.user;
     if (!res.ok || !user?.sub || !user?.email) {
-      return { ok: false as const, error: apiErrorMessage(res.data, "Invalid code") };
+      const message = apiErrorMessage(res.data, "Invalid code");
+      if (message.startsWith("Session expired")) {
+        // The challenge expired or hit its attempt cap — next attempt mints a
+        // fresh challenge (still capped by the API's hourly account limit).
+        await deletePendingSecondFactorChallenge(pendingId);
+      }
+      return { ok: false as const, error: message };
     }
     await deletePendingSecondFactor(pendingId);
+    await deletePendingSecondFactorChallenge(pendingId);
     const emailUser: EmailUser = {
       sub: String(user.sub),
       email: String(user.email),
@@ -779,16 +885,46 @@ export const exchangeGoogleCode = createServerFn({ method: "POST" })
   .validator(codec)
   .handler(async (ctx) => exchangeProviderCode("google", ctx.data.code, ctx.data.state));
 
+
 export function logout() {
   try {
     localStorage.removeItem("fitmentor.habits.v1");
   } catch {
     // ignore
   }
-  window.location.href = "/";
+  // Revoke the server-side session (and API token version) before leaving.
+  void clearSession()
+    .catch(() => undefined)
+    .finally(() => {
+      window.location.href = "/";
+    });
 }
 
 export const clearSession = createServerFn({ method: "POST" }).handler(async () => {
+  const raw = getCookie(SESSION_COOKIE);
+  let sub = "";
+  if (raw) {
+    const sid = await extractSessionId(raw);
+    if (sid) {
+      const session = await getSession(sid);
+      if (session?.sub) sub = session.sub;
+      await deleteSession(sid);
+    }
+  }
+  if (sub) {
+    // Revoke other web sessions and bump the account's API token version so
+    // native tokens are invalidated too.
+    await revokeUserSessions(sub);
+    try {
+      await apiJson("/v1/auth/logout", {
+        method: "POST",
+        user: { sub, email: "" },
+        body: {},
+      });
+    } catch {
+      // Best effort — local session is cleared regardless.
+    }
+  }
   clearSessionCookie();
   return { ok: true } as const;
 });
@@ -798,8 +934,7 @@ export const forgetDevice = createServerFn({ method: "POST" }).handler(async () 
   if (raw) {
     const sid = await extractSessionId(raw);
     if (sid) {
-      const session = await getSession(sid);
-      if (session?.rememberToken) await deleteRememberToken(session.rememberToken);
+      // deleteSession also removes the remember token and the subject index.
       await deleteSession(sid);
     }
   }

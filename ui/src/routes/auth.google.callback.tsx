@@ -16,7 +16,7 @@ function GoogleCallback() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const state = params.get("state") || "";
-    const modeDest: Dest = state === "signup" ? "/signup" : "/signin";
+    const modeDest: Dest = state.startsWith("signup.") ? "/signup" : "/signin";
 
     // No full-page error screens: toast (top-right) + SPA redirect back to
     // the auth page the user started from.
@@ -38,6 +38,10 @@ function GoogleCallback() {
     const code = params.get("code");
     if (!code) {
       fail("No authorization code received from Google", modeDest);
+      return;
+    }
+    if (!state) {
+      fail("This sign-in link expired. Please try again", modeDest);
       return;
     }
     exchangeGoogleCode({ data: { code, state } })
@@ -81,6 +85,10 @@ function GoogleCallback() {
           fail("Couldn’t check your account right now. Please try again", modeDest);
         } else if (result.error === "account_creation_unavailable") {
           fail("Couldn’t create your account right now. Please try again", "/signup");
+        } else if (result.error === "second_factor_unavailable") {
+          fail("Couldn’t verify two-factor authentication right now. Please try again", modeDest);
+        } else if (result.error === "oauth_state_invalid") {
+          fail("This sign-in link expired. Please try again", modeDest);
         } else {
           fail("Couldn’t complete Google sign-in. Please try again", modeDest);
         }

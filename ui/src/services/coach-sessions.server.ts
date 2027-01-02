@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
-import { getSession as getKvSession, extractSessionId } from "@/utils/session";
+import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 
 const SESSION_COOKIE = "fitmentor_session";
@@ -8,8 +8,7 @@ const API_URL = () => getEnv("API_URL");
 
 async function headers(): Promise<Record<string, string>> {
   const raw = getCookie(SESSION_COOKIE);
-  const sid = raw ? await extractSessionId(raw) : null;
-  const session = sid ? await getKvSession(sid) : null;
+  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
   if (!session?.sub) throw new Error("Not authenticated");
   return {
     "Content-Type": "application/json",

@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 import type { Profile, DailyLog } from "@fitmentor/shared";
-import { resolveSessionFromToken } from "@/utils/session";
+import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { emptyMilestones, type MilestoneAward, type MilestonesResponse } from "@/utils/milestones";
 
@@ -10,7 +10,7 @@ const SESSION_COOKIE = "fitmentor_session";
 async function resolveSession() {
   const raw = getCookie(SESSION_COOKIE);
   if (!raw) return null;
-  return resolveSessionFromToken(raw);
+  return resolveSessionFromToken(raw, getRequestClientIp());
 }
 
 export const fetchProfile = createServerFn({ method: "GET" }).handler(async () => {

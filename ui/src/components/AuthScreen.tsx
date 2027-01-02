@@ -19,6 +19,7 @@ import {
 import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyAdminUnlock } from "@/services/api-proxy";
+import { isNative } from "@/utils/platform";
 import { SectionLabel, Wordmark } from "@/components/editorial";
 import authImg from "@/assets/photos/auth-gym.jpg";
 
@@ -64,6 +65,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [totpUseRecovery, setTotpUseRecovery] = useState(false);
   const [canPasskey, setCanPasskey] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
+  const [signupPending, setSignupPending] = useState(false);
   const isSignup = mode === "signup";
 
   useEffect(() => {
@@ -166,6 +168,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       const result: any = await finishPasskeyLogin({
         data: { pendingId: begin.pendingId, credential, challenge },
       });
+      if (result?.ok && "requiresTotp" in result && result.requiresTotp) {
+        setTotpChallenge(result.challenge);
+        setTotpCode("");
+        setEmailBusy(false);
+        return;
+      }
       if (result?.ok && "user" in result) {
         window.location.href = postAuthDestination();
         return;
@@ -183,9 +191,24 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     // Admin shortcut: a bare username (no @) at sign-in goes to admin unlock.
     const identifier = email.trim();
     if (!isSignup && identifier && !identifier.includes("@")) {
+      if (isNative()) {
+        setEmailError(
+          "Admin unlock on mobile needs an owner account already signed in. Sign in with the owner email first, then open /admin.",
+        );
+        return;
+      }
       setEmailBusy(true);
       try {
         const r: any = await adminUnlock({ data: { username: identifier, password } });
+        if (r?.ok && r.requiresTotp && r.challenge) {
+          try {
+            localStorage.setItem("fitmentor.adminChallenge", String(r.challenge));
+          } catch {
+            // storage unavailable — admin page will show the password step again
+          }
+          window.location.href = "/admin";
+          return;
+        }
         if (!r?.ok) {
           setEmailError(r?.error ?? "Invalid username or password");
         } else {
@@ -215,7 +238,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       const result = isSignup
         ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim() } })
         : await signInWithEmail({ data: { email: email.trim(), password } });
-      if (result.ok && "requiresTotp" in result && result.requiresTotp) {
+      if (result.ok && "requiresEmailVerification" in result) {
+        setSignupPending(true);
+        setEmailBusy(false);
+      } else if (result.ok && "requiresTotp" in result && result.requiresTotp) {
         setTotpChallenge(result.challenge);
         setEmailBusy(false);
       } else if (result.ok) {
@@ -393,6 +419,26 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   </button>
                 </p>
               </form>
+            ) : signupPending ? (
+              <div className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">
+                Check your inbox — we sent a verification link to{" "}
+                <span className="font-medium">{email.trim()}</span>. Tap it to activate your
+                account, then sign in.
+                <p className="mt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupPending(false);
+                      setEmail("");
+                      setPassword("");
+                      setEmailError("");
+                    }}
+                    className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    Use a different email
+                  </button>
+                </p>
+              </div>
             ) : forgotOpen ? (
               forgotSent ? (
                 <p className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">

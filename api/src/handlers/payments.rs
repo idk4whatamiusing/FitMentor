@@ -44,7 +44,7 @@ fn tier_for(config: &Config, product_id: &str, price_id: &str) -> &'static str {
 
 /// POST /v1/subscriptions/checkout
 pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
 
@@ -143,7 +143,7 @@ struct SubscriptionRow {
 
 /// GET /v1/user/subscription
 pub async fn get_subscription(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let user_id = dynamo_user::find_user(store, &auth_user.user_id)
         .await

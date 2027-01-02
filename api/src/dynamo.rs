@@ -157,6 +157,23 @@ impl DynamoStore {
         Ok(row)
     }
 
+    /// Read straight from DynamoDB, bypassing the per-instance read cache.
+    /// Used for security-sensitive checks like token revocation so a revoked
+    /// token cannot keep working for the cache TTL on another warm instance.
+    pub async fn get_fresh(&self, pk: &str, sk: &str) -> Result<Option<DynamoRow>, String> {
+        let result = self
+            .client
+            .get_item()
+            .table_name(&self.table)
+            .key("pk", AttributeValue::S(pk.to_owned()))
+            .key("sk", AttributeValue::S(sk.to_owned()))
+            .consistent_read(true)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        result.item().map(parse_row).transpose()
+    }
+
     pub async fn transact(&self, actions: Vec<TransactWriteItem>) -> Result<(), String> {
         self.cache.invalidate();
         self.client

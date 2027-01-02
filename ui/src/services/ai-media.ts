@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
-import { resolveSessionFromToken } from "@/utils/session";
+import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
 import { convertAudioBlobToWav } from "@/utils/audio-wav";
 
@@ -29,7 +29,7 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 async function callAi<T>(path: string, body: unknown, timeoutMs: number, method = "POST"): Promise<Result<T>> {
   const raw = getCookie("fitmentor_session");
-  const session = raw ? await resolveSessionFromToken(raw) : null;
+  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
   const secret = getEnv("API_SHARED_SECRET");
   if (!session || !secret) return { ok: false, error: "Sign in to use AI uploads." };
   try {

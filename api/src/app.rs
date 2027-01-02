@@ -28,6 +28,15 @@ impl AppState {
         if config.dynamodb_table.is_empty() {
             return Err("DYNAMODB_TABLE is not set".into());
         }
+        if config.api_shared_secret.is_empty() {
+            return Err("API_SHARED_SECRET is not set".into());
+        }
+        if config.jwt_secret.is_empty() {
+            return Err("JWT_SECRET is not set".into());
+        }
+        if config.jwt_secret.len() < 32 {
+            return Err("JWT_SECRET must be at least 32 characters".into());
+        }
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()
@@ -57,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/google/callback", get(auth_api::google_callback))
         .route("/v1/auth/google/poll", post(auth_api::google_poll))
         .route("/v1/auth/me", get(auth_api::me))
+        .route("/v1/auth/logout", post(auth_api::logout))
         // email + password auth
         .route("/v1/auth/email/signup", post(auth_api::email_signup))
         .route("/v1/auth/email/login", post(auth_api::email_login))
@@ -146,8 +156,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/coach/context", post(coach::context))
         .route("/v1/coach/chat", post(coach::chat))
         .route("/v1/coach/quota", get(quota::peek))
-        // admin (overview: any signed-in user, aggregates only;
-        // users/cleanup: owner allowlist only)
+        // admin (all data endpoints: owner allowlist or unlocked admin token)
         .route("/v1/admin/unlock", post(admin::admin_unlock))
         .route("/v1/admin/unlock/verify", post(admin::admin_unlock_verify))
         .route("/v1/admin/unlock/status", post(admin::admin_unlock_status))

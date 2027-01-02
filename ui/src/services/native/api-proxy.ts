@@ -246,6 +246,21 @@ export async function proxyMealPlan(): Promise<unknown> {
   return body ?? { error: "meal plan not found" };
 }
 
+function adminErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : "";
+  const start = raw.indexOf("{");
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(start));
+      const message = parsed?.error?.message;
+      if (typeof message === "string" && message) return message;
+    } catch {
+      // fall through
+    }
+  }
+  return fallback;
+}
+
 export async function proxyAdminUnlock(opts: {
   data: { username: string; password: string };
 }): Promise<
@@ -257,6 +272,7 @@ export async function proxyAdminUnlock(opts: {
     const body: any = await request("/v1/admin/unlock", {
       method: "POST",
       body: JSON.stringify(opts.data),
+      keepSessionOn401: true,
     });
     if (body?.token) {
       try {
@@ -271,7 +287,7 @@ export async function proxyAdminUnlock(opts: {
     }
     return { ok: false, error: "Unexpected response from server" };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Could not unlock admin" };
+    return { ok: false, error: adminErrorMessage(e, "Could not unlock admin") };
   }
 }
 
@@ -282,6 +298,7 @@ export async function proxyAdminUnlockVerify(opts: {
     const body: any = await request("/v1/admin/unlock/verify", {
       method: "POST",
       body: JSON.stringify(opts.data),
+      keepSessionOn401: true,
     });
     if (body?.token) {
       try {
@@ -293,7 +310,7 @@ export async function proxyAdminUnlockVerify(opts: {
     }
     return { ok: false, error: "Invalid code" };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "Invalid code" };
+    return { ok: false, error: adminErrorMessage(e, "Invalid code") };
   }
 }
 
@@ -302,6 +319,7 @@ export async function proxyAdminUnlockStatus(): Promise<{ valid: boolean }> {
     const body: any = await request("/v1/admin/unlock/status", {
       method: "POST",
       body: JSON.stringify({}),
+      keepSessionOn401: true,
     });
     return { valid: Boolean(body?.valid) };
   } catch {

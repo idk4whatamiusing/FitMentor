@@ -31,7 +31,7 @@ fn today() -> String {
 }
 
 pub async fn get_today(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let uid = dynamo_uid(store, &auth_user.user_id).await?;
     let row = dynamo_logs::find(store, &uid, &today())
@@ -47,7 +47,7 @@ pub async fn upsert_today(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let store = &state.dynamo;
@@ -73,7 +73,7 @@ pub async fn sync(
     headers: HeaderMap,
     Json(body): Json<SyncRequest>,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let uid = dynamo_uid(store, &auth_user.user_id).await?;
     let mut inserted = 0_i64;
@@ -110,7 +110,7 @@ pub async fn range(
     headers: HeaderMap,
     Query(query): Query<RangeQuery>,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let (from, to) = match (query.from, query.to) {
         (Some(from), Some(to)) if !from.is_empty() && !to.is_empty() => (from, to),
         _ => return Err(ApiError::BadRequest("missing from/to".into())),
@@ -126,7 +126,7 @@ pub async fn range(
 }
 
 pub async fn streak(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let uid = dynamo_uid(store, &auth_user.user_id).await?;
     let stats = crate::milestones::stats_dynamo(store, &uid)

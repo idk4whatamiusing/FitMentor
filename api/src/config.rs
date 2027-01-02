@@ -113,10 +113,11 @@ impl Config {
             google_client_secret: env::var("GOOGLE_CLIENT_SECRET").unwrap_or_default(),
             google_web_client_id: google_web_client_id.trim().to_string(),
             google_web_client_secret: env::var("GOOGLE_WEB_CLIENT_SECRET").unwrap_or_default(),
-            google_web_redirect_uri: env::var("GOOGLE_WEB_REDIRECT_URI").unwrap_or_else(|_| {
-                "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws/v1/auth/google/callback"
-                    .to_string()
-            }),
+            google_web_redirect_uri: env::var("GOOGLE_WEB_REDIRECT_URI")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_default(),
             google_tokeninfo_url: env::var("GOOGLE_TOKENINFO_URL")
                 .unwrap_or_else(|_| "https://oauth2.googleapis.com/tokeninfo".to_string()),
             media_bucket: env::var("MEDIA_BUCKET").unwrap_or_default(),
@@ -169,6 +170,52 @@ impl Config {
                 .and_then(|value| value.trim().parse().ok())
                 .unwrap_or(10_000),
         })
+    }
+}
+
+#[cfg(test)]
+impl Config {
+    pub(crate) fn test_default() -> Self {
+        Self {
+            dynamodb_table: "test-table".to_string(),
+            api_shared_secret: "test-api-secret".to_string(),
+            ai_shared_secret: String::new(),
+            ai_worker_url: String::new(),
+            ai_vision_url: String::new(),
+            ai_asr_url: String::new(),
+            ai_main_multimodal: false,
+            polar_access_token: String::new(),
+            polar_webhook_secret: String::new(),
+            polar_premium_product_id: String::new(),
+            polar_premium_price_id: String::new(),
+            polar_pro_product_id: String::new(),
+            polar_pro_price_id: String::new(),
+            polar_unlimited_product_id: String::new(),
+            polar_unlimited_price_id: String::new(),
+            polar_api_base: "https://api.polar.sh".to_string(),
+            app_url: "https://app.fitmentor.test".to_string(),
+            jwt_secret: "0123456789abcdef0123456789abcdef".to_string(),
+            jwt_ttl_days: 30,
+            google_client_ids: vec!["test-client".to_string()],
+            google_client_secret: String::new(),
+            google_web_client_id: "test-client".to_string(),
+            google_web_client_secret: String::new(),
+            google_web_redirect_uri: "https://app.fitmentor.test/auth/google/callback".to_string(),
+            google_tokeninfo_url: "https://oauth2.googleapis.com/tokeninfo".to_string(),
+            media_bucket: String::new(),
+            media_region: "ap-south-1".to_string(),
+            admin_emails: Vec::new(),
+            admin_user_ids: Vec::new(),
+            resend_api_key: String::new(),
+            email_from: "FitMentor <noreply@fitmentor.test>".to_string(),
+            admin_username: "admin".to_string(),
+            admin_password_hash: String::new(),
+            admin_totp_secret: String::new(),
+            admin_mod_emails: Vec::new(),
+            admin_mod_user_ids: Vec::new(),
+            ai_cost_per_action_inr: 0.0,
+            global_ai_budget_month: 0,
+        }
     }
 }
 

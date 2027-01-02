@@ -3,7 +3,7 @@ import "./utils/error-capture";
 import { consumeLastCapturedError } from "./utils/error-capture";
 import { renderErrorPage } from "./utils/error-page";
 import { isPrivatePage } from "./utils/app-paths";
-import { resolveSessionFromToken } from "./utils/session";
+import { clientIpFromHeaders, resolveSessionFromToken } from "./utils/session";
 import { getEnv } from "./utils/env";
 
 type ServerEntry = {
@@ -52,7 +52,7 @@ async function coachStreamProxy(request: Request): Promise<Response> {
     // keep the raw cookie value
   }
   const session = token
-    ? await resolveSessionFromToken(token, request.headers.get("cf-connecting-ip") ?? undefined)
+    ? await resolveSessionFromToken(token, clientIpFromHeaders(request.headers))
     : null;
   if (!session) {
     return Response.json(

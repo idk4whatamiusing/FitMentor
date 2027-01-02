@@ -53,6 +53,16 @@ pub struct UserRow {
     pub recovery_code_hashes: Option<Vec<String>>,
     #[serde(default)]
     pub passkeys: Option<Vec<StoredPasskey>>,
+    /// Bumped when all previously issued JWTs for this account must stop
+    /// working (logout, password change/reset).
+    #[serde(default)]
+    pub token_version: Option<i64>,
+}
+
+impl UserRow {
+    pub fn token_version(&self) -> i64 {
+        self.token_version.unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]

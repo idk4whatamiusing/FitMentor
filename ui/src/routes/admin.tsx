@@ -36,6 +36,7 @@ import {
   proxyAdminAudit,
   proxyAdminCleanup,
   proxyAdminUnlock,
+  proxyAdminUnlockVerify,
   proxyAdminUnlockStatus,
   proxyAdminLock,
 } from "@/services/api-proxy";
@@ -70,12 +71,23 @@ function AdminPage() {
   const runCleanup = useServerFn(proxyAdminCleanup);
   const unlockStatusFn = useServerFn(proxyAdminUnlockStatus);
   const unlockFn = useServerFn(proxyAdminUnlock);
+  const unlockVerifyFn = useServerFn(proxyAdminUnlockVerify);
   const lockFn = useServerFn(proxyAdminLock);
   const [unlocked, setUnlocked] = useState<boolean | null>(null);
   const [lockUser, setLockUser] = useState("");
   const [lockPass, setLockPass] = useState("");
+  const [lockChallenge, setLockChallenge] = useState<string | null>(null);
+  const [lockCode, setLockCode] = useState("");
   const [lockError, setLockError] = useState("");
   const [lockBusy, setLockBusy] = useState(false);
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("fitmentor.adminChallenge");
+      if (stored) setLockChallenge(stored);
+    } catch {
+      // storage unavailable — TOTP step cannot be prefilled
+    }
+  }, []);
   useEffect(() => {
     let active = true;
     unlockStatusFn()
@@ -106,6 +118,16 @@ function AdminPage() {
       const r: any = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
       if (!r?.ok) {
         setLockError(r?.error ?? "Invalid username or password");
+      } else if (r.requiresTotp && r.challenge) {
+        const challenge = String(r.challenge);
+        setLockChallenge(challenge);
+        setLockCode("");
+        setLockPass("");
+        try {
+          localStorage.setItem("fitmentor.adminChallenge", challenge);
+        } catch {
+          // storage unavailable — challenge stays in memory
+        }
       } else {
         setUnlocked(true);
       }
@@ -114,6 +136,45 @@ function AdminPage() {
     } finally {
       setLockBusy(false);
     }
+  };
+
+  const submitUnlockVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lockChallenge) return;
+    setLockError("");
+    setLockBusy(true);
+    try {
+      const r: any = await unlockVerifyFn({
+        data: { code: lockCode.trim(), challenge: lockChallenge },
+      });
+      if (r?.ok) {
+        try {
+          localStorage.removeItem("fitmentor.adminChallenge");
+        } catch {
+          // ignore
+        }
+        setLockChallenge(null);
+        setLockCode("");
+        setUnlocked(true);
+      } else {
+        setLockError(r?.error ?? "Invalid code");
+      }
+    } catch {
+      setLockError("Could not verify the code");
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const cancelTotpUnlock = () => {
+    try {
+      localStorage.removeItem("fitmentor.adminChallenge");
+    } catch {
+      // ignore
+    }
+    setLockChallenge(null);
+    setLockCode("");
+    setLockError("");
   };
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -417,53 +478,103 @@ function AdminPage() {
     return (
       <MobileShell wide bare>
         <div className="flex min-h-[70vh] items-center justify-center px-5">
-          <form
-            onSubmit={submitUnlock}
-            className="w-full max-w-sm rounded-[2rem] border border-border bg-card p-6 sm:p-8"
-          >
-            <span className="inline-flex rounded-full bg-orange/15 p-3">
-              <Lock className="h-5 w-5 text-orange" aria-hidden />
-            </span>
-            <h1 className="mt-4 text-xl font-semibold tracking-tight">Admin locked</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Enter the admin username and password to continue.
-            </p>
+          {lockChallenge ? (
+            <form
+              onSubmit={submitUnlockVerify}
+              className="w-full max-w-sm rounded-[2rem] border border-border bg-card p-6 sm:p-8"
+            >
+              <span className="inline-flex rounded-full bg-orange/15 p-3">
+                <Shield className="h-5 w-5 text-orange" aria-hidden />
+              </span>
+              <h1 className="mt-4 text-xl font-semibold tracking-tight">Two-factor check</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Enter the 6-digit code from your authenticator app to unlock admin.
+              </p>
               <div className="mt-6 space-y-3">
                 <label className="block">
-                  <span className="label-micro text-muted-foreground">Username</span>
+                  <span className="label-micro text-muted-foreground">Authenticator code</span>
                   <input
-                    value={lockUser}
-                    onChange={(e) => setLockUser(e.target.value)}
-                    autoComplete="username"
+                    value={lockCode}
+                    onChange={(e) => setLockCode(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     autoFocus
-                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
-                  />
-                </label>
-                <label className="block">
-                  <span className="label-micro text-muted-foreground">Password</span>
-                  <input
-                    type="password"
-                    value={lockPass}
-                    onChange={(e) => setLockPass(e.target.value)}
-                    autoComplete="current-password"
-                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                    maxLength={6}
+                    placeholder="123456"
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-center text-sm tracking-[0.2em] outline-none focus:border-orange"
                   />
                 </label>
               </div>
-            {lockError ? (
-              <p role="alert" className="mt-3 text-sm text-destructive">
-                {lockError}
-              </p>
-            ) : null}
-            <button
-              type="submit"
-              disabled={lockBusy}
-              className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+              {lockError ? (
+                <p role="alert" className="mt-3 text-sm text-destructive">
+                  {lockError}
+                </p>
+              ) : null}
+              <button
+                type="submit"
+                disabled={lockBusy || lockCode.trim().length < 6}
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+              >
+                {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
+                Verify code
+              </button>
+              <button
+                type="button"
+                onClick={cancelTotpUnlock}
+                className="mt-3 w-full text-center text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                Start over
+              </button>
+            </form>
+          ) : (
+            <form
+              onSubmit={submitUnlock}
+              className="w-full max-w-sm rounded-[2rem] border border-border bg-card p-6 sm:p-8"
             >
-              {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
-              Unlock admin
-            </button>
-          </form>
+              <span className="inline-flex rounded-full bg-orange/15 p-3">
+                <Lock className="h-5 w-5 text-orange" aria-hidden />
+              </span>
+              <h1 className="mt-4 text-xl font-semibold tracking-tight">Admin locked</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Enter the admin username and password to continue.
+              </p>
+                <div className="mt-6 space-y-3">
+                  <label className="block">
+                    <span className="label-micro text-muted-foreground">Username</span>
+                    <input
+                      value={lockUser}
+                      onChange={(e) => setLockUser(e.target.value)}
+                      autoComplete="username"
+                      autoFocus
+                      className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="label-micro text-muted-foreground">Password</span>
+                    <input
+                      type="password"
+                      value={lockPass}
+                      onChange={(e) => setLockPass(e.target.value)}
+                      autoComplete="current-password"
+                      className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                    />
+                  </label>
+                </div>
+              {lockError ? (
+                <p role="alert" className="mt-3 text-sm text-destructive">
+                  {lockError}
+                </p>
+              ) : null}
+              <button
+                type="submit"
+                disabled={lockBusy}
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+              >
+                {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
+                Unlock admin
+              </button>
+            </form>
+          )}
         </div>
       </MobileShell>
     );

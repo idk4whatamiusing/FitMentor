@@ -292,7 +292,7 @@ pub async fn request_upload(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let content_type = body
@@ -325,7 +325,7 @@ pub async fn delete_upload(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
@@ -494,7 +494,7 @@ fn validate_result(purpose: &str, value: &Value) -> Option<Value> {
 /// POST /v1/vision/review — multimodal review of uploaded images, audio or
 /// PDFs. Body: `{purpose, prompt?, attachments?|media_keys?}`.
 pub async fn analyze(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
 

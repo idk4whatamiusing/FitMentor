@@ -31,7 +31,7 @@ fn user_profile_payload(user: &UserRow, profile: Option<&ProfileRow>, config: &C
 }
 
 pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let user = dynamo_user::upsert_user(store, &auth_user.user_id, &auth_user.email, None)
         .await
@@ -47,7 +47,7 @@ pub async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 }
 
 pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let exists = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
         .await
         .map_err(|_| account_error())?
@@ -60,7 +60,7 @@ pub async fn update_profile(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let store = &state.dynamo;
@@ -150,9 +150,9 @@ pub async fn request_avatar_upload(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let Some(bucket) = media::MediaStore::from_config(&state.config) else {
-        return Err(ApiError::Internal("media_not_configured".into()));
+        return Err(ApiError::ServiceUnavailable("media_not_configured".into()));
     };
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
@@ -186,7 +186,7 @@ pub async fn set_avatar(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim();
@@ -227,7 +227,7 @@ pub async fn set_avatar(
 
 /// DELETE /v1/user/avatar — remove the profile avatar (falls back to initials).
 pub async fn delete_avatar(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let store = &state.dynamo;
     let (user, _) = dynamo_user::find_user(store, &auth_user.user_id)
         .await
@@ -262,7 +262,7 @@ pub async fn update_protein_target(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    let auth_user = auth::require_user(&headers, &state.config)?;
+    let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let store = &state.dynamo;
