@@ -5,6 +5,7 @@ import { renderErrorPage } from "./utils/error-page";
 import { isPrivatePage } from "./utils/app-paths";
 import { clientIpFromHeaders, resolveSessionFromToken } from "./utils/session";
 import { getEnv } from "./utils/env";
+import { withSecurityHeaders } from "./utils/security-headers";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -110,29 +111,27 @@ export default {
       const url = new URL(request.url);
       if (url.pathname === "/api/coach-stream") {
         if (request.method !== "POST") {
-          return new Response("Method Not Allowed", { status: 405 });
+          return withSecurityHeaders(new Response("Method Not Allowed", { status: 405 }));
         }
-        return await coachStreamProxy(request);
+        return withSecurityHeaders(await coachStreamProxy(request));
       }
       const handler = await getServerEntry();
       const response = await normalizeCatastrophicSsrResponse(
         await handler.fetch(request, env, ctx),
       );
-      if (!isPrivatePage(url.pathname)) return response;
-      const headers = new Headers(response.headers);
-      headers.set("Cache-Control", "private, no-store");
-      headers.set("X-Robots-Tag", "noindex");
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
+      if (!isPrivatePage(url.pathname)) return withSecurityHeaders(response);
+      return withSecurityHeaders(response, {
+        "Cache-Control": "private, no-store",
+        "X-Robots-Tag": "noindex",
       });
     } catch (error) {
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return withSecurityHeaders(
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      );
     }
   },
 };

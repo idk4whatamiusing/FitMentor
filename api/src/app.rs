@@ -1,12 +1,16 @@
 //! Shared application state and the Axum router.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
@@ -56,7 +60,74 @@ async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": "1.0.0" }))
 }
 
+/// Hard cap on request bodies. Multipart media goes straight to S3 via
+/// presigned PUTs, so JSON API payloads are small.
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Native builds talk to the Function URL directly (web goes through the
+/// Pages server), so CORS is limited to the app origin and Capacitor shells.
+/// No cookies are accepted, and server-only headers (`x-api-key`, `x-user-id`)
+/// are deliberately not exposed to browser callers.
+fn cors_origins(app_url: &str) -> Vec<HeaderValue> {
+    [
+        app_url.trim_end_matches('/').to_string(),
+        "https://localhost".to_string(),
+        "capacitor://localhost".to_string(),
+        "http://localhost:5173".to_string(),
+        "http://localhost:4173".to_string(),
+    ]
+    .into_iter()
+    .filter(|origin| !origin.is_empty())
+    .filter_map(|origin| HeaderValue::from_str(&origin).ok())
+    .collect()
+}
+
+fn cors_layer(app_url: &str) -> CorsLayer {
+    let allow = cors_origins(app_url);
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allow))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static("x-platform"),
+            HeaderName::from_static("x-admin-token"),
+        ])
+        .max_age(Duration::from_secs(3600))
+}
+
+fn apply_security_headers(headers: &mut HeaderMap) {
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    apply_security_headers(response.headers_mut());
+    response
+}
+
 pub fn router(state: AppState) -> Router {
+    let cors = cors_layer(&state.config.app_url);
     Router::new()
         .route("/v1/health", get(health))
         // mobile auth
@@ -225,7 +296,10 @@ pub fn router(state: AppState) -> Router {
         // manual planner trigger (key protected)
         .route("/v1/planner/generate", post(generate_plans))
         .with_state(state)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(security_headers))
+        .layer(cors)
 }
 
 async fn generate_plans(
@@ -303,3 +377,37 @@ plan_routes!(bmi_get, bmi_upsert, "bmi_advice");
 plan_routes!(sleep_get, sleep_upsert, "sleep_advice");
 plan_routes!(injury_get, injury_upsert, "injury_advice");
 plan_routes!(form_get, form_upsert, "form_advice");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn security_headers_are_applied() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::SERVER, HeaderValue::from_static("test"));
+        apply_security_headers(&mut headers);
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert!(headers[header::STRICT_TRANSPORT_SECURITY]
+            .to_str()
+            .unwrap()
+            .contains("max-age=31536000"));
+        // Existing headers are preserved.
+        assert_eq!(headers[header::SERVER], "test");
+    }
+
+    #[test]
+    fn cors_accepts_only_app_and_capacitor_origins() {
+        let origins = cors_origins("https://app.fitmentor.test/");
+        let origins: Vec<&str> = origins.iter().map(|v| v.to_str().unwrap()).collect();
+        assert!(origins.contains(&"https://app.fitmentor.test"));
+        assert!(origins.contains(&"capacitor://localhost"));
+        assert!(origins.contains(&"https://localhost"));
+        assert!(!origins
+            .iter()
+            .any(|origin| origin.contains("evil") || origin.contains('*')));
+    }
+}

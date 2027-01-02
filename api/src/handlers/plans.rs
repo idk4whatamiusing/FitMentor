@@ -44,7 +44,7 @@ async fn find_plan(
 }
 
 pub async fn get(state: &AppState, headers: &HeaderMap, table: &str) -> ApiResult {
-    let auth_user = auth::require_user(&state, headers).await?;
+    let auth_user = auth::require_user(state, headers).await?;
     let store = &state.dynamo;
     let primary_date = plan_date(table);
     let mut row = find_plan(store, table, &auth_user.user_id, &primary_date).await?;
@@ -66,7 +66,7 @@ pub async fn get(state: &AppState, headers: &HeaderMap, table: &str) -> ApiResul
 }
 
 pub async fn upsert(state: &AppState, headers: &HeaderMap, table: &str, body: &Bytes) -> ApiResult {
-    let auth_user = auth::require_user(&state, headers).await?;
+    let auth_user = auth::require_user(state, headers).await?;
     let body: Value =
         serde_json::from_slice(body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let plan = match body.get("plan") {

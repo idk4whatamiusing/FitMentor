@@ -1899,8 +1899,8 @@ pub async fn admin_unlock_verify(
     if record.owner != "admin-console" {
         return Err(expired());
     }
-    let subject = auth::verify_token_subject(&state.config, &request.challenge)
-        .ok_or_else(expired)?;
+    let subject =
+        auth::verify_token_subject(&state.config, &request.challenge).ok_or_else(expired)?;
     if subject != "admin-challenge" {
         return Err(expired());
     }

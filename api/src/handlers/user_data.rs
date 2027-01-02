@@ -130,14 +130,10 @@ pub(crate) async fn export_account(
     let logs = query_payloads(store, &user_partition("daily_logs", internal)).await?;
     let meals = query_payloads(store, &user_partition("meal_entries", internal)).await?;
     let milestones = query_payloads(store, &user_partition("milestones", internal)).await?;
-    let subscriptions =
-        query_payloads(store, &user_partition("subscriptions", internal)).await?;
-    let quota_counters =
-        query_payloads(store, &user_partition("ai_quota_v2", subject)).await?;
-    let chat_sessions =
-        query_payloads(store, &user_partition("chat_sessions", subject)).await?;
-    let chat_messages =
-        query_payloads(store, &user_partition("chat_messages", subject)).await?;
+    let subscriptions = query_payloads(store, &user_partition("subscriptions", internal)).await?;
+    let quota_counters = query_payloads(store, &user_partition("ai_quota_v2", subject)).await?;
+    let chat_sessions = query_payloads(store, &user_partition("chat_sessions", subject)).await?;
+    let chat_messages = query_payloads(store, &user_partition("chat_messages", subject)).await?;
     let coach_facts = query_payloads(store, &user_partition("coach_facts", subject)).await?;
     let coach_summaries =
         query_payloads(store, &user_partition("coach_summaries", subject)).await?;
@@ -157,10 +153,7 @@ pub(crate) async fn export_account(
     .await?;
 
     let community = community_dynamo::export_account_data(store, subject).await?;
-    let posts = community
-        .get("posts")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+    let posts = community.get("posts").cloned().unwrap_or_else(|| json!([]));
     let appeals: Vec<Value> = store
         .query(&table_partition("admin_appeals"))
         .await?
@@ -369,10 +362,7 @@ pub(crate) async fn purge_account(
     delete_scan_prefix(store, &format!("COUNTER#MEAL#{internal}#")).await?;
 
     // Payment-provider lookup guards pointing at this account.
-    delete_scan_rows(store, "POLAR#SUB#", |row| {
-        field(row, "user_id") == internal
-    })
-    .await?;
+    delete_scan_rows(store, "POLAR#SUB#", |row| field(row, "user_id") == internal).await?;
 
     // Subject partitions: coach, quota, dated plans.
     for table in [
@@ -396,9 +386,7 @@ pub(crate) async fn purge_account(
     .await?;
     delete_scan_rows(store, "TABLE#auth_challenges#TOKEN#", |row| {
         let owner = field(row, "owner");
-        owner == subject
-            || owner == format!("totp:{subject}")
-            || email_matches(owner, email)
+        owner == subject || owner == format!("totp:{subject}") || email_matches(owner, email)
     })
     .await?;
     let lowered_email = email.to_lowercase();
@@ -465,7 +453,6 @@ pub(crate) async fn purge_account(
 
     Ok(outcome)
 }
-
 
 #[cfg(test)]
 mod tests {

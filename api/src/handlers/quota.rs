@@ -146,7 +146,7 @@ pub(crate) async fn user_and_tier(
         .into_iter()
         .filter(|row| {
             row.payload["user_id"].as_str() == Some(&user.id)
-                && matches!(row.payload["status"].as_str(), Some("active" | "past_due"))
+                && subscription_grants_tier(row.payload["status"].as_str())
         })
         .collect::<Vec<_>>();
     subscriptions.sort_by(|a, b| {
@@ -160,6 +160,13 @@ pub(crate) async fn user_and_tier(
         .unwrap_or("free")
         .to_string();
     Ok((user.id, tier_key(&tier).to_string()))
+}
+
+/// Only an actively paid subscription grants its tier. `past_due`, `paused`,
+/// `canceled`, and `revoked` rows remain visible to the user and admin views
+/// but drop entitlements back to free.
+pub(crate) fn subscription_grants_tier(status: Option<&str>) -> bool {
+    status == Some("active")
 }
 
 pub(crate) async fn tier_for_user(
@@ -500,10 +507,13 @@ pub async fn check_and_consume(
     let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let tier = tier_key(body.get("tier").and_then(Value::as_str).unwrap_or("free"));
+    // Never trust a caller-supplied tier: a signed-in user could otherwise
+    // raise their own quota ceiling. Resolve the tier from the active
+    // subscription record instead.
+    let tier = tier_for_user(&state.dynamo, &auth_user.user_id).await?;
 
     let feature = body.get("feature").and_then(Value::as_str).unwrap_or("api");
-    let result = check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, tier, feature)
+    let result = check_and_consume_dynamo(&state.dynamo, &auth_user.user_id, &tier, feature)
         .await
         .map_err(|_| ApiError::Internal("AI quota update failed".into()))?;
     Ok(Json(
@@ -513,12 +523,22 @@ pub async fn check_and_consume(
 
 #[cfg(test)]
 mod tests {
-    use super::{limits_for, windows_for};
+    use super::{limits_for, subscription_grants_tier, windows_for};
 
     fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
         chrono::DateTime::parse_from_rfc3339(text)
             .expect("valid timestamp")
             .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn only_active_subscriptions_grant_paid_tiers() {
+        assert!(subscription_grants_tier(Some("active")));
+        assert!(!subscription_grants_tier(Some("past_due")));
+        assert!(!subscription_grants_tier(Some("paused")));
+        assert!(!subscription_grants_tier(Some("canceled")));
+        assert!(!subscription_grants_tier(Some("revoked")));
+        assert!(!subscription_grants_tier(None));
     }
 
     #[test]

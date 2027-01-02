@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
 use base64::Engine as _;
+use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -45,6 +46,12 @@ fn tier_for(config: &Config, product_id: &str, price_id: &str) -> &'static str {
 /// POST /v1/subscriptions/checkout
 pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
     let auth_user = auth::require_user(&state, &headers).await?;
+    // Checkout metadata is keyed by the account subject; make sure the
+    // account actually exists before creating a Polar checkout.
+    let (account, _) = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+        .ok_or(ApiError::Unauthorized)?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
 
@@ -91,7 +98,7 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
         "products": [product_id],
         "success_url": success_url,
         "metadata": {
-            "user_id": auth_user.user_id,
+            "user_id": account.cf_access_sub,
             "tier": tier,
         },
     });
@@ -115,10 +122,12 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        tracing::error!(%status, body = %text, "Polar checkout failed");
-        return Err(ApiError::BadRequest(format!(
-            "Polar checkout failed: {text}"
-        )));
+        // Do not echo the provider's error body back to the client; it can
+        // contain account/configuration details.
+        tracing::error!(%status, "Polar checkout failed");
+        return Err(ApiError::ServiceUnavailable(
+            "Checkout is temporarily unavailable. Please try again.".into(),
+        ));
     }
 
     let data: Value = serde_json::from_str(&text)
@@ -189,9 +198,9 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: By
             "Polar webhook secret is not configured".into(),
         ));
     }
-    if !verify_signature(&headers, &body, secret) {
+    let Some(verified) = verify_webhook(&headers, &body, secret, Utc::now().timestamp()) else {
         return Err(ApiError::Unauthorized);
-    }
+    };
 
     let payload: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
@@ -200,38 +209,120 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: By
         .and_then(Value::as_str)
         .unwrap_or("unknown");
     let data = payload.get("data").cloned().unwrap_or(Value::Null);
+
+    // Polar (Standard Webhooks) retries with the same webhook-id. Claim it
+    // before processing so duplicate deliveries are acknowledged without
+    // re-applying subscription state.
+    let dedupe_id = verified.event_id.as_deref();
+    if let Some(id) = dedupe_id {
+        if !claim_webhook_event(&state.dynamo, id, event_type).await? {
+            tracing::info!(event_type, "duplicate Polar webhook ignored");
+            return Ok(Json(json!({ "received": true })));
+        }
+    } else {
+        tracing::warn!(
+            "legacy Polar webhook signature without webhook-id; replay protection is limited"
+        );
+    }
     tracing::info!(event_type, "Polar webhook received");
 
+    if let Err(error) = process_webhook_event(&state, event_type, &data).await {
+        // Release the claim so a retried delivery can succeed.
+        if let Some(id) = dedupe_id {
+            release_webhook_event(&state.dynamo, id).await;
+        }
+        return Err(error);
+    }
+
+    Ok(Json(json!({ "received": true })))
+}
+
+async fn process_webhook_event(
+    state: &AppState,
+    event_type: &str,
+    data: &Value,
+) -> Result<(), ApiError> {
     match event_type {
         "subscription.created" | "subscription.active" | "subscription.updated" => {
-            process_subscription(&state, &data, "active").await?;
+            process_subscription(state, data, "active").await?;
         }
         "subscription.uncanceled" | "subscription.resumed" | "subscription.cycled" => {
-            process_subscription(&state, &data, "active").await?;
+            process_subscription(state, data, "active").await?;
         }
         "subscription.canceled" => {
-            process_subscription(&state, &data, "canceled").await?;
+            process_subscription(state, data, "canceled").await?;
         }
         "subscription.revoked" => {
-            process_subscription(&state, &data, "revoked").await?;
+            process_subscription(state, data, "revoked").await?;
         }
         "subscription.past_due" => {
-            process_subscription(&state, &data, "past_due").await?;
+            process_subscription(state, data, "past_due").await?;
         }
         "subscription.paused" => {
-            process_subscription(&state, &data, "paused").await?;
+            process_subscription(state, data, "paused").await?;
         }
         "order.paid" => {
             if let Some(subscription) = data.get("subscription") {
-                process_subscription(&state, subscription, "active").await?;
+                process_subscription(state, subscription, "active").await?;
             } else {
                 tracing::info!("order.paid without embedded subscription; ignoring");
             }
         }
         _ => {}
     }
+    Ok(())
+}
 
-    Ok(Json(json!({ "received": true })))
+const WEBHOOK_TIMESTAMP_TOLERANCE_SECS: i64 = 300;
+const WEBHOOK_DEDUPE_TTL_SECS: i64 = 7 * 86_400;
+const WEBHOOK_MAX_ID_LEN: usize = 256;
+
+fn webhook_event_partition() -> String {
+    crate::dynamo::table_partition("polar_webhook_events")
+}
+
+fn webhook_event_key(id: &str) -> String {
+    use sha2::Digest as _;
+    let digest = hex::encode(Sha256::digest(id.as_bytes()));
+    DynamoStore::key_for_id(&digest)
+}
+
+async fn claim_webhook_event(
+    store: &DynamoStore,
+    id: &str,
+    event_type: &str,
+) -> Result<bool, ApiError> {
+    let pk = webhook_event_partition();
+    let sk = webhook_event_key(id);
+    let now = Utc::now().timestamp();
+    let payload = json!({
+        "webhook_id": id,
+        "type": event_type,
+        "received_at": now,
+    });
+    match store
+        .put_with_ttl(
+            &pk,
+            &sk,
+            &payload,
+            None,
+            Some(now + WEBHOOK_DEDUPE_TTL_SECS),
+        )
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(_) => match store.get_fresh(&pk, &sk).await {
+            Ok(Some(_)) => Ok(false),
+            Ok(None) => Err(ApiError::Internal("webhook dedupe failed".into())),
+            Err(_) => Err(ApiError::Internal("webhook dedupe failed".into())),
+        },
+    }
+}
+
+async fn release_webhook_event(store: &DynamoStore, id: &str) {
+    let _ = store
+        .delete(&webhook_event_partition(), &webhook_event_key(id))
+        .await;
 }
 
 async fn process_subscription(
@@ -536,24 +627,28 @@ async fn upsert_subscription_dynamo(
     Err(ApiError::Internal("subscription update failed".into()))
 }
 
-fn verify_signature(headers: &HeaderMap, body: &[u8], secret: &str) -> bool {
-    // Legacy Polar signature: `polar-signature: <hex hmac>`.
-    if let Some(signature) = headers
-        .get("polar-signature")
-        .and_then(|value| value.to_str().ok())
-    {
-        let provided = signature.trim_start_matches("sha256=");
-        if let Ok(provided) = hex::decode(provided) {
-            if verify_hmac(secret.as_bytes(), body, &provided) {
-                return true;
-            }
-        }
-        return false;
-    }
+#[derive(Debug, PartialEq, Eq)]
+struct VerifiedWebhook {
+    event_id: Option<String>,
+}
 
+fn timestamp_within_tolerance(timestamp: &str, now: i64) -> bool {
+    let Ok(parsed) = timestamp.trim().parse::<i64>() else {
+        return false;
+    };
+    (now - parsed).abs() <= WEBHOOK_TIMESTAMP_TOLERANCE_SECS
+}
+
+fn verify_webhook(
+    headers: &HeaderMap,
+    body: &[u8],
+    secret: &str,
+    now: i64,
+) -> Option<VerifiedWebhook> {
     // Standard Webhooks signature: `webhook-id`, `webhook-timestamp`,
-    // `webhook-signature: v1,<base64>`.
-    let (Some(id), Some(timestamp), Some(signature)) = (
+    // `webhook-signature: v1,<base64>`. The timestamp must be recent so a
+    // captured delivery cannot be replayed indefinitely.
+    if let (Some(id), Some(timestamp), Some(signature)) = (
         headers
             .get("webhook-id")
             .and_then(|value| value.to_str().ok()),
@@ -563,27 +658,50 @@ fn verify_signature(headers: &HeaderMap, body: &[u8], secret: &str) -> bool {
         headers
             .get("webhook-signature")
             .and_then(|value| value.to_str().ok()),
-    ) else {
-        return false;
-    };
-
-    let key = secret.strip_prefix("whsec_").unwrap_or(secret);
-    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(key) else {
-        return false;
-    };
-
-    let signed = format!("{id}.{timestamp}.{}", String::from_utf8_lossy(body));
-    for part in signature.split(' ') {
-        if let Some(expected) = part.strip_prefix("v1,") {
-            if let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(expected) {
-                if verify_hmac(&key, signed.as_bytes(), &expected) {
-                    return true;
+    ) {
+        if id.is_empty() || id.len() > WEBHOOK_MAX_ID_LEN {
+            return None;
+        }
+        if !timestamp_within_tolerance(timestamp, now) {
+            return None;
+        }
+        let key = secret.strip_prefix("whsec_").unwrap_or(secret);
+        let key = base64::engine::general_purpose::STANDARD.decode(key).ok()?;
+        let mut signed = Vec::with_capacity(id.len() + timestamp.len() + body.len() + 2);
+        signed.extend_from_slice(id.as_bytes());
+        signed.push(b'.');
+        signed.extend_from_slice(timestamp.as_bytes());
+        signed.push(b'.');
+        signed.extend_from_slice(body);
+        for part in signature.split(' ') {
+            if let Some(expected) = part.strip_prefix("v1,") {
+                if let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(expected) {
+                    if verify_hmac(&key, &signed, &expected) {
+                        return Some(VerifiedWebhook {
+                            event_id: Some(id.to_string()),
+                        });
+                    }
                 }
+            }
+        }
+        return None;
+    }
+
+    // Legacy Polar signature: `polar-signature: <hex hmac>`. Kept for
+    // in-flight webhook configuration migrations; has no id or timestamp.
+    if let Some(signature) = headers
+        .get("polar-signature")
+        .and_then(|value| value.to_str().ok())
+    {
+        let provided = signature.trim_start_matches("sha256=");
+        if let Ok(provided) = hex::decode(provided) {
+            if verify_hmac(secret.as_bytes(), body, &provided) {
+                return Some(VerifiedWebhook { event_id: None });
             }
         }
     }
 
-    false
+    None
 }
 
 fn verify_hmac(key: &[u8], data: &[u8], expected: &[u8]) -> bool {
@@ -604,4 +722,100 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn standard_signature(secret: &str, id: &str, timestamp: &str, body: &[u8]) -> String {
+        let key = secret.strip_prefix("whsec_").unwrap_or(secret);
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(key)
+            .expect("valid key");
+        let mut signed = Vec::new();
+        signed.extend_from_slice(id.as_bytes());
+        signed.push(b'.');
+        signed.extend_from_slice(timestamp.as_bytes());
+        signed.push(b'.');
+        signed.extend_from_slice(body);
+        let mut mac = HmacSha256::new_from_slice(&key).expect("hmac key");
+        mac.update(&signed);
+        format!(
+            "v1,{}",
+            base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
+        )
+    }
+
+    fn headers_with(pairs: &[(&'static str, String)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(*name, HeaderValue::from_str(value).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn standard_webhook_signature_accepts_fresh_and_rejects_stale() {
+        let secret = "whsec_dGVzdC1zZWNyZXQ=";
+        let body = br#"{"type":"subscription.active"}"#;
+        let id = "msg_123";
+        let timestamp = "1767225600";
+        let signature = standard_signature(secret, id, timestamp, body);
+        let headers = headers_with(&[
+            ("webhook-id", id.to_string()),
+            ("webhook-timestamp", timestamp.to_string()),
+            ("webhook-signature", signature.clone()),
+        ]);
+        assert_eq!(
+            verify_webhook(&headers, body, secret, 1_767_225_600),
+            Some(VerifiedWebhook {
+                event_id: Some(id.to_string())
+            })
+        );
+        // Still valid inside the 5-minute tolerance.
+        assert!(verify_webhook(&headers, body, secret, 1_767_225_899).is_some());
+        // Stale or future-dated deliveries are rejected.
+        assert!(verify_webhook(&headers, body, secret, 1_767_225_901).is_none());
+        assert!(verify_webhook(&headers, body, secret, 1_767_225_299).is_none());
+        // Tampered body is rejected.
+        assert!(verify_webhook(&headers, b"{}", secret, 1_767_225_600).is_none());
+        // Tampered id is rejected.
+        let mut tampered = headers.clone();
+        tampered.insert("webhook-id", HeaderValue::from_static("msg_other"));
+        assert!(verify_webhook(&tampered, body, secret, 1_767_225_600).is_none());
+    }
+
+    #[test]
+    fn legacy_webhook_signature_is_accepted_without_timestamp() {
+        let secret = "legacy-secret";
+        let body = br#"{"type":"order.paid"}"#;
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(body);
+        let signature = hex::encode(mac.finalize().into_bytes());
+        let headers = headers_with(&[("polar-signature", signature)]);
+        assert_eq!(
+            verify_webhook(&headers, body, secret, 1_767_225_600),
+            Some(VerifiedWebhook { event_id: None })
+        );
+        assert!(verify_webhook(&headers, b"{}", secret, 1_767_225_600).is_none());
+    }
+
+    #[test]
+    fn timestamp_tolerance_rejects_malformed_values() {
+        assert!(timestamp_within_tolerance("1767225600", 1_767_225_600));
+        assert!(!timestamp_within_tolerance("not-a-number", 1_767_225_600));
+        assert!(!timestamp_within_tolerance("", 1_767_225_600));
+    }
+
+    #[test]
+    fn webhook_event_key_is_deterministic_and_does_not_expose_the_id() {
+        let a = webhook_event_key("event-123");
+        let b = webhook_event_key("event-123");
+        let c = webhook_event_key("event-124");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(!a.contains("event-123"));
+    }
 }

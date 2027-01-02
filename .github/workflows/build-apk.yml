@@ -14,6 +14,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Android (arm64 + armv7)
@@ -22,6 +25,8 @@ jobs:
       HAS_RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7.2.0
         with:
@@ -71,10 +76,11 @@ jobs:
       - name: Zipalign and sign
         if: env.HAS_RELEASE_KEYSTORE == 'true'
         env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/fitmentor-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fitmentor-release.p12"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           UNSIGNED=$(find ui/android/app/build/outputs/apk/release -name "*.apk" | head -1)
           test -n "$UNSIGNED"
@@ -103,6 +109,8 @@ jobs:
       HAS_RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7.2.0
         with:
@@ -144,11 +152,12 @@ jobs:
       - name: Sign bundle
         if: env.HAS_RELEASE_KEYSTORE == 'true'
         env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           KS="$RUNNER_TEMP/fitmentor-upload.p12"
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$KS"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
           ALIAS=$(keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" \
             | awk -F, '/PrivateKeyEntry/ {gsub(/^[ \t]+/, "", $1); print $1; exit}')
           test -n "$ALIAS"

@@ -3552,7 +3552,9 @@ pub async fn execute(
 async fn delete_pair_key(store: &DynamoStore, pk: &str, first: &str, second: &str) {
     let key = DynamoStore::key_for_pair(first, second);
     if let Ok(Some(row)) = store.get_fresh(pk, &key).await {
-        let _ = store.delete_if_unchanged(pk, &row.key, &row.raw_payload).await;
+        let _ = store
+            .delete_if_unchanged(pk, &row.key, &row.raw_payload)
+            .await;
     }
 }
 
@@ -3588,7 +3590,11 @@ async fn purge_community_rows(store: &DynamoStore, community: &DynamoRow) -> Res
         }
     }
     let _ = store
-        .delete_if_unchanged(&communities_partition(), &community.key, &community.raw_payload)
+        .delete_if_unchanged(
+            &communities_partition(),
+            &community.key,
+            &community.raw_payload,
+        )
         .await;
     Ok(())
 }
@@ -3657,8 +3663,7 @@ pub(crate) async fn export_account_data(
         .map_err(failure)?
         .into_iter()
         .filter(|row| {
-            s(&row.payload, "sender_id") == subject
-                || s(&row.payload, "recipient_id") == subject
+            s(&row.payload, "sender_id") == subject || s(&row.payload, "recipient_id") == subject
         })
         .collect();
 
@@ -3674,9 +3679,8 @@ pub(crate) async fn export_account_data(
         .map(|row| row.payload)
         .collect();
 
-    let payloads = |rows: Vec<DynamoRow>| -> Vec<Value> {
-        rows.into_iter().map(|row| row.payload).collect()
-    };
+    let payloads =
+        |rows: Vec<DynamoRow>| -> Vec<Value> { rows.into_iter().map(|row| row.payload).collect() };
 
     Ok(json!({
         "posts": payloads(posts),
@@ -3698,10 +3702,7 @@ pub(crate) async fn export_account_data(
 /// Remove every community/DM/upload row owned by or referencing `subject`,
 /// including posts/replies trees, hosted communities, mirrored social rows,
 /// notifications where the user was the actor, reports they filed, and DMs.
-pub(crate) async fn purge_account_data(
-    store: &DynamoStore,
-    subject: &str,
-) -> Result<(), String> {
+pub(crate) async fn purge_account_data(store: &DynamoStore, subject: &str) -> Result<(), String> {
     let user_posts = store
         .query(&posts_user_partition(subject))
         .await
@@ -3855,13 +3856,7 @@ pub(crate) async fn purge_account_data(
             .delete_if_unchanged(&blocks_pk, &row.key, &row.raw_payload)
             .await;
         if !blocked.is_empty() {
-            delete_pair_key(
-                store,
-                &blocks_target_partition(&blocked),
-                subject,
-                &blocked,
-            )
-            .await;
+            delete_pair_key(store, &blocks_target_partition(&blocked), subject, &blocked).await;
         }
     }
     let blocks_target_pk = blocks_target_partition(subject);
@@ -3947,9 +3942,7 @@ pub(crate) async fn purge_account_data(
         .await
         .map_err(failure)?
     {
-        if s(&row.payload, "sender_id") == subject
-            || s(&row.payload, "recipient_id") == subject
-        {
+        if s(&row.payload, "sender_id") == subject || s(&row.payload, "recipient_id") == subject {
             let _ = store
                 .delete_if_unchanged(&row.pk, &row.key, &row.raw_payload)
                 .await;

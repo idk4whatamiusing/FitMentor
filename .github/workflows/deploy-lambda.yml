@@ -27,12 +27,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: api
+
+      - name: Verify API before deploying
+        working-directory: api
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
       - name: Install cargo-lambda
         run: curl -fsSL https://cargo-lambda.info/install.sh | sh
@@ -103,4 +114,7 @@ jobs:
           TF_VAR_admin_mod_user_ids: ${{ secrets.ADMIN_MOD_USER_IDS }}
         run: |
           terraform init -input=false
-          terraform apply -auto-approve -input=false
+          terraform fmt -check
+          terraform validate
+          terraform plan -input=false -out=tfplan
+          terraform apply -auto-approve -input=false tfplan

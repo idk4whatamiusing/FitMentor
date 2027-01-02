@@ -108,10 +108,8 @@ impl MediaStore {
         version_id_marker: Option<&str>,
         expires: u64,
     ) -> String {
-        let mut query: Vec<(&str, String)> = vec![
-            ("versions", String::new()),
-            ("prefix", prefix.to_string()),
-        ];
+        let mut query: Vec<(&str, String)> =
+            vec![("versions", String::new()), ("prefix", prefix.to_string())];
         if let Some(marker) = key_marker.filter(|value| !value.is_empty()) {
             query.push(("key-marker", marker.to_string()));
         }
@@ -217,11 +215,7 @@ impl MediaStore {
         let mut version_id_marker: Option<String> = None;
         for _ in 0..100 {
             let page = self
-                .list_versions_page(
-                    prefix,
-                    key_marker.as_deref(),
-                    version_id_marker.as_deref(),
-                )
+                .list_versions_page(prefix, key_marker.as_deref(), version_id_marker.as_deref())
                 .await?;
             out.extend(page.versions);
             if !page.is_truncated {
@@ -306,7 +300,11 @@ impl MediaStore {
             params.push(("X-Amz-Security-Token", token.clone()));
         }
         params.push(("X-Amz-SignedHeaders", signed_headers.to_string()));
-        params.extend(extra_params.iter().map(|(name, value)| (*name, value.clone())));
+        params.extend(
+            extra_params
+                .iter()
+                .map(|(name, value)| (*name, value.clone())),
+        );
         params.sort_by(|a, b| a.0.cmp(b.0));
         let canonical_query = params
             .iter()

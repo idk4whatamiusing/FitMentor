@@ -215,14 +215,14 @@ locals {
     # Flip to "true" only after the main inference Lambda runs the Omni model
     # at 6,144 MB (needs the AWS memory-cap lift); until then image/audio
     # extraction uses the dedicated vision/ASR Lambdas above.
-    AI_MAIN_MULTIMODAL       = "false"
-    AI_SHARED_SECRET         = data.terraform_remote_state.inference.outputs.fitmentor_api_key
-    POLAR_ACCESS_TOKEN       = var.polar_access_token
-    POLAR_WEBHOOK_SECRET     = var.polar_webhook_secret
-    POLAR_PREMIUM_PRODUCT_ID = var.polar_premium_product_id
-    POLAR_PREMIUM_PRICE_ID   = var.polar_premium_price_id
-    POLAR_PRO_PRODUCT_ID     = var.polar_pro_product_id
-    POLAR_PRO_PRICE_ID       = var.polar_pro_price_id
+    AI_MAIN_MULTIMODAL         = "false"
+    AI_SHARED_SECRET           = data.terraform_remote_state.inference.outputs.fitmentor_api_key
+    POLAR_ACCESS_TOKEN         = var.polar_access_token
+    POLAR_WEBHOOK_SECRET       = var.polar_webhook_secret
+    POLAR_PREMIUM_PRODUCT_ID   = var.polar_premium_product_id
+    POLAR_PREMIUM_PRICE_ID     = var.polar_premium_price_id
+    POLAR_PRO_PRODUCT_ID       = var.polar_pro_product_id
+    POLAR_PRO_PRICE_ID         = var.polar_pro_price_id
     POLAR_UNLIMITED_PRODUCT_ID = var.polar_unlimited_product_id
     POLAR_UNLIMITED_PRICE_ID   = var.polar_unlimited_price_id
     ADMIN_EMAILS               = var.admin_emails
@@ -234,16 +234,16 @@ locals {
     ADMIN_MOD_USER_IDS         = var.admin_mod_user_ids
     RESEND_API_KEY             = var.resend_api_key
     EMAIL_FROM                 = var.email_from
-    POLAR_API_BASE           = var.polar_api_base
-    APP_URL                  = var.app_url
-    JWT_SECRET               = var.jwt_secret
-    JWT_TTL_DAYS             = tostring(var.jwt_ttl_days)
-    GOOGLE_CLIENT_IDS        = var.google_client_ids
-    GOOGLE_CLIENT_SECRET     = var.google_client_secret
-    GOOGLE_WEB_CLIENT_ID     = var.google_web_client_id
-    GOOGLE_WEB_CLIENT_SECRET = var.google_web_client_secret
-    GOOGLE_WEB_REDIRECT_URI  = var.google_web_redirect_uri
-    GOOGLE_TOKENINFO_URL     = "https://oauth2.googleapis.com/tokeninfo"
+    POLAR_API_BASE             = var.polar_api_base
+    APP_URL                    = var.app_url
+    JWT_SECRET                 = var.jwt_secret
+    JWT_TTL_DAYS               = tostring(var.jwt_ttl_days)
+    GOOGLE_CLIENT_IDS          = var.google_client_ids
+    GOOGLE_CLIENT_SECRET       = var.google_client_secret
+    GOOGLE_WEB_CLIENT_ID       = var.google_web_client_id
+    GOOGLE_WEB_CLIENT_SECRET   = var.google_web_client_secret
+    GOOGLE_WEB_REDIRECT_URI    = var.google_web_redirect_uri
+    GOOGLE_TOKENINFO_URL       = "https://oauth2.googleapis.com/tokeninfo"
   }
 }
 

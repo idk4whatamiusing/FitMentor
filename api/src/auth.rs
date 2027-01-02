@@ -109,13 +109,7 @@ pub fn issue_token_for_user(config: &Config, user: &UserRow) -> Result<String, A
 }
 
 pub fn issue_token(config: &Config, sub: &str, email: &str) -> Result<String, ApiError> {
-    issue_token_with_ttl(
-        config,
-        sub,
-        email,
-        config.jwt_ttl_days * 86_400,
-        0,
-    )
+    issue_token_with_ttl(config, sub, email, config.jwt_ttl_days * 86_400, 0)
 }
 
 pub fn issue_token_with_ttl(
@@ -225,29 +219,15 @@ mod tests {
     #[test]
     fn api_key_requires_exact_match() {
         let config = Config::test_default();
-        assert!(require_api_key(
-            &headers_with("x-api-key", "test-api-secret"),
-            &config
-        )
-        .is_ok());
-        assert!(require_api_key(
-            &headers_with("x-api-key", "test-api-secreT"),
-            &config
-        )
-        .is_err());
-        assert!(require_api_key(
-            &headers_with("x-api-key", "test-api-secret-extra"),
-            &config
-        )
-        .is_err());
+        assert!(require_api_key(&headers_with("x-api-key", "test-api-secret"), &config).is_ok());
+        assert!(require_api_key(&headers_with("x-api-key", "test-api-secreT"), &config).is_err());
+        assert!(
+            require_api_key(&headers_with("x-api-key", "test-api-secret-extra"), &config).is_err()
+        );
         assert!(require_api_key(&HeaderMap::new(), &config).is_err());
         let mut empty = config.clone();
         empty.api_shared_secret.clear();
-        assert!(require_api_key(
-            &headers_with("x-api-key", ""),
-            &empty
-        )
-        .is_err());
+        assert!(require_api_key(&headers_with("x-api-key", ""), &empty).is_err());
     }
 
     #[test]

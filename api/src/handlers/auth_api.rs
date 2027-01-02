@@ -439,9 +439,7 @@ pub(crate) async fn load_challenge(
     token: &str,
     purpose: &str,
 ) -> Option<ChallengeRecord> {
-    if auth::verify_token_subject(&state.config, token).is_none() {
-        return None;
-    }
+    auth::verify_token_subject(&state.config, token)?;
     let pk = entity_partition("auth_challenges", "TOKEN", &token_hash(token));
     let row = state.dynamo.get_fresh(&pk, "RECORD").await.ok()??;
     let stored_purpose = row
@@ -520,18 +518,13 @@ pub(crate) async fn record_challenge_failure(
                 expires_at: record.expires_at,
             });
         }
-        let Some(fresh) = state.dynamo.get_fresh(&record.pk, "RECORD").await.ok().flatten() else {
-            return None;
-        };
+        let fresh = state.dynamo.get_fresh(&record.pk, "RECORD").await.ok()??;
         record.row = fresh;
     }
     None
 }
 
-pub(crate) async fn consume_challenge(
-    state: &AppState,
-    record: &ChallengeRecord,
-) -> bool {
+pub(crate) async fn consume_challenge(state: &AppState, record: &ChallengeRecord) -> bool {
     state
         .dynamo
         .delete_if_unchanged(&record.pk, "RECORD", &record.row.raw_payload)
@@ -557,11 +550,7 @@ fn client_ip(headers: &HeaderMap) -> String {
         .to_string()
 }
 
-async fn hourly_attempt_limited(
-    store: &crate::dynamo::DynamoStore,
-    key: &str,
-    limit: i64,
-) -> bool {
+async fn hourly_attempt_limited(store: &crate::dynamo::DynamoStore, key: &str, limit: i64) -> bool {
     attempt_count(store, key).await >= limit
 }
 
@@ -727,11 +716,11 @@ pub async fn email_signup(
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
     if existing.is_some() {
-        let html = format!(
-            "<p>Someone tried to create a FitMentor account with this email. If this was you, sign in instead or reset your password.</p>"
-        );
-        let _ = send_email(&state, &email, "FitMentor sign-up notice", &html).await;
-        return Ok(Json(json!({ "ok": true, "requiresEmailVerification": true })));
+        let html = "<p>Someone tried to create a FitMentor account with this email. If this was you, sign in instead or reset your password.</p>";
+        let _ = send_email(&state, &email, "FitMentor sign-up notice", html).await;
+        return Ok(Json(
+            json!({ "ok": true, "requiresEmailVerification": true }),
+        ));
     }
 
     let sub = format!("email:{email}");
@@ -750,7 +739,9 @@ pub async fn email_signup(
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
     let _ = send_verification_email(&state, &email, &sub).await;
-    Ok(Json(json!({ "ok": true, "requiresEmailVerification": true })))
+    Ok(Json(
+        json!({ "ok": true, "requiresEmailVerification": true }),
+    ))
 }
 
 /// POST /v1/auth/email/login
@@ -2087,8 +2078,8 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
         let record = load_challenge(&state, challenge, "totp")
             .await
             .ok_or_else(session_expired)?;
-        let subject = auth::verify_token_subject(&state.config, challenge)
-            .ok_or_else(session_expired)?;
+        let subject =
+            auth::verify_token_subject(&state.config, challenge).ok_or_else(session_expired)?;
         let sub = subject
             .strip_prefix("totp:")
             .ok_or_else(session_expired)?
@@ -2296,11 +2287,8 @@ pub async fn second_factor_status(
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
     let user = dynamo_user::find_user_fresh(&state.dynamo, &request.sub)
         .await
-        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-        .map(|user| user);
-    let enabled = user
-        .as_ref()
-        .is_some_and(totp_required_for_user);
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
+    let enabled = user.as_ref().is_some_and(totp_required_for_user);
     Ok(Json(json!({ "required": enabled })))
 }
 
@@ -2642,16 +2630,8 @@ fn pkce_challenge(verifier: &str) -> String {
 /// State and PKCE verifier are always generated server-side; a caller-supplied
 /// state is ignored so nobody can fixate a state they already know.
 pub async fn google_start(State(state): State<AppState>, _body: Bytes) -> ApiResult {
-    let state_id = format!(
-        "{}{}",
-        Uuid::new_v4().simple(),
-        Uuid::new_v4().simple()
-    );
-    let code_verifier = format!(
-        "{}{}",
-        Uuid::new_v4().simple(),
-        Uuid::new_v4().simple()
-    );
+    let state_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let code_verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     if state.config.google_web_client_id.is_empty()
         || state.config.google_web_client_secret.is_empty()
         || state.config.google_web_redirect_uri.is_empty()
@@ -2767,7 +2747,11 @@ pub async fn google_callback(
             ),
         );
     }
-    let Some(code_verifier) = row.code_verifier.as_deref().filter(|value| !value.is_empty()) else {
+    let Some(code_verifier) = row
+        .code_verifier
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    else {
         return (
             StatusCode::BAD_REQUEST,
             auth_page(
