@@ -264,6 +264,23 @@ impl MediaStore {
         Ok(bytes)
     }
 
+    /// Actual stored size of one object via a presigned HEAD. The presigned
+    /// PUT cannot enforce content length, so consumers verify the real size
+    /// before use (the client-declared size at presign time is untrusted).
+    pub async fn object_size(&self, key: &str) -> Option<u64> {
+        let url = self.presign("HEAD", key, 300, None);
+        let response = reqwest::Client::new()
+            .head(&url)
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.content_length()
+    }
+
     fn presign(&self, method: &str, key: &str, expires: u64, content_type: Option<&str>) -> String {
         self.presign_with(method, Some(key), expires, content_type, &[])
     }
@@ -537,6 +554,7 @@ fn extension_for(content_type: &str) -> &'static str {
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
+        "image/heic" | "image/heif" => "heic",
         "video/mp4" => "mp4",
         "video/webm" => "webm",
         "video/quicktime" => "mov",
@@ -576,6 +594,21 @@ pub fn validate_upload(
                 return Err("video_too_long".into());
             }
         }
+    }
+    Ok(())
+}
+
+/// Verify an object's actual stored size against the per-kind cap. Used at
+/// consumption time because the presigned PUT cannot enforce length.
+pub fn validate_actual_size(kind: &str, size: u64) -> Result<(), String> {
+    let max = match kind {
+        "image" => MAX_IMAGE_BYTES as u64,
+        "video" => MAX_VIDEO_BYTES as u64,
+        "pdf" => MAX_PDF_BYTES as u64,
+        _ => MAX_AUDIO_BYTES as u64,
+    };
+    if size == 0 || size > max {
+        return Err("file_too_large".into());
     }
     Ok(())
 }

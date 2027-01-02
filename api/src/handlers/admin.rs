@@ -1805,12 +1805,14 @@ async fn delete_all(store: &DynamoStore, pk: &str) -> usize {
 // ── Admin username/password unlock (+ optional TOTP) ─────────────────────
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AdminUnlockRequest {
     username: String,
     password: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AdminUnlockVerifyRequest {
     code: String,
     challenge: String,

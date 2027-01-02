@@ -98,11 +98,37 @@ pub async fn delete_account(
     Ok(Json(json!({ "ok": true })))
 }
 
+const RESERVED_NAME_TOKENS: &[&str] = &[
+    "admin",
+    "administrator",
+    "support",
+    "official",
+    "staff",
+    "moderator",
+    "helpdesk",
+    "system",
+];
+
+/// Display names must not impersonate staff or the product itself.
+pub(crate) fn is_reserved_display_name(name: &str) -> bool {
+    let compact: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    if compact.contains("fitmentor") {
+        return true;
+    }
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|token| RESERVED_NAME_TOKENS.contains(&token))
+}
+
 fn validate_profile_fields(body: &Value) -> Result<(), ApiError> {
     let bad = || ApiError::BadRequest("invalid profile field".into());
     if let Some(v) = body.get("name") {
         let name = v.as_str().ok_or_else(bad)?.trim();
-        if name.is_empty() || name.chars().count() > 80 {
+        if name.is_empty() || name.chars().count() > 80 || is_reserved_display_name(name) {
             return Err(bad());
         }
     }
@@ -335,6 +361,14 @@ pub async fn set_avatar(
     if key.is_empty() || !media::avatar_key_belongs_to(key, &auth_user.user_id) {
         return Err(ApiError::BadRequest("invalid_avatar_key".into()));
     }
+    // Verify the actual stored size before attaching (declared size at
+    // presign time is untrusted).
+    if let Some(bucket) = media::MediaStore::from_config(&state.config) {
+        match bucket.object_size(key).await {
+            Some(size) if size <= MAX_AVATAR_BYTES as u64 => {}
+            _ => return Err(ApiError::BadRequest("invalid_avatar_size".into())),
+        }
+    }
     let store = &state.dynamo;
     let (user, _) = dynamo_user::find_user(store, &auth_user.user_id)
         .await
@@ -438,6 +472,11 @@ mod tests {
         assert!(validate_profile_fields(&json!({ "gender": "admin" })).is_err());
         assert!(validate_profile_fields(&json!({ "healthConditions": "diabetes" })).is_err());
         assert!(validate_profile_fields(&json!({ "healthConditions": ["x".repeat(81)] })).is_err());
+        // Staff/product impersonation via display name is rejected.
+        assert!(validate_profile_fields(&json!({ "name": "FitMentor Support" })).is_err());
+        assert!(validate_profile_fields(&json!({ "name": "Admin" })).is_err());
+        assert!(validate_profile_fields(&json!({ "name": "Official Coach" })).is_err());
+        assert!(validate_profile_fields(&json!({ "name": "Asha Admini" })).is_ok());
         assert!(validate_profile_fields(&json!({
             "name": "Asha", "age": 30, "gender": "female", "heightCm": 165,
             "weightKg": 60, "daysPerWeek": 4, "budgetPerDay": 200,

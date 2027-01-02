@@ -90,17 +90,23 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// No cookies are accepted, and server-only headers (`x-api-key`, `x-user-id`)
 /// are deliberately not exposed to browser callers.
 fn cors_origins(app_url: &str) -> Vec<HeaderValue> {
-    [
-        app_url.trim_end_matches('/').to_string(),
+    let app_url = app_url.trim_end_matches('/');
+    let mut origins = vec![
+        app_url.to_string(),
         "https://localhost".to_string(),
         "capacitor://localhost".to_string(),
-        "http://localhost:5173".to_string(),
-        "http://localhost:4173".to_string(),
-    ]
-    .into_iter()
-    .filter(|origin| !origin.is_empty())
-    .filter_map(|origin| HeaderValue::from_str(&origin).ok())
-    .collect()
+    ];
+    // Vite dev-server origins are only trusted when the API itself is
+    // configured for a local app URL — never in production.
+    if app_url.contains("localhost") || app_url.contains("127.0.0.1") {
+        origins.push("http://localhost:5173".to_string());
+        origins.push("http://localhost:4173".to_string());
+    }
+    origins
+        .into_iter()
+        .filter(|origin| !origin.is_empty())
+        .filter_map(|origin| HeaderValue::from_str(&origin).ok())
+        .collect()
 }
 
 fn cors_layer(app_url: &str) -> CorsLayer {
@@ -428,5 +434,15 @@ mod tests {
         assert!(!origins
             .iter()
             .any(|origin| origin.contains("evil") || origin.contains('*')));
+        // Dev-server origins must not be trusted for a production app URL.
+        assert!(!origins.iter().any(|origin| origin.contains(":5173")));
+    }
+
+    #[test]
+    fn cors_includes_dev_origins_only_for_local_app_urls() {
+        let origins = cors_origins("http://localhost:3000");
+        let origins: Vec<&str> = origins.iter().map(|v| v.to_str().unwrap()).collect();
+        assert!(origins.contains(&"http://localhost:5173"));
+        assert!(origins.contains(&"http://localhost:4173"));
     }
 }

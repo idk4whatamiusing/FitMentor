@@ -80,11 +80,39 @@ export const reviewMedia = createServerFn({ method: "POST" })
   )
   .handler(({ data }) => callAi<AiReviewResult>("/v1/vision/review", data, 320_000));
 
+/**
+ * iPhone HEIC/HEIF (and AVIF) uploads are re-encoded to WebP locally: the
+ * inference pipeline only accepts jpeg/png/webp images.
+ */
+async function convertUnsupportedImage(blob: Blob): Promise<Blob> {
+  if (!["image/heic", "image/heif", "image/avif"].includes(blob.type)) return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image processing is unavailable.");
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const converted = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.85),
+    );
+    if (!converted) throw new Error("Could not read that photo.");
+    return converted;
+  } catch {
+    throw new Error("Could not read that photo. Try a JPEG or PNG instead.");
+  }
+}
+
 /** Upload one blob straight to S3 via a presigned URL, returning its AI key. */
 export async function uploadAiBlob(blob: Blob): Promise<AiAttachment> {
   // Browser recordings (webm/mp4) are converted to WAV locally: the ASR
   // worker's audio loader accepts wav/mp3 but rejects webm.
-  const uploadBlob = blob.type.startsWith("audio/") ? await convertAudioBlobToWav(blob) : blob;
+  const imageBlob = await convertUnsupportedImage(blob);
+  const uploadBlob = imageBlob.type.startsWith("audio/")
+    ? await convertAudioBlobToWav(imageBlob)
+    : imageBlob;
   const contentType = uploadBlob.type || "application/octet-stream";
   const request = await requestAiUpload({ data: { contentType, size: uploadBlob.size } });
   if (!request.ok) throw new Error(request.error);

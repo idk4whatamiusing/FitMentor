@@ -68,7 +68,7 @@ pub fn attachments_from_value(value: &Value) -> Result<Vec<AttachmentInput>, Api
 fn kind_for_key(key: &str) -> Option<&'static str> {
     let ext = key.rsplit('.').next()?.to_ascii_lowercase();
     match ext.as_str() {
-        "jpg" | "jpeg" | "png" | "webp" | "gif" => Some("image"),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "heif" => Some("image"),
         "wav" | "mp3" | "ogg" | "weba" | "m4a" => Some("audio"),
         "pdf" => Some("pdf"),
         _ => None,
@@ -105,6 +105,18 @@ pub async fn resolve_attachments(
             .ok_or_else(|| ApiError::BadRequest("unsupported media type".into()))?;
         if ext_kind != attachment.kind {
             return Err(ApiError::BadRequest("media kind mismatch".into()));
+        }
+        // Verify the actual stored size, not the client-declared one from
+        // presign time, before handing the object to inference.
+        let max_bytes = match attachment.kind.as_str() {
+            "image" => media::MAX_IMAGE_BYTES as u64,
+            "audio" => media::MAX_AUDIO_BYTES as u64,
+            _ => media::MAX_PDF_BYTES as u64,
+        };
+        match store.object_size(&attachment.key).await {
+            Some(size) if size <= max_bytes => {}
+            Some(_) => return Err(ApiError::BadRequest("uploaded file is too large".into())),
+            None => return Err(ApiError::BadRequest("could not read uploaded media".into())),
         }
         keys.push(attachment.key.clone());
         if attachment.kind == "pdf" {

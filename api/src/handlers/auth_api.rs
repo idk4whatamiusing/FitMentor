@@ -179,6 +179,7 @@ async fn create_google_session(
 // SHA-256-hashed with TTLs and are single-use.
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EmailSignupRequest {
     email: String,
     password: String,
@@ -188,17 +189,20 @@ struct EmailSignupRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EmailLoginRequest {
     email: String,
     password: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TokenRequest {
     token: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ResetPasswordRequest {
     token: String,
     #[serde(rename = "newPassword")]
@@ -206,6 +210,7 @@ struct ResetPasswordRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetPasswordRequest {
     #[serde(rename = "currentPassword")]
     current_password: Option<String>,
@@ -763,7 +768,8 @@ pub async fn email_signup(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| value.chars().take(80).collect::<String>());
+        .map(|value| value.chars().take(80).collect::<String>())
+        .filter(|value| !crate::handlers::user::is_reserved_display_name(value));
     // Hash before the existence check so timing does not distinguish new and
     // existing addresses.
     let hash = hash_password_value(&request.password)?;
@@ -1319,7 +1325,10 @@ fn totp_encrypt(config: &crate::config::Config, plaintext: &str) -> Result<Strin
     if config.jwt_secret.is_empty() {
         return Err(ApiError::Internal("JWT_SECRET is not configured".into()));
     }
-    let key = Sha256::digest(config.jwt_secret.as_bytes());
+    // Dedicated subkey so rotating JWT_SECRET does not lock out enrolled 2FA.
+    let mut key_material = config.jwt_secret.as_bytes().to_vec();
+    key_material.extend_from_slice(b":fitmentor-totp-v1");
+    let key = Sha256::digest(&key_material);
     let cipher = Aes256Gcm::new_from_slice(&key).expect("32-byte key");
     let mut nonce_bytes = [0u8; 12];
     nonce_bytes.copy_from_slice(&Uuid::new_v4().into_bytes()[..12]);
@@ -1345,15 +1354,27 @@ fn totp_decrypt(config: &crate::config::Config, stored: &str) -> Option<String> 
     if combined.len() < 13 {
         return None;
     }
-    let key = Sha256::digest(config.jwt_secret.as_bytes());
+    let mut key_material = config.jwt_secret.as_bytes().to_vec();
+    key_material.extend_from_slice(b":fitmentor-totp-v1");
+    let key = Sha256::digest(&key_material);
     let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
-    let plaintext = cipher
-        .decrypt(Nonce::from_slice(&combined[..12]), &combined[12..])
-        .ok()?;
+    // Fall back to the pre-subkey derivation for secrets encrypted before
+    // the dedicated TOTP subkey was introduced.
+    let plaintext = match cipher.decrypt(Nonce::from_slice(&combined[..12]), &combined[12..]) {
+        Ok(plaintext) => plaintext,
+        Err(_) => {
+            let legacy_key = Sha256::digest(config.jwt_secret.as_bytes());
+            let legacy = Aes256Gcm::new_from_slice(&legacy_key).ok()?;
+            legacy
+                .decrypt(Nonce::from_slice(&combined[..12]), &combined[12..])
+                .ok()?
+        }
+    };
     String::from_utf8(plaintext).ok()
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TotpCodeRequest {
     code: Option<String>,
     #[serde(rename = "recoveryCode")]
@@ -1489,6 +1510,7 @@ pub async fn totp_disable(
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TotpLoginRequest {
     code: Option<String>,
     #[serde(rename = "recoveryCode")]

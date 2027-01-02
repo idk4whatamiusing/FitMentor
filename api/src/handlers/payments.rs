@@ -331,10 +331,6 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: By
             tracing::info!(event_type, "duplicate Polar webhook ignored");
             return Ok(Json(json!({ "received": true })));
         }
-    } else {
-        tracing::warn!(
-            "legacy Polar webhook signature without webhook-id; replay protection is limited"
-        );
     }
     tracing::info!(event_type, "Polar webhook received");
 
