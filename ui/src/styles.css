@@ -373,3 +373,44 @@ html[data-platform="android"] * {
   opacity: 0.05;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
 }
+
+/* Footer night sky: deep olive-black with layered CSS stars + twinkle. */
+.starfield {
+  background-color: #141a0b;
+  background-image:
+    radial-gradient(ellipse 90% 55% at 50% 115%, rgba(216, 27, 122, 0.14), transparent 65%),
+    radial-gradient(ellipse 70% 45% at 85% 100%, rgba(95, 112, 49, 0.18), transparent 60%),
+    linear-gradient(180deg, #1b2410 0%, #141a0b 55%, #0d1207 100%);
+}
+
+.starfield::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1.6px),
+    radial-gradient(rgba(255,255,255,0.55) 1px, transparent 1.4px),
+    radial-gradient(rgba(255,122,176,0.8) 1.5px, transparent 2.2px),
+    radial-gradient(rgba(255,255,255,0.35) 1px, transparent 1.5px);
+  background-size: 640px 640px, 430px 430px, 520px 520px, 280px 280px;
+  background-position: 0 0, 120px 180px, 260px 90px, 60px 320px;
+  animation: star-twinkle 5s ease-in-out infinite alternate;
+}
+
+.starfield::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(rgba(255,255,255,0.95) 1.5px, transparent 3px),
+    radial-gradient(rgba(169,190,110,0.8) 2px, transparent 3.5px),
+    radial-gradient(rgba(255,255,255,0.7) 1.5px, transparent 3px);
+  background-size: 900px 900px, 760px 760px, 1100px 1100px;
+  background-position: 200px 140px, 480px 420px, 80px 560px;
+  animation: star-twinkle 7s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes star-twinkle {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}

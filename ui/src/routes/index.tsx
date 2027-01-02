@@ -188,25 +188,6 @@ function Landing() {
   };
 
 
-  const [headerOnLight, setHeaderOnLight] = useState(false);
-  useEffect(() => {
-    const el = document.getElementById("footer");
-    if (!el) return;
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        // Hysteresis: hide once the footer mostly covers the screen, show
-        // again once it drops below a third — no flicker mid-slide.
-        if (entry.intersectionRatio >= 0.6) {
-          setHeaderOnLight(true);
-        } else if (entry.intersectionRatio <= 0.35) {
-          setHeaderOnLight(false);
-        }
-      },
-      { threshold: [0.35, 0.6] },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
 
   const startTo = loggedIn ? "/home" : "/signup";
 
@@ -464,11 +445,7 @@ function Landing() {
     <MotionConfig reducedMotion="user">
     <div className="landing-bg relative min-h-screen text-ink [color-scheme:light]">
       <div aria-hidden className="grain-overlay" />
-      <header
-        className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${
-          headerOnLight ? "text-ink" : "text-white"
-        }`}
-      >
+      <header className="fixed inset-x-0 top-0 z-50 text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
           <Wordmark href="/" />
           <nav className="hidden items-center gap-8 md:flex" aria-label="Sections">
@@ -480,11 +457,7 @@ function Landing() {
               <a
                 key={label}
                 href={`#${["train", "fuel", "coach"][idx as number]}`}
-                className={`label-micro transition-colors ${
-                  headerOnLight
-                    ? "text-ink/70 hover:text-ink"
-                    : "text-white/85 hover:text-white"
-                }`}
+                className="label-micro text-white/85 transition-colors hover:text-white"
               >
                 {label}
               </a>
@@ -503,11 +476,7 @@ function Landing() {
           <div className="flex items-center gap-2">
             <Link
               to={startTo}
-              className={`hidden min-h-11 items-center rounded-full border px-5 text-xs font-semibold transition-colors sm:inline-flex ${
-                  headerOnLight
-                    ? "border-ink/30 text-ink hover:bg-ink hover:text-cream"
-                    : "border-white/70 text-white hover:bg-white hover:text-ink"
-                }`}
+              className="hidden min-h-11 items-center rounded-full border border-white/70 px-5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-ink sm:inline-flex"
             >
               {loggedIn ? "Open app" : "Start free"}
             </Link>
@@ -715,16 +684,16 @@ function Landing() {
                 </div>
               </section>
 
-              <section id="footer" className="landing-bg sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-ink shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
-                <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-10 pt-4">
-                  <div className="border-t border-ink/10 pt-6">
+              <section id="footer" className="starfield sticky top-[96px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] px-5 pt-24 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)] lg:px-8">
+                <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between gap-8 overflow-y-auto pb-10 pt-4">
+                  <div className="border-t border-white/15 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
-                        <Wordmark className="text-ink" />
-                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-ink/60">
+                        <Wordmark className="text-white" />
+                        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/65">
                           Fitness coaching that fits home kitchens, small gyms, and busy weeks — everywhere.
                         </p>
-                        <ul className="mt-4 space-y-1.5 text-xs font-semibold text-ink/70">
+                        <ul className="mt-4 space-y-1.5 text-xs font-semibold text-white/75">
                           <li>✓ Workouts that adapt to your equipment</li>
                           <li>✓ Meals from your own kitchen</li>
                           <li>✓ A coach that knows your plan</li>
@@ -739,35 +708,35 @@ function Landing() {
                       </div>
                       <div className="flex gap-12">
                         <div>
-                          <p className="label-micro text-ink/50">Product</p>
-                          <ul className="mt-3 space-y-2 text-sm text-ink/70">
+                          <p className="label-micro text-white/50">Product</p>
+                          <ul className="mt-3 space-y-2 text-sm text-white/75">
                             <li>
-                              <a href="#train" className="hover:text-ink">
+                              <a href="#train" className="hover:text-white">
                                 Training
                               </a>
                             </li>
                             <li>
-                              <a href="#fuel" className="hover:text-ink">
+                              <a href="#fuel" className="hover:text-white">
                                 Nutrition
                               </a>
                             </li>
                             <li>
-                              <a href="#coach" className="hover:text-ink">
+                              <a href="#coach" className="hover:text-white">
                                 Coach
                               </a>
                             </li>
                           </ul>
                         </div>
                         <div>
-                          <p className="label-micro text-ink/50">Account</p>
-                          <ul className="mt-3 space-y-2 text-sm text-ink/70">
+                          <p className="label-micro text-white/50">Account</p>
+                          <ul className="mt-3 space-y-2 text-sm text-white/75">
                             <li>
-                              <Link to={startTo} className="hover:text-ink">
+                              <Link to={startTo} className="hover:text-white">
                                 {loggedIn ? "Dashboard" : "Create account"}
                               </Link>
                             </li>
                             <li>
-                              <Link to="/signin" className="hover:text-ink">
+                              <Link to="/signin" className="hover:text-white">
                                 Sign in
                               </Link>
                             </li>
@@ -777,16 +746,16 @@ function Landing() {
                     </div>
                   </div>
                 </div>
-                <div aria-hidden className="pointer-events-none select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-ink/[0.07] lg:pl-8">
+                <div aria-hidden className="pointer-events-none relative z-0 select-none whitespace-nowrap pl-5 font-wordmark text-[13vw] font-bold leading-none text-white/[0.08] lg:pl-8">
                   FITMENTOR
                 </div>
-                <div className="mx-auto flex w-full max-w-5xl flex-col pb-16 pt-2">
-                  <div className="border-t border-ink/10 pt-6">
+                <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-col pb-16 pt-2">
+                  <div className="border-t border-white/15 pt-6">
                     <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
                       <div>
-                        <p className="text-[11px] text-ink/50">© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
+                        <p className="text-[11px] text-white/55">© {new Date().getFullYear()} FitMentor. All rights reserved.</p>
                       </div>
-                      <p className="text-[11px] text-ink/50">Train · Fuel · Recover · Repeat</p>
+                      <p className="text-[11px] text-white/55">Train · Fuel · Recover · Repeat</p>
                     </div>
                   </div>
                 </div>
