@@ -16,12 +16,12 @@ import {
   friendlyPasskeyError,
   passkeysSupported,
 } from "@/utils/passkey";
-import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/components/Paywall";
+import { storedPlanIntent, storePlanIntent, validPaidTier } from "@/utils/plans";
 import { useServerFn } from "@tanstack/react-start";
 import { proxyAdminUnlock } from "@/services/api-proxy";
 import { isNative } from "@/utils/platform";
 import { SectionLabel, Wordmark } from "@/components/editorial";
-import authImg from "@/assets/photos/auth-gym.jpg";
+import authImg from "@/assets/photos/auth-gym.webp";
 
 function GoogleIcon({ className }: { className?: string }) {
   return (
@@ -288,17 +288,28 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
 
   if (checking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-screen items-center justify-center bg-background"
+      >
+        <div role="status" className="flex items-center gap-3 text-sm text-muted-foreground">
+          <span
+            aria-hidden
+            className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent"
+          />
           Checking your session…
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="grid min-h-screen bg-background lg:grid-cols-[1.05fr_0.95fr]">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-screen bg-background lg:grid-cols-[1.05fr_0.95fr]"
+    >
       <div className="relative flex min-h-screen flex-col px-5 py-6 sm:px-10 lg:px-16">
         <div className="flex items-center justify-between">
           <Wordmark href="/" />
@@ -370,13 +381,17 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
             ) : null}
 
             <button
+              type="button"
               onClick={continueWithGoogle}
               disabled={loading || (isSignup && !agreed)}
               className="group mt-9 flex w-full items-center justify-between rounded-full bg-foreground py-2 pl-5 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
             >
               <span className="flex items-center gap-3">
                 {loading ? (
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-background/40 border-t-background" />
+                  <span
+                    aria-hidden
+                    className="h-5 w-5 animate-spin rounded-full border-2 border-background/40 border-t-background"
+                  />
                 ) : (
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white">
                     <GoogleIcon className="h-4 w-4" />
@@ -414,6 +429,8 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   <input
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value)}
+                    aria-invalid={emailError ? true : undefined}
+                    aria-describedby={emailError ? "auth-error" : undefined}
                     inputMode={totpUseRecovery ? "text" : "numeric"}
                     autoComplete="one-time-code"
                     autoFocus
@@ -423,7 +440,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   />
                 </label>
                 {emailError ? (
-                  <p role="alert" className="text-sm text-red-500">
+                  <p id="auth-error" role="alert" className="text-sm text-red-500">
                     {emailError}
                   </p>
                 ) : null}
@@ -490,8 +507,11 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   <label className="block">
                     <span className="label-micro text-muted-foreground">Email</span>
                     <input
-                      type="text" inputMode="email"
+                      type="email"
+                      inputMode="email"
                       autoComplete="email"
+                      aria-invalid={emailError ? true : undefined}
+                      aria-describedby={emailError ? "auth-error" : undefined}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
@@ -499,7 +519,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                     />
                   </label>
                   {emailError ? (
-                    <p role="alert" className="text-sm text-red-500">
+                    <p id="auth-error" role="alert" className="text-sm text-red-500">
                       {emailError}
                     </p>
                   ) : null}
@@ -540,38 +560,55 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 <label className="block">
                   <span className="label-micro text-muted-foreground">Email</span>
                   <input
-                    type="text" inputMode="email"
+                    // Sign-in also accepts a bare admin username, so only
+                    // enforce the email input type on the signup form.
+                    type={isSignup ? "email" : "text"}
+                    inputMode="email"
                     autoComplete="email"
+                    aria-invalid={emailError ? true : undefined}
+                    aria-describedby={emailError ? "auth-error" : undefined}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
                     className={`${inputClass} mt-1.5`}
                   />
                 </label>
-                <label className="block">
-                  <span className="label-micro text-muted-foreground">Password</span>
-                  <span className="relative mt-1.5 block">
+                <div>
+                  <label
+                    htmlFor="auth-password"
+                    className="label-micro text-muted-foreground"
+                  >
+                    Password
+                  </label>
+                  <div className="relative mt-1.5">
                     <input
+                      id="auth-password"
                       type={showPassword ? "text" : "password"}
                       autoComplete={isSignup ? "new-password" : "current-password"}
+                      aria-invalid={emailError ? true : undefined}
+                      aria-describedby={emailError ? "auth-error" : undefined}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={isSignup ? "At least 10 characters" : "Your password"}
-                      className={`${inputClass} pr-11`}
+                      className={`${inputClass} pr-12`}
                     />
                     <button
                       type="button"
-                      tabIndex={-1}
                       aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                      className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden />
+                      )}
                     </button>
-                  </span>
-                </label>
+                  </div>
+                </div>
                 {emailError ? (
-                  <p role="alert" className="text-sm text-red-500">
+                  <p id="auth-error" role="alert" className="text-sm text-red-500">
                     {emailError}
                   </p>
                 ) : null}
@@ -642,6 +679,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         <img
           src={authImg}
           alt="Athlete training in a dark gym"
+          width={1200}
+          height={1600}
+          loading="lazy"
+          decoding="async"
           className="absolute inset-0 h-full w-full object-cover opacity-80"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/30 to-transparent" />
@@ -666,6 +707,6 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

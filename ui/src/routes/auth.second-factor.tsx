@@ -12,8 +12,15 @@ import {
   passkeysSupported,
 } from "@/utils/passkey";
 
+import { pageHead } from "@/utils/seo";
+
 export const Route = createFileRoute("/auth/second-factor")({
-  head: () => ({ meta: [{ title: "Verify it's you — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Verify it's you — FitMentor",
+      description: "Complete two-factor or passkey verification to finish signing in to FitMentor.",
+      noindex: true,
+    }),
   component: SecondFactor,
 });
 
@@ -98,7 +105,11 @@ function SecondFactor() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen items-center justify-center bg-background px-4 py-10"
+    >
       <div className="w-full max-w-sm">
         <span className="inline-flex rounded-full bg-orange/15 p-3">
           <ShieldCheck className="h-5 w-5 text-orange" aria-hidden />
@@ -113,8 +124,11 @@ function SecondFactor() {
         </p>
 
         {!loaded ? (
-          <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+          <p role="status" className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
+            <span
+              aria-hidden
+              className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent"
+            />
             Loading…
           </p>
         ) : !ctx ? (
@@ -138,7 +152,7 @@ function SecondFactor() {
                 onClick={() => void usePasskey()}
                 className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
               >
-                <Fingerprint className="h-4 w-4" />
+                <Fingerprint className="h-4 w-4" aria-hidden />
                 {busy ? "Waiting for passkey…" : "Use passkey"}
               </button>
             ) : null}
@@ -150,6 +164,8 @@ function SecondFactor() {
                 <input
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "second-factor-error" : undefined}
                   inputMode={useRecovery ? "text" : "numeric"}
                   autoComplete="one-time-code"
                   autoFocus={!canPasskey}
@@ -159,7 +175,7 @@ function SecondFactor() {
                 />
               </label>
               {error ? (
-                <p role="alert" className="text-sm text-red-500">
+                <p id="second-factor-error" role="alert" className="text-sm text-red-500">
                   {error}
                 </p>
               ) : null}
@@ -187,6 +203,6 @@ function SecondFactor() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

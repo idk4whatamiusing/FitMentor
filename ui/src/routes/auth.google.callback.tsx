@@ -2,9 +2,15 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { exchangeGoogleCode } from "@/utils/oauth";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/auth/google/callback")({
-  head: () => ({ meta: [{ title: "Signing in — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Signing in — FitMentor",
+      description: "Completing Google sign-in for FitMentor.",
+      noindex: true,
+    }),
   component: GoogleCallback,
 });
 
@@ -98,11 +104,18 @@ function GoogleCallback() {
   }, []);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <div className="flex items-center gap-3 text-muted-foreground">
-        <span className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen items-center justify-center bg-background"
+    >
+      <div role="status" className="flex items-center gap-3 text-muted-foreground">
+        <span
+          aria-hidden
+          className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent"
+        />
         Signing you in…
       </div>
-    </div>
+    </main>
   );
 }

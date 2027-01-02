@@ -32,13 +32,16 @@ export function LegalPage({
           </Link>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-5 pb-24 pt-12">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-24 pt-12">
         <p className="label-micro text-orange">Legal</p>
         <h1 className="mt-3 text-4xl font-semibold leading-[1.02] tracking-[-0.04em] sm:text-5xl">
           {title}
         </h1>
         <p className="mt-3 text-sm text-muted-foreground">Last updated: {updated}</p>
-        <div className="mt-8 rounded-2xl border border-border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground">
+        <div
+          role="note"
+          className="mt-8 rounded-2xl border border-border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground"
+        >
           <span className="font-medium text-foreground">Working draft.</span> This page describes
           the app&apos;s current practices and is pending review by qualified legal counsel. It is
           not legal advice, and final wording, jurisdiction-specific terms, and contact details must

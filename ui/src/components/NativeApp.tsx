@@ -133,7 +133,11 @@ export function NativeAuthGate({
   if (!guarded) return <>{children}</>;
   if (guarded && result?.allowed && bioNeeded) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-5">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-screen items-center justify-center bg-background px-5"
+      >
         <div className="w-full max-w-sm text-center">
           <span className="inline-flex rounded-full bg-orange/15 p-4">
             <Fingerprint className="h-6 w-6 text-orange" aria-hidden />
@@ -150,10 +154,15 @@ export function NativeAuthGate({
           <button
             type="button"
             disabled={bioBusy}
+            aria-busy={bioBusy}
             onClick={() => void unlockBiometric()}
             className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
           >
-            {bioBusy ? <Loader className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-4 w-4" />}
+            {bioBusy ? (
+              <Loader className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Fingerprint className="h-4 w-4" aria-hidden />
+            )}
             Unlock with biometrics
           </button>
           <button
@@ -164,15 +173,23 @@ export function NativeAuthGate({
             Sign out instead
           </button>
         </div>
-      </div>
+      </main>
     );
   }
   if (result?.path !== pathname) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background" role="status">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-screen items-center justify-center bg-background"
+        role="status"
+      >
         <span className="sr-only">Checking your session</span>
-        <span className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
-      </div>
+        <span
+          aria-hidden
+          className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent"
+        />
+      </main>
     );
   }
   return <>{result.allowed ? children : notFound}</>;

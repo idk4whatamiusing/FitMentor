@@ -1,12 +1,9 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import Lenis from "lenis";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   motion,
   MotionConfig,
   useMotionValue,
-  useMotionValueEvent,
-  type MotionValue,
   useReducedMotion,
   useScroll,
   useSpring,
@@ -16,12 +13,12 @@ import { Apple, ArrowRight, Check, Dumbbell, Flame, Play, Sparkles, X } from "lu
 import { checkSession } from "@/utils/oauth";
 import { isNative } from "@/utils/platform";
 import { restoreSavedTheme } from "@/utils/theme";
-import { PaywallDialog } from "@/components/Paywall";
-import { fetchSubscription } from "@/services/sync";
-import { recordLandingVisit } from "@/services/api-proxy";
-import { getPlanName, saveSubscription, type PlanTier } from "@/utils/subscription";
-import { toast } from "sonner";
-import { useServerFn } from "@tanstack/react-start";
+import type { PlanTier } from "@/utils/subscription";
+import {
+  LANDING_STRUCTURED_DATA,
+  OG_IMAGE_URL,
+  pageHead,
+} from "@/utils/seo";
 import {
   Pill,
   PrimaryLink,
@@ -29,29 +26,38 @@ import {
   Wordmark,
 } from "@/components/editorial";
 import { cn } from "@/utils/cn";
-import gymImg from "@/assets/photos/gym-rack.jpg";
-import communityImg from "@/assets/photos/community-class.jpg";
-import heroImg from "@/assets/photos/hero-ropes-bright.jpg";
-import trainImg from "@/assets/photos/train-ropes.jpg";
-import fuelImg from "@/assets/photos/fuel-thali.jpg";
-import coachImg from "@/assets/photos/coach-portrait.jpg";
-import progressImg from "@/assets/photos/progress-track.jpg";
+import gymImg from "@/assets/photos/gym-rack.webp";
+import communityImg from "@/assets/photos/community-class.webp";
+import heroImg from "@/assets/photos/hero-ropes-bright.webp";
+import trainImg from "@/assets/photos/train-ropes.webp";
+import fuelImg from "@/assets/photos/fuel-thali.webp";
+import coachImg from "@/assets/photos/coach-portrait.webp";
+import progressImg from "@/assets/photos/progress-track.webp";
+
+// The pricing modal pulls in checkout/sync code; load it only when opened.
+const PaywallDialog = lazy(() =>
+  import("@/components/Paywall").then((module) => ({ default: module.PaywallDialog })),
+);
 
 export const Route = createFileRoute("/")({
   // The native shell opens the app, not the marketing page.
   beforeLoad: () => {
     if (isNative()) throw redirect({ to: "/signin", replace: true });
   },
-  head: () => ({
-    meta: [
-      { title: "FitMentor — Train like you mean it" },
-      {
-        name: "description",
-        content:
-          "Transform your body with personalized workouts, meals from your own kitchen, and an AI coach that keeps you consistent — anywhere in the world.",
-      },
-    ],
-  }),
+  head: () => {
+    const seo = pageHead({
+      title: "FitMentor — Train like you mean it",
+      description:
+        "Transform your body with personalized workouts, meals from your own kitchen, and an AI coach that keeps you consistent — anywhere in the world.",
+      path: "/",
+      image: OG_IMAGE_URL,
+      structuredData: LANDING_STRUCTURED_DATA,
+    });
+    return {
+      meta: seo.meta,
+      links: seo.links,
+    };
+  },
   component: Landing,
 });
 
@@ -71,12 +77,6 @@ const maskedLine = {
   hidden: { y: "115%" },
   show: { y: "0%", transition: { duration: 0.85, ease: EASE } },
 };
-const revealProps = {
-  initial: "hidden",
-  whileInView: "show",
-  viewport: { once: true, margin: "-80px" },
-} as const;
-
 /** One headline line inside its mask (padding keeps descenders unclipped). */
 function Mask({
   children,
@@ -160,7 +160,6 @@ function Landing() {
 
   // Hero depth: mouse tilt (desktop) + scroll drift, springs for smoothness.
   const heroRef = useRef<HTMLElement>(null);
-  const lenisRef = useRef<Lenis | null>(null);
   const reduceMotion = useReducedMotion();
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
@@ -366,6 +365,8 @@ function Landing() {
         <img
           src={trainImg}
           alt="Athlete training with battle ropes"
+          width={1200}
+          height={900}
           loading="lazy"
           decoding="async"
           className="aspect-[16/9] w-full object-cover sm:aspect-[3/1]"
@@ -434,11 +435,46 @@ function Landing() {
   );
 
   const panels = [
-    { id: "train", photo: gymImg, alt: "Strength training equipment", content: trainContent },
-    { id: "fuel", photo: fuelImg, alt: "A home-cooked meal spread", content: fuelContent },
-    { id: "coach", photo: coachImg, alt: "Athlete training with free weights", content: coachContent },
-    { id: "timetable", photo: communityImg, alt: "A group training together", content: timetableContent },
-    { id: "progress", photo: progressImg, alt: "Runners on a track", content: progressContent },
+    {
+      id: "train",
+      photo: gymImg,
+      width: 1200,
+      height: 900,
+      alt: "Strength training equipment",
+      content: trainContent,
+    },
+    {
+      id: "fuel",
+      photo: fuelImg,
+      width: 1200,
+      height: 900,
+      alt: "A home-cooked meal spread",
+      content: fuelContent,
+    },
+    {
+      id: "coach",
+      photo: coachImg,
+      width: 900,
+      height: 1100,
+      alt: "Athlete training with free weights",
+      content: coachContent,
+    },
+    {
+      id: "timetable",
+      photo: communityImg,
+      width: 1200,
+      height: 800,
+      alt: "A group training together",
+      content: timetableContent,
+    },
+    {
+      id: "progress",
+      photo: progressImg,
+      width: 1200,
+      height: 800,
+      alt: "Runners on a track",
+      content: progressContent,
+    },
   ];
 
   return (
@@ -493,8 +529,8 @@ function Landing() {
       {/* Hero */}
 
       {/* Card stack: each full-screen card sticks; the next covers it. */}
-      <div className="relative">
-      <section id="hero" ref={heroRef} onMouseMove={onHeroMouse} className="sticky top-0 flex h-svh flex-col justify-end overflow-hidden rounded-t-[2rem] bg-slate-500 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
+      <main id="main-content" tabIndex={-1} className="relative">
+      <section id="hero" aria-label="FitMentor overview" ref={heroRef} onMouseMove={onHeroMouse} className="sticky top-0 flex h-svh flex-col justify-end overflow-hidden rounded-t-[2rem] bg-slate-500 text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
         <motion.div
           className="absolute inset-0"
           style={reduceMotion ? undefined : { y: photoScrollY }}
@@ -502,8 +538,11 @@ function Landing() {
         >
           <motion.img
             src={heroImg}
-            alt="Athlete training on a Pilates reformer"
+            alt="Athlete training with battle ropes"
+            width={1200}
+            height={900}
             fetchPriority="high"
+            decoding="async"
             style={
               reduceMotion
                 ? { filter: "brightness(1.12) saturate(1.05)" }
@@ -606,6 +645,8 @@ function Landing() {
                   <img
                     src={panel.photo}
                     alt={panel.alt}
+                    width={panel.width}
+                    height={panel.height}
                     loading="lazy"
                     decoding="async"
                     className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
@@ -632,10 +673,12 @@ function Landing() {
               ))}
 
               {/* Pricing panel */}
-              <section id="pricing" className="sticky top-[48px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
+              <section id="pricing" aria-labelledby="pricing-title" className="sticky top-[48px] flex h-svh flex-col overflow-hidden rounded-t-[2rem] bg-[#141A0B] text-white shadow-[0_-18px_50px_rgba(0,0,0,0.45)]">
                 <img
                   src={trainImg}
-                  alt="Athlete training with battle ropes"
+                  alt=""
+                  width={1200}
+                  height={900}
                   loading="lazy"
                   decoding="async"
                   className="absolute inset-0 h-full w-full scale-[1.15] object-cover"
@@ -655,7 +698,7 @@ function Landing() {
                     <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-orange/15 blur-3xl" />
                     <div className="relative">
                       <SectionLabel className="justify-center text-white/60">Plans</SectionLabel>
-                      <h2 className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl">
+                      <h2 id="pricing-title" className="mx-auto mt-5 max-w-2xl text-balance text-white text-3xl font-semibold uppercase leading-[0.98] tracking-[-0.04em] sm:text-5xl sm:leading-[0.95] lg:text-6xl">
                         Simple plans from ₹99/month.
                       </h2>
                       <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-white/70">
@@ -674,7 +717,7 @@ function Landing() {
                             setPaywallTier("premium");
                             setPaywallOpen(true);
                           }}
-                          className="inline-flex min-h-12 items-center gap-2 rounded-full border border-ink/25 px-7 text-sm font-semibold text-ink transition-colors hover:bg-ink hover:text-cream"
+                          className="inline-flex min-h-12 items-center gap-2 rounded-full border border-white/40 px-7 text-sm font-semibold text-white transition-colors hover:bg-white hover:text-ink"
                         >
                           View plans
                         </button>
@@ -768,17 +811,24 @@ function Landing() {
                   </div>
                 </div>
               </section>
-      </div>
+      </main>
 
 
       {downloadUrl && !dlBarDismissed ? (
-        <div className="fixed inset-x-3 bottom-5 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5">
+        <aside
+          aria-label="Get the FitMentor app"
+          className="fixed inset-x-3 bottom-5 z-40 flex items-center gap-3 rounded-full border border-ink/10 bg-white/95 py-2.5 pl-5 pr-2.5 text-ink shadow-xl backdrop-blur sm:inset-x-auto sm:right-5 lg:bottom-5"
+        >
           <p className="flex-1 text-sm font-semibold">Get the FitMentor app</p>
           <a
             href={downloadUrl}
             className="inline-flex min-h-10 items-center gap-2 rounded-full bg-orange px-4 text-sm font-semibold text-white"
           >
-            {platform === "ios" ? <Apple className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            {platform === "ios" ? (
+              <Apple className="h-4 w-4" aria-hidden />
+            ) : (
+              <Play className="h-4 w-4" aria-hidden />
+            )}
             Download
           </a>
           <button
@@ -794,19 +844,23 @@ function Landing() {
             }}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink/60 transition-colors hover:bg-ink/5 hover:text-ink"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden />
           </button>
-        </div>
+        </aside>
       ) : null}
 
-      <PaywallDialog
-        open={paywallOpen}
-        preselected={paywallTier}
-        onClose={() => {
-          setPaywallOpen(false);
-          setPaywallTier(null);
-        }}
-      />
+      {paywallOpen ? (
+        <Suspense fallback={null}>
+          <PaywallDialog
+            open={paywallOpen}
+            preselected={paywallTier}
+            onClose={() => {
+              setPaywallOpen(false);
+              setPaywallTier(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
     </MotionConfig>
   );

@@ -14,7 +14,7 @@ import { ArrowLeft, ArrowUpRight, Check } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { PrimaryButton, SectionLabel, Wordmark } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { WELCOME_PAYWALL_KEY } from "@/components/Paywall";
+import { WELCOME_PAYWALL_KEY } from "@/utils/plans";
 import { recordAttribution } from "@/utils/oauth";
 
 export const Route = createFileRoute("/onboarding")({
@@ -193,7 +193,7 @@ function Onboarding() {
           </ol>
         </aside>
 
-        <main className="pt-2 lg:pt-8">
+        <main id="main-content" tabIndex={-1} className="pt-2 lg:pt-8">
           <div className="flex gap-1.5 lg:hidden">
             {Array.from({ length: 9 }).map((_, i) => (
               <span

@@ -1,8 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LegalPage, LegalSection } from "@/components/LegalPage";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/terms")({
-  head: () => ({ meta: [{ title: "Terms of Service — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Terms of Service — FitMentor",
+      description:
+        "The rules for using FitMentor, including accounts, health disclaimers, community content, AI-generated guidance, and subscriptions.",
+      path: "/terms",
+    }),
   component: TermsPage,
 });
 

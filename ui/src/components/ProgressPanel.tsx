@@ -20,7 +20,6 @@ import {
 } from "@/utils/milestones";
 import { FileText, Share2 } from "lucide-react";
 import { toast } from "sonner";
-import { jsPDF } from "jspdf";
 import { SharePostDialog } from "@/components/SharePostDialog";
 import type { ShareCard } from "@/utils/community";
 import { PageHeader, PrimaryButton, SectionLabel, StatBlock } from "@/components/editorial";
@@ -39,127 +38,136 @@ function awardDate(value: string): string {
   });
 }
 
-function exportPDF(logs: DailyLog[], streak: number, profile: ReturnType<typeof loadProfile>) {
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
-  const pageW = 210;
-  let y = 20;
+async function exportPDF(
+  logs: DailyLog[],
+  streak: number,
+  profile: ReturnType<typeof loadProfile>,
+) {
+  try {
+    const { jsPDF } = await import("jspdf");
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const pageW = 210;
+    let y = 20;
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(22);
-  doc.text("FitMentor — Progress Report", pageW / 2, y, { align: "center" });
-  y += 10;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(22);
+    doc.text("FitMentor — Progress Report", pageW / 2, y, { align: "center" });
+    y += 10;
 
-  doc.setFontSize(9);
-  doc.setTextColor(100);
-  doc.text(
-    `Generated: ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`,
-    pageW / 2,
-    y,
-    { align: "center" },
-  );
-  y += 10;
+    doc.setFontSize(9);
+    doc.setTextColor(100);
+    doc.text(
+      `Generated: ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`,
+      pageW / 2,
+      y,
+      { align: "center" },
+    );
+    y += 10;
 
-  if (profile) {
+    if (profile) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(0);
+      doc.text("Profile summary", 20, y);
+      y += 6;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Name: ${profile.name}`, 20, y);
+      y += 5;
+      doc.text(
+        `Age: ${profile.age}  |  Height: ${profile.heightCm} cm  |  Weight: ${profile.weightKg} kg`,
+        20,
+        y,
+      );
+      y += 5;
+      doc.text(
+        `Goal: ${GOAL_LABEL[profile.goal]}  |  Diet: ${profile.diet}  |  Days/Week: ${profile.daysPerWeek}`,
+        20,
+        y,
+      );
+      y += 8;
+    }
+
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
-    doc.setTextColor(0);
-    doc.text("Profile summary", 20, y);
+    doc.text("7-day summary", 20, y);
     y += 6;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.text(`Name: ${profile.name}`, 20, y);
-    y += 5;
-    doc.text(
-      `Age: ${profile.age}  |  Height: ${profile.heightCm} cm  |  Weight: ${profile.weightKg} kg`,
-      20,
-      y,
-    );
-    y += 5;
-    doc.text(
-      `Goal: ${GOAL_LABEL[profile.goal]}  |  Diet: ${profile.diet}  |  Days/Week: ${profile.daysPerWeek}`,
-      20,
-      y,
-    );
-    y += 8;
-  }
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text("7-day summary", 20, y);
-  y += 6;
+    const headers = ["Date", "Water", "Sleep", "Steps", "Protein", "Workout"];
+    const colW = [28, 20, 20, 22, 22, 22];
 
-  const headers = ["Date", "Water", "Sleep", "Steps", "Protein", "Workout"];
-  const colW = [28, 20, 20, 22, 22, 22];
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  let x = 20;
-  headers.forEach((h, i) => {
-    doc.text(h, x, y);
-    x += colW[i];
-  });
-  y += 4;
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  logs.forEach((l) => {
-    x = 20;
-    const vals = [
-      new Date(l.date).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
-      `${l.water} glasses`,
-      `${l.sleep}h`,
-      l.steps.toString(),
-      `${l.proteinG}g`,
-      l.workoutDone ? "Yes" : "No",
-    ];
-    vals.forEach((v, i) => {
-      doc.text(v, x, y);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    let x = 20;
+    headers.forEach((h, i) => {
+      doc.text(h, x, y);
       x += colW[i];
     });
     y += 4;
-    if (y > 280) {
-      doc.addPage();
-      y = 20;
-    }
-  });
 
-  y += 4;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.text(
-    `Streak: ${streak} days  |  Workouts this week: ${logs.filter((l) => l.workoutDone).length}`,
-    20,
-    y,
-  );
-  y += 8;
-
-  if (profile) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
-    doc.text("Health report", 20, y);
-    y += 6;
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.text(`Current weight: ${profile.weightKg} kg`, 20, y);
-    y += 5;
-    const avgProtein =
-      logs.filter((l) => l.proteinG).reduce((s, l) => s + l.proteinG, 0) /
-      Math.max(1, logs.filter((l) => l.proteinG).length);
-    doc.text(`Average daily protein: ${avgProtein.toFixed(0)}g`, 20, y);
-    y += 5;
-    const avgSleep =
-      logs.filter((l) => l.sleep).reduce((s, l) => s + l.sleep, 0) /
-      Math.max(1, logs.filter((l) => l.sleep).length);
-    doc.text(`Average sleep: ${avgSleep.toFixed(1)}h`, 20, y);
-    y += 5;
-    const totalWater = logs.reduce((s, l) => s + l.water, 0);
-    doc.text(`Total water (7d): ${totalWater} glasses`, 20, y);
-    y += 8;
-    doc.text("Stay consistent. Every small step counts.", pageW / 2, y, { align: "center" });
-  }
+    doc.setFontSize(8);
+    logs.forEach((l) => {
+      x = 20;
+      const vals = [
+        new Date(l.date).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+        `${l.water} glasses`,
+        `${l.sleep}h`,
+        l.steps.toString(),
+        `${l.proteinG}g`,
+        l.workoutDone ? "Yes" : "No",
+      ];
+      vals.forEach((v, i) => {
+        doc.text(v, x, y);
+        x += colW[i];
+      });
+      y += 4;
+      if (y > 280) {
+        doc.addPage();
+        y = 20;
+      }
+    });
 
-  doc.save("FitMentor_Progress_Report.pdf");
-  toast.success("PDF downloaded");
+    y += 4;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text(
+      `Streak: ${streak} days  |  Workouts this week: ${logs.filter((l) => l.workoutDone).length}`,
+      20,
+      y,
+    );
+    y += 8;
+
+    if (profile) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text("Health report", 20, y);
+      y += 6;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Current weight: ${profile.weightKg} kg`, 20, y);
+      y += 5;
+      const avgProtein =
+        logs.filter((l) => l.proteinG).reduce((s, l) => s + l.proteinG, 0) /
+        Math.max(1, logs.filter((l) => l.proteinG).length);
+      doc.text(`Average daily protein: ${avgProtein.toFixed(0)}g`, 20, y);
+      y += 5;
+      const avgSleep =
+        logs.filter((l) => l.sleep).reduce((s, l) => s + l.sleep, 0) /
+        Math.max(1, logs.filter((l) => l.sleep).length);
+      doc.text(`Average sleep: ${avgSleep.toFixed(1)}h`, 20, y);
+      y += 5;
+      const totalWater = logs.reduce((s, l) => s + l.water, 0);
+      doc.text(`Total water (7d): ${totalWater} glasses`, 20, y);
+      y += 8;
+      doc.text("Stay consistent. Every small step counts.", pageW / 2, y, { align: "center" });
+    }
+
+    doc.save("FitMentor_Progress_Report.pdf");
+    toast.success("PDF downloaded");
+  } catch {
+    toast.error("Could not create the PDF. Please try again.");
+  }
 }
 
 export default function ProgressPanel() {
@@ -318,7 +326,7 @@ export default function ProgressPanel() {
                 <Share2 className="h-3.5 w-3.5" /> Share week
               </button>
               <button
-                onClick={() => exportPDF(logs, streak, profile)}
+                onClick={() => void exportPDF(logs, streak, profile)}
                 className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
               >
                 <FileText className="h-3.5 w-3.5" /> Export PDF
@@ -382,7 +390,7 @@ export default function ProgressPanel() {
             </div>
             <PrimaryButton
               arrow="right"
-              onClick={() => exportPDF(logs, streak, profile)}
+              onClick={() => void exportPDF(logs, streak, profile)}
               className="self-start"
             >
               Download report

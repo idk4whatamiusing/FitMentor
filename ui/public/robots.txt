@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Disallow: /home
+Disallow: /train
+Disallow: /food
+Disallow: /coach
+Disallow: /community
+Disallow: /settings
+Disallow: /onboarding
+Disallow: /exercise/
+Disallow: /admin
+Disallow: /auth/
+Disallow: /api/
+
+Sitemap: https://app.fitmentor.gt.tc/sitemap.xml

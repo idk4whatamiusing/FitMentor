@@ -6,9 +6,19 @@ import { SectionLabel } from "@/components/editorial";
 import videos from "@/data/exercise-videos.json";
 import { useEffect, useState } from "react";
 import { isNative } from "@/utils/platform";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/exercise/$name")({
-  head: ({ params }) => ({ meta: [{ title: `${params.name} — FitMentor` }] }),
+  head: ({ params }) => {
+    const exercise = EXERCISE_LIBRARY.find((item) => item.name === params.name);
+    return pageHead({
+      title: `${params.name} — FitMentor`,
+      description: exercise
+        ? `Learn ${params.name}: form cues, common mistakes, and a video demonstration in the FitMentor exercise library.`
+        : "Exercise form cues and a video demonstration in the FitMentor library.",
+      noindex: true,
+    });
+  },
   component: ExerciseDetail,
 });
 

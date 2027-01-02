@@ -2,9 +2,15 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { requestPasswordReset, resetEmailPassword } from "@/utils/oauth";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/auth/reset")({
-  head: () => ({ meta: [{ title: "Reset password — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Reset password — FitMentor",
+      description: "Request a FitMentor password reset link or choose a new password.",
+      noindex: true,
+    }),
   component: ResetPassword,
 });
 
@@ -71,7 +77,11 @@ function ResetPassword() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen items-center justify-center bg-background px-4 py-10"
+    >
       <div className="w-full max-w-sm">
         <p className="label-micro text-orange">Password</p>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
@@ -79,7 +89,7 @@ function ResetPassword() {
         </h1>
 
         {done ? (
-          <div className="mt-5 text-center">
+          <div role="status" className="mt-5 text-center">
             <p className="text-sm leading-relaxed text-muted-foreground">
               Password updated. Sign in with your new password.
             </p>
@@ -92,33 +102,47 @@ function ResetPassword() {
           </div>
         ) : token ? (
           <form onSubmit={submitReset} className="mt-6 space-y-3">
-            <label className="block">
-              <span className="label-micro text-muted-foreground">New password</span>
-              <span className="relative mt-1.5 block">
+            <div>
+              <label
+                htmlFor="reset-new-password"
+                className="label-micro text-muted-foreground"
+              >
+                New password
+              </label>
+              <div className="relative mt-1.5">
                 <input
+                  id="reset-new-password"
                   type={show ? "text" : "password"}
                   autoComplete="new-password"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "reset-error" : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 10 characters"
-                  className={`${inputClass} pr-11`}
+                  className={`${inputClass} pr-12`}
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
                   aria-label={show ? "Hide password" : "Show password"}
+                  aria-pressed={show}
                   onClick={() => setShow((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground"
                 >
-                  {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {show ? (
+                    <EyeOff className="h-4 w-4" aria-hidden />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden />
+                  )}
                 </button>
-              </span>
-            </label>
+              </div>
+            </div>
             <label className="block">
               <span className="label-micro text-muted-foreground">Confirm new password</span>
               <input
                 type={show ? "text" : "password"}
                 autoComplete="new-password"
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "reset-error" : undefined}
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
                 placeholder="Same password again"
@@ -126,7 +150,7 @@ function ResetPassword() {
               />
             </label>
             {error ? (
-              <p role="alert" className="text-sm text-red-500">
+              <p id="reset-error" role="alert" className="text-sm text-red-500">
                 {error}
               </p>
             ) : null}
@@ -143,7 +167,10 @@ function ResetPassword() {
             </p>
           </form>
         ) : sent ? (
-          <p className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground">
+          <p
+            role="status"
+            className="mt-6 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-foreground"
+          >
             If an account exists for <span className="font-medium">{email.trim()}</span>, a reset
             link is on its way. Check your inbox (and spam folder).
           </p>
@@ -154,6 +181,8 @@ function ResetPassword() {
               <input
                 type="email"
                 autoComplete="email"
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "reset-error" : undefined}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
@@ -161,7 +190,7 @@ function ResetPassword() {
               />
             </label>
             {error ? (
-              <p role="alert" className="text-sm text-red-500">
+              <p id="reset-error" role="alert" className="text-sm text-red-500">
                 {error}
               </p>
             ) : null}
@@ -183,6 +212,6 @@ function ResetPassword() {
           </form>
         )}
       </div>
-    </div>
+    </main>
   );
 }

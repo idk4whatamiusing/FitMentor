@@ -21,6 +21,7 @@ import { NativeApp, NativeAuthGate } from "../components/NativeApp";
 import { BroadcastBanner } from "../components/BroadcastBanner";
 import { EmailVerifyBanner } from "../components/EmailVerifyBanner";
 import appCss from "../styles.css?url";
+import { OG_IMAGE_URL, SITE_NAME } from "@/utils/seo";
 
 function initTheme() {
   if (typeof document !== "undefined") {
@@ -44,7 +45,11 @@ if (typeof document !== "undefined") {
 
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-5 text-center">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen flex-col items-center justify-center bg-background px-5 text-center"
+    >
       <p className="label-micro text-orange">404</p>
       <h1 className="mt-5 text-6xl font-semibold leading-none tracking-[-0.05em] sm:text-8xl">
         Lost rep.
@@ -57,9 +62,11 @@ function NotFoundComponent() {
         className="mt-8 inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5"
       >
         Back home
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink">↗</span>
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink" aria-hidden>
+          ↗
+        </span>
       </Link>
-    </div>
+    </main>
   );
 }
 
@@ -71,7 +78,11 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   }, [error]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-5 text-center">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen flex-col items-center justify-center bg-background px-5 text-center"
+    >
       <p className="label-micro text-orange">Error</p>
       <h1 className="mt-5 text-5xl font-semibold leading-[0.95] tracking-[-0.05em] sm:text-7xl">
         That set didn't load.
@@ -81,6 +92,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
       </p>
       <div className="mt-8 flex flex-wrap justify-center gap-2">
         <button
+          type="button"
           onClick={() => {
             router.invalidate();
             reset();
@@ -96,7 +108,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
           Go home
         </a>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -140,7 +152,23 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         content: "Personalized workouts, meals from your own kitchen, and an AI coach in your pocket.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { property: "og:site_name", content: SITE_NAME },
+      { property: "og:locale", content: "en_US" },
+      { property: "og:image", content: OG_IMAGE_URL },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      {
+        property: "og:image:alt",
+        content: "Athlete training with battle ropes on FitMentor",
+      },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "FitMentor — Train like you mean it" },
+      {
+        name: "twitter:description",
+        content:
+          "Personalized workouts, meals from your own kitchen, and an AI coach in your pocket.",
+      },
+      { name: "twitter:image", content: OG_IMAGE_URL },
     ],
     links: [
       {
@@ -178,6 +206,12 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-foreground focus:px-5 focus:py-3 focus:text-sm focus:font-semibold focus:text-background"
+      >
+        Skip to content
+      </a>
       <NativeApp />
       <EmailVerifyBanner />
       <BroadcastBanner />

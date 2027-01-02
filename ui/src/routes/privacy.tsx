@@ -1,8 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LegalPage, LegalSection } from "@/components/LegalPage";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/privacy")({
-  head: () => ({ meta: [{ title: "Privacy Policy — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Privacy Policy — FitMentor",
+      description:
+        "How FitMentor collects, uses, stores, and protects your account, fitness, and community data — and the controls available to you.",
+      path: "/privacy",
+    }),
   component: PrivacyPage,
 });
 

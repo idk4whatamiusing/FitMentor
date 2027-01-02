@@ -1871,10 +1871,11 @@ function SettingsPage() {
           </Link>
           <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
           <div className="ml-auto flex min-w-56 flex-1 items-center gap-2 rounded-full border border-border bg-background px-4 sm:max-w-xs">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search settings"
               placeholder="Search settings…"
               className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
@@ -1942,9 +1943,12 @@ function SettingsPage() {
               </div>
             </aside>
 
-            <main className={section ? "block" : "hidden lg:block"} aria-label={SECTIONS.find((s) => s.id === visibleSection)?.label}>
+            <section
+              className={section ? "block" : "hidden lg:block"}
+              aria-label={SECTIONS.find((s) => s.id === visibleSection)?.label}
+            >
               {panes[visibleSection]}
-            </main>
+            </section>
           </div>
         )}
       </div>

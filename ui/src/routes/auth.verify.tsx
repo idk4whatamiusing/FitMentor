@@ -1,9 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { verifyEmailToken } from "@/utils/oauth";
+import { pageHead } from "@/utils/seo";
 
 export const Route = createFileRoute("/auth/verify")({
-  head: () => ({ meta: [{ title: "Verifying your email — FitMentor" }] }),
+  head: () =>
+    pageHead({
+      title: "Verifying your email — FitMentor",
+      description: "Verify your email address for FitMentor.",
+      noindex: true,
+    }),
   component: VerifyEmail,
 });
 
@@ -35,18 +41,29 @@ function VerifyEmail() {
   }, []);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen items-center justify-center bg-background px-4"
+    >
       <div className="w-full max-w-sm text-center">
         {status === "checking" && (
           <>
-            <div className="flex items-center justify-center gap-3 text-muted-foreground">
-              <span className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+            <h1 className="sr-only">Verifying your email</h1>
+            <div
+              role="status"
+              className="flex items-center justify-center gap-3 text-muted-foreground"
+            >
+              <span
+                aria-hidden
+                className="h-5 w-5 animate-spin rounded-full border-2 border-foreground border-t-transparent"
+              />
               <span className="text-sm">Verifying your email…</span>
             </div>
           </>
         )}
         {status === "done" && (
-          <>
+          <div role="status">
             <p className="label-micro text-orange">Verified</p>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
               Your email is verified.
@@ -60,7 +77,7 @@ function VerifyEmail() {
             >
               Continue
             </a>
-          </>
+          </div>
         )}
         {status === "error" && (
           <>
@@ -81,6 +98,6 @@ function VerifyEmail() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

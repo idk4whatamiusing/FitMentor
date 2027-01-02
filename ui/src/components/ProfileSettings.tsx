@@ -24,7 +24,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 // Canonical plan list lives in Paywall.tsx (single source of truth for the
 // landing page, paywall popup, and settings). Re-exported for compatibility.
-import { PLANS } from "@/components/Paywall";
+import { PLANS } from "@/utils/plans";
 export { PLANS };
 
 export function ProfileSettings() {

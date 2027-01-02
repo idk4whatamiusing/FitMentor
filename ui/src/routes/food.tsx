@@ -14,7 +14,7 @@ import { MediaCard, PageHeader, Pill, ProgressBar, SectionLabel } from "@/compon
 import { SharePostDialog } from "@/components/SharePostDialog";
 import type { ShareCard } from "@/utils/community";
 import { cn } from "@/utils/cn";
-import fuelImg from "@/assets/photos/fuel-thali.jpg";
+import fuelImg from "@/assets/photos/fuel-thali.webp";
 
 export const Route = createFileRoute("/food")({
   head: () => ({ meta: [{ title: "Food — FitMentor" }] }),

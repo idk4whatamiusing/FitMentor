@@ -121,6 +121,8 @@ export function MobileShell({
       )}
 
       <main
+        id="main-content"
+        tabIndex={-1}
         className={cn(
           "mx-auto w-full",
           wide ? "max-w-7xl" : "max-w-6xl",
