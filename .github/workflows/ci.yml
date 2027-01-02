@@ -107,16 +107,21 @@ jobs:
       - name: Run Lighthouse on production build
         run: |
           set -euo pipefail
+          cd ui
           export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
-          npx --yes wrangler@4.116.0 pages dev ui/dist --port 8788 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 &
+          npx --yes wrangler@4.116.0 pages dev dist --port 8788 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 &
           WRANGLER_PID=$!
           trap 'kill "$WRANGLER_PID" 2>/dev/null || true' EXIT
-          for i in $(seq 1 40); do
+          for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8788/ >/dev/null; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8788/ >/dev/null
-          npm --workspace ui run test:lighthouse
+          if ! curl -fsS http://127.0.0.1:8788/ >/dev/null; then
+            echo "Wrangler failed to start:"
+            cat /tmp/wrangler.log
+            exit 1
+          fi
+          npm run test:lighthouse
 
   api:
     name: Rust API (api)
