@@ -1,30 +1,20 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
 import type { Profile, DailyLog } from "@fitmentor/shared";
-import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { bearerHeaders, getSessionToken } from "@/utils/web-session";
 import { emptyMilestones, type MilestoneAward, type MilestonesResponse } from "@/utils/milestones";
 
-const SESSION_COOKIE = "fitmentor_session";
+const API_URL = () => getEnv("API_URL").replace(/\/+$/, "");
 
-async function resolveSession() {
-  const raw = getCookie(SESSION_COOKIE);
-  if (!raw) return null;
-  return resolveSessionFromToken(raw, getRequestClientIp());
+function userHeaders(token: string, extra: Record<string, string> = {}): Record<string, string> {
+  return bearerHeaders(token, { "Content-Type": "application/json", ...extra });
 }
 
 export const fetchProfile = createServerFn({ method: "GET" }).handler(async () => {
-  const session = await resolveSession();
-  if (!session) return null;
-  const apiUrl = getEnv("API_URL");
-  const apiKey = getEnv("API_SHARED_SECRET");
-  if (!apiKey) return null;
-  const res = await fetch(`${apiUrl}/v1/user/me`, {
-    headers: {
-      "X-Api-Key": apiKey,
-      "X-User-Id": session.sub,
-      "X-User-Email": session.email,
-    },
+  const token = getSessionToken();
+  if (!token) return null;
+  const res = await fetch(`${API_URL()}/v1/user/me`, {
+    headers: userHeaders(token),
   });
   if (!res.ok) return null;
   const json: unknown = await res.json();
@@ -38,21 +28,13 @@ export const fetchProfile = createServerFn({ method: "GET" }).handler(async () =
 export const syncProfile = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as Profile)
   .handler(async ({ data: profile }) => {
-    const session = await resolveSession();
-    if (!session) return { ok: false, error: "no_session" } as const;
+    const token = getSessionToken();
+    if (!token) return { ok: false, error: "no_session" } as const;
 
-    const apiUrl = getEnv("API_URL");
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!apiKey) return { ok: false, error: "api_key_not_configured" } as const;
+    const headers = userHeaders(token);
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "X-Api-Key": apiKey,
-      "X-User-Id": session.sub,
-      "X-User-Email": session.email,
-    };
-
-    await fetch(`${apiUrl}/v1/user/me`, { headers }).catch(() => {});
+    // Ensure the API has a user row before saving the profile.
+    await fetch(`${API_URL()}/v1/user/me`, { headers }).catch(() => {});
 
     const body = {
       name: profile.name,
@@ -73,7 +55,7 @@ export const syncProfile = createServerFn({ method: "POST" })
       notificationPrefs: profile.notificationPrefs ?? { reply: true, reshare: true, follow: true },
     };
 
-    const res = await fetch(`${apiUrl}/v1/user/profile`, {
+    const res = await fetch(`${API_URL()}/v1/user/profile`, {
       method: "PUT",
       headers,
       body: JSON.stringify(body),
@@ -87,24 +69,14 @@ export const syncProfile = createServerFn({ method: "POST" })
     return { ok: true } as const;
   });
 
-function avatarHeaders(session: { sub: string; email: string }, apiKey: string) {
-  return {
-    "Content-Type": "application/json",
-    "X-Api-Key": apiKey,
-    "X-User-Id": session.sub,
-    "X-User-Email": session.email,
-  };
-}
-
 export const requestAvatarUpload = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { contentType: string; size: number })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return null;
-    const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar/upload-url`, {
+    const token = getSessionToken();
+    if (!token) return null;
+    const res = await fetch(`${API_URL()}/v1/user/avatar/upload-url`, {
       method: "POST",
-      headers: avatarHeaders(session, apiKey),
+      headers: userHeaders(token),
       body: JSON.stringify(data),
     });
     if (!res.ok) return null;
@@ -121,12 +93,11 @@ export const requestAvatarUpload = createServerFn({ method: "POST" })
 export const saveAvatar = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { key: string })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return null;
-    const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar`, {
+    const token = getSessionToken();
+    if (!token) return null;
+    const res = await fetch(`${API_URL()}/v1/user/avatar`, {
       method: "POST",
-      headers: avatarHeaders(session, apiKey),
+      headers: userHeaders(token),
       body: JSON.stringify(data),
     });
     if (!res.ok) return null;
@@ -134,12 +105,11 @@ export const saveAvatar = createServerFn({ method: "POST" })
   });
 
 export const removeAvatar = createServerFn({ method: "POST" }).handler(async () => {
-  const session = await resolveSession();
-  const apiKey = getEnv("API_SHARED_SECRET");
-  if (!session || !apiKey) return null;
-  const res = await fetch(`${getEnv("API_URL")}/v1/user/avatar`, {
+  const token = getSessionToken();
+  if (!token) return null;
+  const res = await fetch(`${API_URL()}/v1/user/avatar`, {
     method: "DELETE",
-    headers: avatarHeaders(session, apiKey),
+    headers: userHeaders(token),
   });
   if (!res.ok) return null;
   return (await res.json()) as { data?: { profile?: Profile } };
@@ -148,19 +118,11 @@ export const removeAvatar = createServerFn({ method: "POST" }).handler(async () 
 export const syncWorkoutDone = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { workoutDone: boolean })
   .handler(async ({ data: { workoutDone } }) => {
-    const session = await resolveSession();
-    if (!session) return { ok: false };
-    const apiUrl = getEnv("API_URL");
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!apiKey) return { ok: false };
-    const res = await fetch(`${apiUrl}/v1/logs/today`, {
+    const token = getSessionToken();
+    if (!token) return { ok: false };
+    const res = await fetch(`${API_URL()}/v1/logs/today`, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": apiKey,
-        "X-User-Id": session.sub,
-        "X-User-Email": session.email,
-      },
+      headers: userHeaders(token),
       body: JSON.stringify({ workoutDone }),
     });
     const json = (await res.json().catch(() => null)) as {
@@ -170,39 +132,23 @@ export const syncWorkoutDone = createServerFn({ method: "POST" })
   });
 
 export const fetchSubscription = createServerFn({ method: "POST" }).handler(async () => {
-    const session = await resolveSession();
-    if (!session) return { data: { subscription: null } };
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!apiKey) return { data: { subscription: null } };
-    const res = await fetch(`${getEnv("API_URL")}/v1/user/subscription`, {
-      method: "GET",
-      headers: {
-        "X-Api-Key": apiKey,
-        "X-User-Id": session.sub,
-      },
-    });
-    if (!res.ok) return { data: { subscription: null } };
-    return res.json();
+  const token = getSessionToken();
+  if (!token) return { data: { subscription: null } };
+  const res = await fetch(`${API_URL()}/v1/user/subscription`, {
+    method: "GET",
+    headers: userHeaders(token),
   });
-
-
-function logHeaders(session: { sub: string; email: string }, apiKey: string) {
-  return {
-    "Content-Type": "application/json",
-    "X-Api-Key": apiKey,
-    "X-User-Id": session.sub,
-    "X-User-Email": session.email,
-  };
-}
+  if (!res.ok) return { data: { subscription: null } };
+  return res.json();
+});
 
 export const fetchLogRange = createServerFn({ method: "GET" })
   .validator((d: unknown) => d as { from: string; to: string })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return [] as DailyLog[];
-    const url = `${getEnv("API_URL")}/v1/logs?from=${encodeURIComponent(data.from)}&to=${encodeURIComponent(data.to)}`;
-    const res = await fetch(url, { headers: logHeaders(session, apiKey) });
+    const token = getSessionToken();
+    if (!token) return [] as DailyLog[];
+    const url = `${API_URL()}/v1/logs?from=${encodeURIComponent(data.from)}&to=${encodeURIComponent(data.to)}`;
+    const res = await fetch(url, { headers: userHeaders(token) });
     if (!res.ok) return [] as DailyLog[];
     const json = (await res.json()) as { data?: { logs?: DailyLog[] } };
     return json?.data?.logs ?? [];
@@ -223,12 +169,11 @@ export const upsertTodayLog = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as DailyLog)
   .handler(async ({ data }) => {
     if (isEmptyLog(data)) return { ok: true, awarded: [] as MilestoneAward[] };
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return { ok: false, awarded: [] as MilestoneAward[] };
-    const res = await fetch(`${getEnv("API_URL")}/v1/logs/today`, {
+    const token = getSessionToken();
+    if (!token) return { ok: false, awarded: [] as MilestoneAward[] };
+    const res = await fetch(`${API_URL()}/v1/logs/today`, {
       method: "PUT",
-      headers: logHeaders(session, apiKey),
+      headers: userHeaders(token),
       body: JSON.stringify({
         water: data.water,
         sleep: data.sleep,
@@ -247,11 +192,10 @@ export const upsertTodayLog = createServerFn({ method: "POST" })
 
 export const fetchMilestones = createServerFn({ method: "GET" }).handler(
   async (): Promise<MilestonesResponse> => {
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey) return emptyMilestones();
-    const res = await fetch(`${getEnv("API_URL")}/v1/milestones`, {
-      headers: logHeaders(session, apiKey),
+    const token = getSessionToken();
+    if (!token) return emptyMilestones();
+    const res = await fetch(`${API_URL()}/v1/milestones`, {
+      headers: userHeaders(token),
     });
     if (!res.ok) return emptyMilestones();
     const json = (await res.json()) as { data?: MilestonesResponse };
@@ -262,14 +206,13 @@ export const fetchMilestones = createServerFn({ method: "GET" }).handler(
 export const syncLocalLogs = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { logs: DailyLog[] })
   .handler(async ({ data }) => {
-    const session = await resolveSession();
-    const apiKey = getEnv("API_SHARED_SECRET");
-    if (!session || !apiKey || data.logs.length === 0) {
+    const token = getSessionToken();
+    if (!token || data.logs.length === 0) {
       return { ok: false, inserted: 0, awarded: [] as MilestoneAward[] };
     }
-    const res = await fetch(`${getEnv("API_URL")}/v1/logs/sync`, {
+    const res = await fetch(`${API_URL()}/v1/logs/sync`, {
       method: "POST",
-      headers: logHeaders(session, apiKey),
+      headers: userHeaders(token),
       body: JSON.stringify({ logs: data.logs }),
     });
     if (!res.ok) return { ok: false, inserted: 0, awarded: [] as MilestoneAward[] };

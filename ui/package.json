@@ -13,7 +13,9 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "preview:mobile": "VITE_API_URL=/ VITE_FORCE_NATIVE=1 FITMENTOR_TARGET=mobile vite build && node scripts/prepare-mobile.mjs && node scripts/serve-mobile.mjs"
+    "preview:mobile": "VITE_API_URL=/ VITE_FORCE_NATIVE=1 FITMENTOR_TARGET=mobile vite build && node scripts/prepare-mobile.mjs && node scripts/serve-mobile.mjs",
+    "test:e2e": "playwright test",
+    "test:lighthouse": "lhci autorun"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^11.0.0",
@@ -70,14 +72,9 @@
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^13.1.1",
-    "graphql": "^16.14.2",
-    "graphql-request": "^7.4.0",
-    "gsap": "^3.15.0",
     "input-otp": "^1.4.2",
     "jspdf": "^4.2.1",
-    "lenis": "^1.3.26",
     "lucide-react": "^0.575.0",
-    "motion": "^13.1.1",
     "react": "^19.2.0",
     "react-day-picker": "^9.14.0",
     "react-dom": "^19.2.0",
@@ -100,8 +97,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.32.0",
+    "@lhci/cli": "^0.18.0",
     "@lovable.dev/vite-tanstack-config": "2.6.4",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.16.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

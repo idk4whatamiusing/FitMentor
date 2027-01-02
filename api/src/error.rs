@@ -13,6 +13,22 @@ pub enum ApiError {
     ServiceUnavailable(String),
     NotFound,
     Internal(String),
+    /// Status + machine-readable code + safe client message.
+    Coded {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
+}
+
+impl ApiError {
+    pub fn coded(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self::Coded {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -41,6 +57,11 @@ impl IntoResponse for ApiError {
                     "Internal server error".to_string(),
                 )
             }
+            ApiError::Coded {
+                status,
+                code,
+                message,
+            } => (status, code, message),
         };
 
         (

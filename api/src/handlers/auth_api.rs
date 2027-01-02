@@ -151,6 +151,7 @@ async fn create_google_session(
     identity: &GoogleIdentity,
 ) -> Result<(Value, GoogleSession), ApiError> {
     let user = upsert_identity(state, identity).await?;
+    crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
     let session = if totp_required_for_user(&user) {
         let challenge = issue_challenge(
             state,
@@ -1131,29 +1132,6 @@ pub async fn landing_visit(
         )
         .await;
     }
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// POST /v1/auth/platform-login — API-key callers (Pages web login) record
-/// a web login for platform split metrics. Body: { platform }.
-pub async fn platform_login(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    crate::auth::require_api_key(&headers, &state.config)?;
-    let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let raw = parsed
-        .get("platform")
-        .and_then(Value::as_str)
-        .unwrap_or("web")
-        .to_lowercase();
-    let platform = match raw.as_str() {
-        "ios" | "android" | "native" => "native",
-        "web" => "web",
-        _ => "unknown",
-    };
-    crate::handlers::quota::bump_analytics_day(&state.dynamo, &format!("login:{platform}")).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2270,54 +2248,119 @@ pub async fn passkey_login_finish(State(state): State<AppState>, body: Bytes) ->
     Ok(Json(email_auth_response(&token, &user)))
 }
 
-#[derive(serde::Deserialize)]
-struct SecondFactorStatusRequest {
-    sub: String,
+#[derive(Deserialize)]
+struct GoogleWebAuthRequest {
+    google_sub: String,
+    email: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
-/// POST /v1/auth/second-factor/status — does this account require a second
-/// factor after primary sign-in? (API-key callers only, e.g. web OAuth flow.)
-pub async fn second_factor_status(
+/// Decide whether the website's Google sign-in/sign-up mode is allowed.
+fn google_web_mode_check(existing: bool, mode: &str) -> Result<(), ApiError> {
+    match (mode, existing) {
+        ("signup", true) => Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            "user_exists",
+            "An account already exists with this Google account — sign in instead",
+        )),
+        ("signin", false) => Err(ApiError::coded(
+            axum::http::StatusCode::NOT_FOUND,
+            "user_not_found",
+            "No account found for this Google account — create an account to continue",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// POST /v1/auth/google/web — trusted server-to-server endpoint for the
+/// Cloudflare Pages Google OAuth flow.
+///
+/// The Pages server function exchanges Google's authorization code and verifies
+/// the ID token against its own web client ID, then hands the verified Google
+/// identity here. The API remains the single authority that decides
+/// sign-in vs sign-up, enforces bans and second factor, and mints the session
+/// token stored in the HttpOnly web cookie.
+pub async fn google_web(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
     auth::require_api_key(&headers, &state.config)?;
-    let request: SecondFactorStatusRequest =
+    let request: GoogleWebAuthRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let user = dynamo_user::find_user_fresh(&state.dynamo, &request.sub)
+
+    let google_sub = request.google_sub.trim();
+    if google_sub.is_empty()
+        || google_sub.len() > 256
+        || !google_sub
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(ApiError::BadRequest("invalid google account".into()));
+    }
+    let email = normalize_email(&request.email);
+    if !valid_email(&email) {
+        return Err(ApiError::BadRequest("Invalid email address".into()));
+    }
+    let name = request
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(80).collect::<String>())
+        .unwrap_or_else(|| email.clone());
+    let mode = request.mode.as_deref().unwrap_or("signin");
+    if mode != "signin" && mode != "signup" {
+        return Err(ApiError::BadRequest("invalid mode".into()));
+    }
+
+    let cf_sub = format!("google:{google_sub}");
+    let existing = dynamo_user::find_user_fresh(&state.dynamo, &cf_sub)
         .await
         .map_err(|_| ApiError::Internal("account lookup failed".into()))?;
-    let enabled = user.as_ref().is_some_and(totp_required_for_user);
-    Ok(Json(json!({ "required": enabled })))
-}
+    google_web_mode_check(existing.is_some(), mode)?;
+    let user_exists = existing.is_some();
+    let identity = GoogleIdentity {
+        sub: google_sub.to_string(),
+        email: email.clone(),
+        name: name.clone(),
+    };
+    let user = match existing {
+        Some(user) => user,
+        None => upsert_identity(&state, &identity).await?,
+    };
+    crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+    bump_login_platform(&state.dynamo, &headers).await;
+    let user_json = google_user_json(&user, &identity);
 
-/// POST /v1/auth/totp/challenge — issue a second-factor challenge for a sub.
-pub async fn totp_challenge(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    auth::require_api_key(&headers, &state.config)?;
-    let request: SecondFactorStatusRequest =
-        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-    let user = dynamo_user::find_user_fresh(&state.dynamo, &request.sub)
-        .await
-        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
-        .ok_or(ApiError::BadRequest("unknown account".into()))?;
-    if !totp_required_for_user(&user) {
-        return Ok(Json(json!({ "required": false })));
+    if totp_required_for_user(&user) {
+        let challenge = issue_challenge(
+            &state,
+            &format!("totp:{}", user.cf_access_sub),
+            "totp",
+            &user.cf_access_sub,
+            &user.email,
+            CHALLENGE_TTL_SECS,
+        )
+        .await?;
+        return Ok(Json(json!({
+            "ok": true,
+            "requiresTotp": true,
+            "challenge": challenge,
+            "user": user_json,
+            "userExists": user_exists,
+        })));
     }
-    let challenge = issue_challenge(
-        &state,
-        &format!("totp:{}", user.cf_access_sub),
-        "totp",
-        &user.cf_access_sub,
-        &user.email,
-        CHALLENGE_TTL_SECS,
-    )
-    .await?;
-    Ok(Json(json!({ "required": true, "challenge": challenge })))
+    let token = auth::issue_token_for_user(&state.config, &user)?;
+    Ok(Json(json!({
+        "ok": true,
+        "token": token,
+        "user": user_json,
+        "userExists": user_exists,
+    })))
 }
 
 /// POST /v1/auth/google
@@ -3039,5 +3082,25 @@ mod tests {
         assert!(!valid_password("012345678"));
         assert!(valid_password(&"x".repeat(128)));
         assert!(!valid_password(&"x".repeat(129)));
+    }
+
+    #[test]
+    fn web_google_mode_preserves_signin_and_signup_semantics() {
+        assert!(google_web_mode_check(false, "signup").is_ok());
+        assert!(google_web_mode_check(true, "signin").is_ok());
+        match google_web_mode_check(true, "signup") {
+            Err(ApiError::Coded { status, code, .. }) => {
+                assert_eq!(status, axum::http::StatusCode::CONFLICT);
+                assert_eq!(code, "user_exists");
+            }
+            other => panic!("expected coded conflict, got {other:?}"),
+        }
+        match google_web_mode_check(false, "signin") {
+            Err(ApiError::Coded { status, code, .. }) => {
+                assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+                assert_eq!(code, "user_not_found");
+            }
+            other => panic!("expected coded not found, got {other:?}"),
+        }
     }
 }

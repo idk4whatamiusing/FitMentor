@@ -13,12 +13,27 @@ performed on 2026-12-24. It intentionally contains no secret values.
   access keys in GitHub.
 - **Lambda:** environment variables are managed by Terraform in `infra/app/`.
   Current names are documented in `docs/ARCHITECTURE.md`.
-- **Cloudflare Pages:** `API_URL`, `API_SHARED_SECRET`, and `APP_URL` (plus
-  OAuth/session settings) live in the Pages project environment. The Pages
-  `API_SHARED_SECRET` must match the Lambda value.
+- **Cloudflare Pages:** `API_URL`, `API_SHARED_SECRET`, `APP_URL`,
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` live in the Pages project
+  environment. The Pages `API_SHARED_SECRET` must match the Lambda value.
+  Sessions are issued and validated by the API (HS256 JWT with token-version
+  checks); the Pages cookie only stores the issued token as
+  `HttpOnly; Secure; SameSite=Strict` (`fitmentor_session`, 7-day cookie
+  lifetime). Cloudflare KV (`fitmentor_sessions`) holds only short-lived OAuth
+  state and pending 2FA records. `SESSION_SECRET` is retired and can be
+  removed from Pages settings after this release; legacy KV session cookies
+  are rejected and users sign in again once.
 - **Media:** community uploads use the private S3 bucket
   `fitmentor-media-836090573337` with short-lived presigned URLs signed by the
-  Lambda execution role. No R2 or long-lived S3 keys are used.
+  Lambda execution role. No R2 or long-lived S3 keys are used. Versioning,
+  TLS-only policy, SSE-S3 and lifecycle expiry are managed in
+  `infra/app/media.tf`.
+- **DynamoDB:** `fitmentor-data-v1` has SSE, PITR (35 days), deletion
+  protection and Terraform `prevent_destroy`. Backups/restore drills are
+  documented in `docs/runbooks/restore-drill.md`.
+- **CSRF:** TanStack Start server functions are covered by the CSRF middleware
+  in `ui/src/start.ts`; browser session cookies are `SameSite=Strict` and
+  server-to-server API calls require `API_SHARED_SECRET` or a Bearer token.
 
 ## AWS hygiene
 
@@ -45,6 +60,18 @@ performed on 2026-12-24. It intentionally contains no secret values.
   API key, EC2 IP, and key path); `.mimocode/` stays ignored and untracked.
 - Published git history was intentionally not rewritten.
 - No live exposed credential required rotation during this audit.
+
+## Verification and operations
+
+- `docs/runbooks/incident-response.md` covers incident roles, triage,
+  containment and postmortems.
+- `docs/runbooks/data-breach.md` covers evidence preservation, credential
+  rotation and session revocation; notification obligations require counsel.
+- `docs/runbooks/restore-drill.md` covers quarterly DynamoDB PITR and S3
+  version restore drills.
+- CI runs Rust checks/tests, TypeScript, unit tests, production builds,
+  Playwright public E2E + axe WCAG checks, and Lighthouse CI on `/`, `/privacy`
+  and `/terms`.
 
 ## Local tooling notes
 

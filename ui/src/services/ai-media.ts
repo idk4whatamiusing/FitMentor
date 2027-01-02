@@ -1,7 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
-import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { bearerHeaders, getSessionToken } from "@/utils/web-session";
 import { convertAudioBlobToWav } from "@/utils/audio-wav";
 
 export type AiAttachment = { kind: "image" | "audio" | "pdf"; key: string };
@@ -27,25 +26,24 @@ export type AiReviewResult = {
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
-async function callAi<T>(path: string, body: unknown, timeoutMs: number, method = "POST"): Promise<Result<T>> {
-  const raw = getCookie("fitmentor_session");
-  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
-  const secret = getEnv("API_SHARED_SECRET");
-  if (!session || !secret) return { ok: false, error: "Sign in to use AI uploads." };
+async function callAi<T>(
+  path: string,
+  body: unknown,
+  timeoutMs: number,
+  method = "POST",
+): Promise<Result<T>> {
+  const token = getSessionToken();
+  const apiUrl = getEnv("API_URL").replace(/\/+$/, "");
+  if (!token || !apiUrl) return { ok: false, error: "Sign in to use AI uploads." };
   try {
-    const response = await fetch(`${getEnv("API_URL")}${path}`, {
+    const response = await fetch(`${apiUrl}${path}`, {
       method,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": secret,
-        "X-User-Id": session.sub,
-      },
+      headers: bearerHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const result = (await response.json().catch(() => null)) as
-      | (T & { error?: { message?: string } })
-      | null;
+      (T & { error?: { message?: string } }) | null;
     if (!response.ok || !result) {
       return {
         ok: false,
@@ -78,8 +76,7 @@ export const requestAiUpload = createServerFn({ method: "POST" })
 
 export const reviewMedia = createServerFn({ method: "POST" })
   .validator(
-    (value: unknown) =>
-      value as { purpose: string; prompt?: string; attachments: AiAttachment[] },
+    (value: unknown) => value as { purpose: string; prompt?: string; attachments: AiAttachment[] },
   )
   .handler(({ data }) => callAi<AiReviewResult>("/v1/vision/review", data, 320_000));
 
@@ -87,9 +84,7 @@ export const reviewMedia = createServerFn({ method: "POST" })
 export async function uploadAiBlob(blob: Blob): Promise<AiAttachment> {
   // Browser recordings (webm/mp4) are converted to WAV locally: the ASR
   // worker's audio loader accepts wav/mp3 but rejects webm.
-  const uploadBlob = blob.type.startsWith("audio/")
-    ? await convertAudioBlobToWav(blob)
-    : blob;
+  const uploadBlob = blob.type.startsWith("audio/") ? await convertAudioBlobToWav(blob) : blob;
   const contentType = uploadBlob.type || "application/octet-stream";
   const request = await requestAiUpload({ data: { contentType, size: uploadBlob.size } });
   if (!request.ok) throw new Error(request.error);

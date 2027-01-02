@@ -4,6 +4,7 @@ compatibility_flags = ["nodejs_compat"]
 
 pages_build_output_dir = "dist"
 
+# Ephemeral OAuth state and pending 2FA hand-offs only; sessions are API-issued JWTs.
 [[kv_namespaces]]
 binding = "fitmentor_sessions"
 id = "9b4c02d2a3cf4bce95d7950f76c2249c"
@@ -14,7 +15,6 @@ binding = "AI"
 # === Set these in Cloudflare Pages dashboard → Settings → Environment variables ===
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=
-# SESSION_SECRET=
 # APP_URL=
 # API_SHARED_SECRET=
 # API_URL=

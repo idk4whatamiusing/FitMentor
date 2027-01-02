@@ -73,3 +73,8 @@ crash.log
 # Python
 __pycache__/
 *.pyc
+
+# Playwright / Lighthouse artifacts
+ui/test-results/
+ui/playwright-report/
+ui/.lighthouseci/

@@ -132,6 +132,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/health", get(health))
         // mobile auth
         .route("/v1/auth/google", post(auth_api::google))
+        .route("/v1/auth/google/web", post(auth_api::google_web))
         .route("/v1/auth/google/device", post(auth_api::google_device))
         .route("/v1/auth/google/start", post(auth_api::google_start))
         .route("/v1/auth/google/callback", get(auth_api::google_callback))
@@ -176,28 +177,20 @@ pub fn router(state: AppState) -> Router {
             "/v1/auth/passkey/finish",
             post(auth_api::passkey_login_finish),
         )
-        .route(
-            "/v1/auth/second-factor/status",
-            post(auth_api::second_factor_status),
-        )
-        .route("/v1/auth/totp/challenge", post(auth_api::totp_challenge))
         .route("/v1/user/password", put(auth_api::set_password))
         .route("/v1/me/ban-status", get(auth_api::ban_status))
         .route("/v1/me/appeal", post(auth_api::appeal))
         .route("/v1/me/attribution", post(auth_api::attribution))
         .route("/v1/analytics/landing-visit", post(auth_api::landing_visit))
-        .route("/v1/auth/platform-login", post(auth_api::platform_login))
         // user
         .route("/v1/user/me", get(user::get_me))
         .route("/v1/user/export", get(user::export_data))
         .route("/v1/user", delete(user::delete_account))
-        .route("/v1/user/exists", get(user::exists))
         .route("/v1/user/profile", put(user::update_profile))
         .route(
             "/v1/user/profile/protein-target",
             put(user::update_protein_target),
         )
-        .route("/v1/user/sync", post(user::sync))
         .route(
             "/v1/user/avatar/upload-url",
             post(user::request_avatar_upload),

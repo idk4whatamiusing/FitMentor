@@ -3,7 +3,7 @@ import "./utils/error-capture";
 import { consumeLastCapturedError } from "./utils/error-capture";
 import { renderErrorPage } from "./utils/error-page";
 import { isPrivatePage } from "./utils/app-paths";
-import { clientIpFromHeaders, resolveSessionFromToken } from "./utils/session";
+import { readSessionToken } from "./utils/session-token";
 import { getEnv } from "./utils/env";
 import { withSecurityHeaders } from "./utils/security-headers";
 
@@ -40,32 +40,22 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 }
 
 async function coachStreamProxy(request: Request): Promise<Response> {
-  const cookie = request.headers.get("cookie") ?? "";
-  const encodedToken = cookie
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("fitmentor_session="))
-    ?.slice("fitmentor_session=".length);
-  let token = encodedToken ?? "";
-  try {
-    token = decodeURIComponent(token);
-  } catch {
-    // keep the raw cookie value
-  }
-  const session = token
-    ? await resolveSessionFromToken(token, clientIpFromHeaders(request.headers))
-    : null;
-  if (!session) {
+  const token = readSessionToken(request.headers.get("cookie"));
+  if (!token) {
     return Response.json(
       { error: { code: "unauthorized", message: "unauthorized" } },
       { status: 401 },
     );
   }
   const apiUrl = getEnv("API_URL").replace(/\/+$/, "");
-  const apiKey = getEnv("API_SHARED_SECRET");
-  if (!apiUrl || !apiKey) {
+  if (!apiUrl) {
     return Response.json(
-      { error: { code: "service_unavailable", message: "Coach is unavailable right now. Try again." } },
+      {
+        error: {
+          code: "service_unavailable",
+          message: "Coach is unavailable right now. Try again.",
+        },
+      },
       { status: 503 },
     );
   }
@@ -82,8 +72,8 @@ async function coachStreamProxy(request: Request): Promise<Response> {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Api-Key": apiKey,
-      "X-User-Id": session.sub,
+      Authorization: `Bearer ${token}`,
+      "X-Platform": "web",
     },
     body: JSON.stringify({ ...(payload as Record<string, unknown>), stream: true }),
   });
@@ -92,7 +82,10 @@ async function coachStreamProxy(request: Request): Promise<Response> {
     return new Response(
       text ||
         JSON.stringify({
-          error: { code: "service_unavailable", message: "Coach is unavailable right now. Try again." },
+          error: {
+            code: "service_unavailable",
+            message: "Coach is unavailable right now. Try again.",
+          },
         }),
       { status: upstream.status || 502, headers: { "content-type": "application/json" } },
     );
@@ -106,8 +99,7 @@ async function coachStreamProxy(request: Request): Promise<Response> {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
-      (globalThis as any).__cf_env =
-        (request as any)?.runtime?.cloudflare?.env ?? env;
+      (globalThis as any).__cf_env = (request as any)?.runtime?.cloudflare?.env ?? env;
       const url = new URL(request.url);
       if (url.pathname === "/api/coach-stream") {
         if (request.method !== "POST") {

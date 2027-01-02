@@ -6,8 +6,9 @@
 //! - DynamoDB for application data
 //! - Self-hosted llama.cpp inference service for coach chat
 //!
-//! The Cloudflare Pages front end authenticates users and calls this API
-//! server-to-server with `x-api-key` + `x-user-id`.
+//! The Cloudflare Pages front end stores the API-issued session JWT in an
+//! HttpOnly cookie and forwards it as a Bearer token; pre-auth/server-only
+//! calls use `x-api-key`.
 
 pub mod app;
 pub mod auth;

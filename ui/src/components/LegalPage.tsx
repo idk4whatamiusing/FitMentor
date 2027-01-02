@@ -33,7 +33,7 @@ export function LegalPage({
         </div>
       </header>
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-24 pt-12">
-        <p className="label-micro text-orange">Legal</p>
+        <p className="label-micro text-burnt">Legal</p>
         <h1 className="mt-3 text-4xl font-semibold leading-[1.02] tracking-[-0.04em] sm:text-5xl">
           {title}
         </h1>

@@ -50,6 +50,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+        working-directory: .
       - run: npx tsc --noEmit
       - run: node --experimental-strip-types --test tests/*.test.mjs
       - run: npm run build
@@ -69,6 +70,53 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy ui/dist --project-name=fitmentor --branch main
+
+  e2e:
+    name: E2E and accessibility
+    needs: [shared]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm --workspace ui run test:e2e
+
+  lighthouse:
+    name: Lighthouse CI
+    needs: [shared]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm --workspace ui run build
+      - name: Run Lighthouse on production build
+        run: |
+          set -euo pipefail
+          export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          npx --yes wrangler@4.116.0 pages dev ui/dist --port 8788 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 &
+          WRANGLER_PID=$!
+          trap 'kill "$WRANGLER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8788/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8788/ >/dev/null
+          npm --workspace ui run test:lighthouse
 
   api:
     name: Rust API (api)

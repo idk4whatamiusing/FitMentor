@@ -1,6 +1,8 @@
 //! Authentication:
-//! - Web (Pages server-to-server): `x-api-key` + `x-user-id`.
-//! - Mobile: `Authorization: Bearer <HS256 JWT>` issued by `/v1/auth/google`.
+//! - Web and mobile sessions: `Authorization: Bearer <HS256 JWT>` issued by
+//!   the API (web stores it in an HttpOnly cookie).
+//! - Trusted server-to-server/pre-auth calls: `x-api-key` (+ `x-user-id` for
+//!   scoped internal data routes).
 
 use base64::Engine as _;
 use chrono::Utc;

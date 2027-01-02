@@ -5,7 +5,6 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth;
@@ -97,15 +96,6 @@ pub async fn delete_account(
         "account deleted"
     );
     Ok(Json(json!({ "ok": true })))
-}
-
-pub async fn exists(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let auth_user = auth::require_user(&state, &headers).await?;
-    let exists = dynamo_user::find_user(&state.dynamo, &auth_user.user_id)
-        .await
-        .map_err(|_| account_error())?
-        .is_some();
-    Ok(Json(json!({ "exists": exists })))
 }
 
 pub async fn update_profile(
@@ -335,28 +325,4 @@ pub async fn update_protein_target(
     .await
     .map_err(|_| account_error())?;
     Ok(Json(json!({ "data": { "user": user.to_json() } })))
-}
-
-/// POST /v1/user/sync — server-to-server, own x-api-key check.
-pub async fn sync(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    auth::require_api_key(&headers, &state.config)?;
-    let body: Value =
-        serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
-
-    let cf_sub = body.get("cf_sub").and_then(Value::as_str).unwrap_or("");
-    let email = body.get("email").and_then(Value::as_str).unwrap_or("");
-    let name = body.get("name").and_then(Value::as_str).unwrap_or("");
-    if cf_sub.is_empty() || email.is_empty() {
-        return Err(ApiError::BadRequest("missing cf_sub or email".into()));
-    }
-
-    dynamo_user::clear_account_deleted(&state.dynamo, cf_sub).await;
-    let user = dynamo_user::upsert_user(&state.dynamo, cf_sub, email, Some(name))
-        .await
-        .map_err(|_| account_error())?;
-    Ok(Json(json!({
-        "ok": true,
-        "session_id": Uuid::new_v4().to_string(),
-        "user": { "id": user.id, "cf_sub": user.cf_access_sub, "email": user.email }
-    })))
 }

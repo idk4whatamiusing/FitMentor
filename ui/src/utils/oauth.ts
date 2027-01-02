@@ -1,22 +1,19 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
+import { getCookie } from "@tanstack/react-start/server";
 import {
-  getSession,
-  createSession,
-  deleteSession,
-  extractSessionId,
-  resolveSessionFromToken,
   putPendingSecondFactor,
   getPendingSecondFactor,
   deletePendingSecondFactor,
-  getPendingSecondFactorChallenge,
-  putPendingSecondFactorChallenge,
-  deletePendingSecondFactorChallenge,
   putOAuthState,
   consumeOAuthState,
-  revokeUserSessions,
-} from "@/utils/session";
+} from "@/utils/auth-state";
 import { getEnv } from "@/utils/env";
+import {
+  clearSessionCookie,
+  fetchCurrentUser,
+  getSessionToken,
+  setSessionCookie,
+} from "@/utils/web-session";
 import { useState, useEffect } from "react";
 
 type Provider = "google";
@@ -45,18 +42,6 @@ interface ProviderConfig {
   ) => Promise<{ accessToken: string; user: ProviderUser }>;
 }
 
-const SESSION_COOKIE = "fitmentor_session";
-const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
-const COOKIE_FLAGS = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MAX_AGE}`;
-
-function setSessionCookie(sid: string) {
-  setResponseHeader("Set-Cookie", `${SESSION_COOKIE}=${sid}; ${COOKIE_FLAGS}`);
-}
-
-function clearSessionCookie() {
-  setResponseHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);
-}
-
 function getAppUrl(): string {
   return getEnv("APP_URL") || "https://app.fitmentor.gt.tc";
 }
@@ -76,8 +61,7 @@ async function verifyGoogleIdToken(
   idToken: string,
   clientId: string,
 ): Promise<ProviderUser & { email: string; emailVerified: boolean }> {
-  const tokeninfoUrl =
-    getEnv("GOOGLE_TOKENINFO_URL") || "https://oauth2.googleapis.com/tokeninfo";
+  const tokeninfoUrl = getEnv("GOOGLE_TOKENINFO_URL") || "https://oauth2.googleapis.com/tokeninfo";
   const res = await fetch(`${tokeninfoUrl}?id_token=${encodeURIComponent(idToken)}`, {
     signal: AbortSignal.timeout(8000),
   });
@@ -87,9 +71,7 @@ async function verifyGoogleIdToken(
   if (issuer !== "accounts.google.com" && issuer !== "https://accounts.google.com") {
     throw new Error("id_token_invalid");
   }
-  const audiences = Array.isArray(claims.aud)
-    ? claims.aud.map(String)
-    : [String(claims.aud ?? "")];
+  const audiences = Array.isArray(claims.aud) ? claims.aud.map(String) : [String(claims.aud ?? "")];
   if (!audiences.includes(clientId)) throw new Error("id_token_invalid");
   const exp = Number(claims.exp ?? 0);
   if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) throw new Error("id_token_invalid");
@@ -176,70 +158,55 @@ async function buildAuthUrl(provider: Provider, mode?: string): Promise<string> 
 
 const codec = (d: { code: string; state: string }) => d;
 
-function getClientIp(): string {
-  try {
-    const key = Symbol.for("tanstack-start:event-storage");
-    const store = (globalThis as any)[key]?.getStore?.();
-    const event: any = store?.h3Event;
-    const headers = event?.req?.headers;
-    if (!headers) return "";
-    return headers["cf-connecting-ip"]
-      || (headers["x-forwarded-for"] as string)?.split(",")[0]?.trim()
-      || headers["x-real-ip"]
-      || "";
-  } catch {
-    return "";
-  }
-}
-
 function getApiKey(): string {
   return getEnv("API_SHARED_SECRET");
 }
 
-async function checkUserExists(sub: string): Promise<boolean | null> {
-  const apiUrl = getEnv("API_URL");
-  const apiKey = getApiKey();
-  if (!apiUrl || !apiKey) {
-    console.warn("Google sign-in account lookup is missing API configuration");
-    return null;
-  }
+async function apiJson(
+  path: string,
+  init: {
+    method?: string;
+    body?: unknown;
+    authToken?: string;
+    timeoutMs?: number;
+  } = {},
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const apiUrl = getEnv("API_URL").replace(/\/+$/, "");
+  const apiKey = init.authToken ? "" : getApiKey();
+  if (!apiUrl || (!init.authToken && !apiKey)) return { ok: false, status: 0, data: null };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Platform": "web",
+    ...(init.authToken ? { Authorization: `Bearer ${init.authToken}` } : { "X-Api-Key": apiKey }),
+  };
   try {
-    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/exists`, {
-      headers: { "X-Api-Key": apiKey, "X-User-Id": sub },
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
+    const res = await fetch(`${apiUrl}${path}`, {
+      method: init.method ?? "POST",
+      headers,
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 10000),
     });
-    if (!res.ok) {
-      console.warn("Google sign-in account lookup failed", res.status);
-      return null;
-    }
-    const data = await res.json();
-    return typeof data?.exists === "boolean" ? data.exists : null;
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
   } catch {
-    console.warn("Google sign-in account lookup could not reach the API");
-    return null;
+    return { ok: false, status: 0, data: null };
   }
 }
 
-async function syncUser(sub: string, email: string, name: string): Promise<boolean> {
-  const apiUrl = getEnv("API_URL");
-  const apiKey = getApiKey();
-  if (!apiUrl || !apiKey) return false;
-  try {
-    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/user/sync`, {
-      method: "POST",
-      headers: {
-        "X-Api-Key": apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ cf_sub: sub, email, name }),
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+function apiErrorMessage(data: any, fallback: string): string {
+  const message = data?.error?.message;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+function apiErrorCode(data: any): string {
+  const code = data?.error?.code;
+  return typeof code === "string" ? code : "";
+}
+
+function establishSession(token: string): boolean {
+  if (!token) return false;
+  setSessionCookie(token);
+  return true;
 }
 
 async function exchangeProviderCode(provider: Provider, code: string, state: string) {
@@ -259,13 +226,7 @@ async function exchangeProviderCode(provider: Provider, code: string, state: str
 
   let exchange: { accessToken: string; user: ProviderUser };
   try {
-    exchange = await cfg.exchangeToken(
-      code,
-      redirectUri,
-      clientId,
-      clientSecret,
-      codeVerifier,
-    );
+    exchange = await cfg.exchangeToken(code, redirectUri, clientId, clientSecret, codeVerifier);
   } catch (e: any) {
     return { ok: false, error: e?.message || "token_exchange_failed" } as const;
   }
@@ -273,78 +234,71 @@ async function exchangeProviderCode(provider: Provider, code: string, state: str
   const { user } = exchange;
   if (!user.id) return { ok: false, error: "userinfo_failed" } as const;
 
-  const sub = `${cfg.subPrefix}:${user.id}`;
   const email = user.email || `${user.id}@${cfg.emailFallback}`;
   const name = user.name || email;
 
-  const userExists = await checkUserExists(sub);
-  if (userExists === null) return { ok: false, error: "account_lookup_unavailable" } as const;
-
-  if (userExists && mode === "signup") {
-    return { ok: false, error: "user_exists" } as const;
-  }
-  if (!userExists && mode === "signin") {
-    return { ok: false, error: "user_not_found" } as const;
-  }
-
-  if (mode === "signup" && !userExists && !(await syncUser(sub, email, name))) {
-    return { ok: false, error: "account_creation_unavailable" } as const;
-  }
-
-  // Enrolled second factor (TOTP) also gates Google sign-in: hold the
-  // identity as a short-lived pending record until the code is verified.
-  // Fail closed if the status lookup itself fails — never fall through to a
-  // full session for a 2FA-protected account.
-  const sf = await apiJson("/v1/auth/second-factor/status", { body: { sub } });
-  if (!sf.ok || typeof sf.data?.required !== "boolean") {
-    return { ok: false, error: "second_factor_unavailable" } as const;
-  }
-  if (sf.data.required) {
-    const pendingId = await putPendingSecondFactor({
-      sub,
+  // The API owns sign-in/sign-up policy, 2FA gating and session issuance;
+  // the web server only exchanges Google's code and stores the issued token.
+  const res = await apiJson("/v1/auth/google/web", {
+    body: {
+      google_sub: user.id,
       email,
       name,
-      provider,
-      userExists: userExists ?? false,
-    });
-    if (!pendingId) {
-      return { ok: false, error: "second_factor_unavailable" } as const;
+      mode,
+    },
+  });
+
+  if (!res.ok || !res.data) {
+    const code = apiErrorCode(res.data);
+    if (code === "user_exists" || code === "user_not_found") {
+      return { ok: false, error: code } as const;
     }
+    if (res.status === 0 || res.status >= 500) {
+      return {
+        ok: false,
+        error: mode === "signup" ? "account_creation_unavailable" : "account_lookup_unavailable",
+      } as const;
+    }
+    return { ok: false, error: code || "session_create_failed" } as const;
+  }
+
+  const userExists = Boolean(res.data.userExists);
+  const sessionUser = { sub: `google:${user.id}`, email, name, provider };
+
+  if (res.data.requiresTotp && res.data.challenge) {
+    const pendingId = await putPendingSecondFactor({
+      sub: sessionUser.sub,
+      email: sessionUser.email,
+      name: sessionUser.name,
+      provider,
+      userExists,
+      challenge: String(res.data.challenge),
+    });
+    if (!pendingId) return { ok: false, error: "second_factor_unavailable" } as const;
     return {
       ok: true,
       secondFactor: true,
       pendingId,
-      user: { sub, email, name, provider },
+      user: sessionUser,
       userExists,
     } as const;
   }
 
-  const ip = getClientIp();
-  const sid = await createSession({
-    sub,
-    email,
-    name,
-    provider,
-    ip,
-  });
-  if (!sid) return { ok: false, error: "session_create_failed" } as const;
-
-  setSessionCookie(sid);
-
-  // Platform split metrics (best-effort, web Google login).
-  void apiJson("/v1/auth/platform-login", { body: { platform: "web" } }).catch(() => undefined);
-
+  const token = typeof res.data.token === "string" ? res.data.token : "";
+  if (!token || !establishSession(token)) {
+    return { ok: false, error: "session_create_failed" } as const;
+  }
   return {
     ok: true,
-    user: { sub, email, name, provider },
+    user: sessionUser,
     userExists,
   } as const;
 }
 
 // ── Email + password auth ──────────────────────────────────────────────────
 // Server functions call the API with the shared API key (never exposed to
-// the browser) and translate a successful API login into the same KV-backed
-// web session Google sign-in creates.
+// the browser) for pre-auth operations, and with the API-issued bearer token
+// for authenticated operations. The web cookie is always an API token.
 
 export type EmailUser = { sub: string; email: string; name: string; emailVerified: boolean };
 export type EmailAuthResult =
@@ -352,56 +306,6 @@ export type EmailAuthResult =
   | { ok: true; requiresTotp: true; challenge: string }
   | { ok: true; requiresEmailVerification: true }
   | { ok: false; error: string };
-
-async function apiJson(
-  path: string,
-  init: {
-    method?: string;
-    body?: unknown;
-    user?: { sub: string; email: string };
-    timeoutMs?: number;
-  } = {},
-): Promise<{ ok: boolean; status: number; data: any }> {
-  const apiUrl = getEnv("API_URL");
-  const apiKey = getApiKey();
-  if (!apiUrl || !apiKey) return { ok: false, status: 0, data: null };
-  try {
-    const res = await fetch(`${apiUrl.replace(/\/+$/, "")}${path}`, {
-      method: init.method ?? "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Platform": "web",
-        "X-Api-Key": apiKey,
-        ...(init.user ? { "X-User-Id": init.user.sub, "X-User-Email": init.user.email } : {}),
-      },
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: AbortSignal.timeout(init.timeoutMs ?? 10000),
-    });
-    const data = await res.json().catch(() => null);
-    return { ok: res.ok, status: res.status, data };
-  } catch {
-    return { ok: false, status: 0, data: null };
-  }
-}
-
-function apiErrorMessage(data: any, fallback: string): string {
-  const message = data?.error?.message;
-  return typeof message === "string" && message ? message : fallback;
-}
-
-async function startEmailSession(user: EmailUser, provider = "email"): Promise<boolean> {
-  const sid = await createSession({
-    sub: user.sub,
-    email: user.email,
-    name: user.name || user.email,
-    provider,
-    emailVerified: user.emailVerified,
-    ip: getClientIp(),
-  });
-  if (!sid) return false;
-  setSessionCookie(sid);
-  return true;
-}
 
 async function emailLoginOrSignup(
   path: string,
@@ -418,8 +322,12 @@ async function emailLoginOrSignup(
     return { ok: true, requiresEmailVerification: true };
   }
   const user = res.data?.user;
-  if (!res.ok || !user?.sub || !user?.email) {
-    return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
+  const token = typeof res.data?.token === "string" ? res.data.token : "";
+  if (!res.ok || !user?.sub || !user?.email || !token) {
+    return {
+      ok: false,
+      error: apiErrorMessage(res.data, "Something went wrong. Please try again."),
+    };
   }
   const emailUser: EmailUser = {
     sub: String(user.sub),
@@ -427,7 +335,7 @@ async function emailLoginOrSignup(
     name: String(user.name ?? ""),
     emailVerified: Boolean(user.emailVerified),
   };
-  if (!(await startEmailSession(emailUser))) {
+  if (!establishSession(token)) {
     return { ok: false, error: "Could not start your session. Please try again." };
   }
   return { ok: true, user: emailUser };
@@ -469,8 +377,12 @@ export const verifyEmailToken = createServerFn({ method: "POST" })
     const res = await apiJson("/v1/auth/email/verify", {
       body: { token: String(ctx.data.token ?? "") },
     });
-    if (!res.ok || !res.data?.sub || !res.data?.email) {
-      return { ok: false, error: apiErrorMessage(res.data, "This verification link is invalid or expired.") };
+    const token = typeof res.data?.token === "string" ? res.data.token : "";
+    if (!res.ok || !res.data?.sub || !res.data?.email || !token) {
+      return {
+        ok: false,
+        error: apiErrorMessage(res.data, "This verification link is invalid or expired."),
+      };
     }
     const user: EmailUser = {
       sub: String(res.data.sub),
@@ -478,7 +390,7 @@ export const verifyEmailToken = createServerFn({ method: "POST" })
       name: String(res.data.name ?? ""),
       emailVerified: true,
     };
-    if (!(await startEmailSession(user))) {
+    if (!establishSession(token)) {
       return { ok: false, error: "Could not start your session. Please sign in." };
     }
     return { ok: true, user };
@@ -507,42 +419,49 @@ export const resetEmailPassword = createServerFn({ method: "POST" })
       },
     });
     if (!res.ok) {
-      return { ok: false as const, error: apiErrorMessage(res.data, "This reset link is invalid or expired.") };
+      return {
+        ok: false as const,
+        error: apiErrorMessage(res.data, "This reset link is invalid or expired."),
+      };
     }
-    // Password reset invalidates every existing web session for the account.
-    if (res.data?.sub) await revokeUserSessions(String(res.data.sub));
+    // The API bumps the account's token version, so every existing web and
+    // native session is revoked immediately (including this cookie).
     return { ok: true as const };
   });
 
 export const setUserPassword = createServerFn({ method: "POST" })
   .validator(setPasswordCodec)
   .handler(async (ctx) => {
-    const session = await currentSession();
-    if (!session) return { ok: false as const, error: "You need to sign in first." };
-    const rawCookie = getCookie(SESSION_COOKIE);
-    const currentSid = rawCookie ? await extractSessionId(rawCookie) : null;
+    const token = getSessionToken();
+    if (!token) return { ok: false as const, error: "You need to sign in first." };
     const res = await apiJson("/v1/user/password", {
       method: "PUT",
-      user: { sub: session.sub, email: session.email },
+      authToken: token,
       body: {
         currentPassword: ctx.data.currentPassword ? String(ctx.data.currentPassword) : undefined,
         newPassword: String(ctx.data.newPassword ?? ""),
       },
     });
     if (!res.ok) {
-      return { ok: false as const, error: apiErrorMessage(res.data, "Could not save the password.") };
+      return {
+        ok: false as const,
+        error: apiErrorMessage(res.data, "Could not save the password."),
+      };
     }
-    // Keep this browser signed in; every other web session is revoked.
-    await revokeUserSessions(session.sub, currentSid ?? undefined);
+    // Changing the password bumps token version and returns a fresh token so
+    // this browser stays signed in while every other session is revoked.
+    if (typeof res.data?.token === "string" && res.data.token) {
+      setSessionCookie(res.data.token);
+    }
     return { ok: true as const };
   });
 
 export const exportAccountData = createServerFn({ method: "GET" }).handler(async () => {
-  const session = await currentSession();
-  if (!session) return { ok: false as const, error: "You need to sign in first." };
+  const token = getSessionToken();
+  if (!token) return { ok: false as const, error: "You need to sign in first." };
   const res = await apiJson("/v1/user/export", {
     method: "GET",
-    user: { sub: session.sub, email: session.email },
+    authToken: token,
     timeoutMs: 30_000,
   });
   if (!res.ok) {
@@ -560,11 +479,11 @@ export const deleteAccount = createServerFn({ method: "POST" })
     if (ctx.data?.confirm !== "DELETE") {
       return { ok: false as const, error: "Type DELETE to confirm account deletion." };
     }
-    const session = await currentSession();
-    if (!session) return { ok: false as const, error: "You need to sign in first." };
+    const token = getSessionToken();
+    if (!token) return { ok: false as const, error: "You need to sign in first." };
     const res = await apiJson("/v1/user", {
       method: "DELETE",
-      user: { sub: session.sub, email: session.email },
+      authToken: token,
       body: { confirm: "DELETE" },
       timeoutMs: 30_000,
     });
@@ -574,18 +493,17 @@ export const deleteAccount = createServerFn({ method: "POST" })
         error: apiErrorMessage(res.data, "Could not delete your account. Please try again."),
       };
     }
-    // The API already removed the account and auth records; clear any KV
-    // sessions still referencing this subject and expire the cookie.
-    await revokeUserSessions(session.sub);
+    // The API removed the account and auth records; expire this cookie too.
     clearSessionCookie();
     return { ok: true as const };
   });
 
 export const resendVerification = createServerFn({ method: "POST" }).handler(async () => {
-  const session = await currentSession();
-  if (!session) return { ok: false as const, error: "You need to sign in first." };
+  const token = getSessionToken();
+  if (!token) return { ok: false as const, error: "You need to sign in first." };
   const res = await apiJson("/v1/auth/email/resend-verification", {
-    user: { sub: session.sub, email: session.email },
+    method: "POST",
+    authToken: token,
     body: {},
   });
   if (!res.ok) {
@@ -621,12 +539,7 @@ export const checkAdminSession = createServerFn({ method: "GET" }).handler(async
 export const fetchEmailStatus = createServerFn({ method: "GET" }).handler(async () => {
   const session = await currentSession();
   if (!session) return { ok: false as const, verified: true };
-  const res = await apiJson("/v1/auth/me", {
-    method: "GET",
-    user: { sub: session.sub, email: session.email },
-  });
-  if (!res.ok) return { ok: false as const, verified: true };
-  return { ok: true as const, verified: Boolean(res.data?.user?.emailVerified) };
+  return { ok: true as const, verified: Boolean(session.emailVerified) };
 });
 
 export const verifyEmailTotp = createServerFn({ method: "POST" })
@@ -640,7 +553,8 @@ export const verifyEmailTotp = createServerFn({ method: "POST" })
       },
     });
     const user = res.data?.user;
-    if (!res.ok || !user?.sub || !user?.email) {
+    const token = typeof res.data?.token === "string" ? res.data.token : "";
+    if (!res.ok || !user?.sub || !user?.email || !token) {
       return { ok: false, error: apiErrorMessage(res.data, "Invalid code") };
     }
     const emailUser: EmailUser = {
@@ -649,19 +563,19 @@ export const verifyEmailTotp = createServerFn({ method: "POST" })
       name: String(user.name ?? ""),
       emailVerified: Boolean(user.emailVerified),
     };
-    if (!(await startEmailSession(emailUser))) {
+    if (!establishSession(token)) {
       return { ok: false, error: "Could not start your session. Please sign in." };
     }
     return { ok: true, user: emailUser };
   });
 
 async function authedApi(path: string, init: { method?: string; body?: unknown } = {}) {
-  const session = await currentSession();
-  if (!session) return { ok: false, status: 401, data: null, signedIn: false as const };
+  const token = getSessionToken();
+  if (!token) return { ok: false, status: 401, data: null, signedIn: false as const };
   const res = await apiJson(path, {
     method: init.method ?? "POST",
     body: init.method === "GET" ? undefined : (init.body ?? {}),
-    user: { sub: session.sub, email: session.email },
+    authToken: token,
   });
   return { ...res, signedIn: true as const };
 }
@@ -684,10 +598,17 @@ export const beginPasskeyRegistration = createServerFn({ method: "POST" }).handl
   if (!res.ok) {
     return {
       ok: false as const,
-      error: res.signedIn ? apiErrorMessage(res.data, "Could not start passkey setup") : "You need to sign in first",
+      error:
+        !res.signedIn || res.status === 401
+          ? "You need to sign in first"
+          : apiErrorMessage(res.data, "Could not start passkey setup"),
     };
   }
-  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+  return {
+    ok: true as const,
+    pendingId: String(res.data?.pendingId ?? ""),
+    options: res.data?.options,
+  };
 });
 
 export const finishPasskeyRegistration = createServerFn({ method: "POST" })
@@ -699,7 +620,10 @@ export const finishPasskeyRegistration = createServerFn({ method: "POST" })
     if (!res.ok) {
       return {
         ok: false as const,
-        error: res.signedIn ? apiErrorMessage(res.data, "Passkey could not be saved") : "You need to sign in first",
+        error:
+          !res.signedIn || res.status === 401
+            ? "You need to sign in first"
+            : apiErrorMessage(res.data, "Passkey could not be saved"),
       };
     }
     return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
@@ -715,7 +639,10 @@ export const deletePasskey = createServerFn({ method: "POST" })
     if (!res.ok) {
       return {
         ok: false as const,
-        error: res.signedIn ? apiErrorMessage(res.data, "Could not remove passkey") : "You need to sign in first",
+        error:
+          !res.signedIn || res.status === 401
+            ? "You need to sign in first"
+            : apiErrorMessage(res.data, "Could not remove passkey"),
       };
     }
     return { ok: true as const, passkeys: (res.data?.passkeys ?? []) as PasskeyMeta[] };
@@ -728,7 +655,10 @@ export const beginPasskeyLogin = createServerFn({ method: "POST" })
       body: { email: ctx.data.email ? String(ctx.data.email) : undefined },
     });
     if (!res.ok) {
-      return { ok: false as const, error: apiErrorMessage(res.data, "Passkey sign-in unavailable") };
+      return {
+        ok: false as const,
+        error: apiErrorMessage(res.data, "Passkey sign-in unavailable"),
+      };
     }
     return {
       ok: true as const,
@@ -739,9 +669,7 @@ export const beginPasskeyLogin = createServerFn({ method: "POST" })
   });
 
 export const finishPasskeyLogin = createServerFn({ method: "POST" })
-  .validator(
-    (d: { pendingId: string; credential: unknown; challenge?: string }) => d,
-  )
+  .validator((d: { pendingId: string; credential: unknown; challenge?: string }) => d)
   .handler(async (ctx): Promise<EmailAuthResult> => {
     const res = await apiJson("/v1/auth/passkey/finish", {
       body: {
@@ -754,7 +682,8 @@ export const finishPasskeyLogin = createServerFn({ method: "POST" })
       return { ok: true, requiresTotp: true, challenge: String(res.data.challenge) };
     }
     const user = res.data?.user;
-    if (!res.ok || !user?.sub || !user?.email) {
+    const token = typeof res.data?.token === "string" ? res.data.token : "";
+    if (!res.ok || !user?.sub || !user?.email || !token) {
       return { ok: false, error: apiErrorMessage(res.data, "Passkey could not be verified") };
     }
     const emailUser: EmailUser = {
@@ -763,7 +692,7 @@ export const finishPasskeyLogin = createServerFn({ method: "POST" })
       name: String(user.name ?? ""),
       emailVerified: Boolean(user.emailVerified),
     };
-    if (!(await startEmailSession(emailUser))) {
+    if (!establishSession(token)) {
       return { ok: false, error: "Could not start your session. Please sign in." };
     }
     return { ok: true, user: emailUser };
@@ -775,13 +704,8 @@ export const getSecondFactorContext = createServerFn({ method: "POST" })
     const pendingId = String(ctx.data.pendingId ?? "");
     const pending = await getPendingSecondFactor(pendingId);
     if (!pending) return null;
-    let challenge = await getPendingSecondFactorChallenge(pendingId);
-    if (!challenge) {
-      const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
-      if (!ch.ok || !ch.data?.required || !ch.data?.challenge) return null;
-      challenge = String(ch.data.challenge);
-      await putPendingSecondFactorChallenge(pendingId, challenge);
-    }
+    const challenge = typeof pending.challenge === "string" ? pending.challenge : "";
+    if (!challenge) return null;
     return {
       email: String(pending.email ?? ""),
       name: String(pending.name ?? ""),
@@ -791,23 +715,17 @@ export const getSecondFactorContext = createServerFn({ method: "POST" })
   });
 
 export const verifySecondFactorCode = createServerFn({ method: "POST" })
-  .validator(
-    (d: { pendingId: string; code?: string; recoveryCode?: string }) => d,
-  )
+  .validator((d: { pendingId: string; code?: string; recoveryCode?: string }) => d)
   .handler(async (ctx) => {
     const pendingId = String(ctx.data.pendingId ?? "");
     const pending = await getPendingSecondFactor(pendingId);
     if (!pending) {
       return { ok: false as const, error: "Session expired — sign in again" };
     }
-    let challenge = await getPendingSecondFactorChallenge(pendingId);
+    const challenge = typeof pending.challenge === "string" ? pending.challenge : "";
     if (!challenge) {
-      const ch = await apiJson("/v1/auth/totp/challenge", { body: { sub: pending.sub } });
-      if (!ch.ok || !ch.data?.required || !ch.data?.challenge) {
-        return { ok: false as const, error: "Session expired — sign in again" };
-      }
-      challenge = String(ch.data.challenge);
-      await putPendingSecondFactorChallenge(pendingId, challenge);
+      await deletePendingSecondFactor(pendingId);
+      return { ok: false as const, error: "Session expired — sign in again" };
     }
     const res = await apiJson("/v1/auth/email/verify-totp", {
       body: {
@@ -817,24 +735,22 @@ export const verifySecondFactorCode = createServerFn({ method: "POST" })
       },
     });
     const user = res.data?.user;
-    if (!res.ok || !user?.sub || !user?.email) {
+    const token = typeof res.data?.token === "string" ? res.data.token : "";
+    if (!res.ok || !user?.sub || !user?.email || !token) {
       const message = apiErrorMessage(res.data, "Invalid code");
       if (message.startsWith("Session expired")) {
-        // The challenge expired or hit its attempt cap — next attempt mints a
-        // fresh challenge (still capped by the API's hourly account limit).
-        await deletePendingSecondFactorChallenge(pendingId);
+        await deletePendingSecondFactor(pendingId);
       }
       return { ok: false as const, error: message };
     }
     await deletePendingSecondFactor(pendingId);
-    await deletePendingSecondFactorChallenge(pendingId);
     const emailUser: EmailUser = {
       sub: String(user.sub),
       email: String(user.email),
       name: String(user.name ?? ""),
       emailVerified: Boolean(user.emailVerified),
     };
-    if (!(await startEmailSession(emailUser, "google"))) {
+    if (!establishSession(token)) {
       return { ok: false as const, error: "Could not start your session. Please sign in." };
     }
     return {
@@ -866,7 +782,10 @@ export const setupTotp = createServerFn({ method: "POST" }).handler(async () => 
   if (!res.ok) {
     return {
       ok: false as const,
-      error: res.signedIn ? apiErrorMessage(res.data, "Could not start 2FA setup") : "You need to sign in first",
+      error:
+        !res.signedIn || res.status === 401
+          ? "You need to sign in first"
+          : apiErrorMessage(res.data, "Could not start 2FA setup"),
     };
   }
   return {
@@ -879,11 +798,16 @@ export const setupTotp = createServerFn({ method: "POST" }).handler(async () => 
 export const enableTotp = createServerFn({ method: "POST" })
   .validator((d: { code: string }) => d)
   .handler(async (ctx) => {
-    const res = await authedApi("/v1/user/2fa/enable", { body: { code: String(ctx.data.code ?? "") } });
+    const res = await authedApi("/v1/user/2fa/enable", {
+      body: { code: String(ctx.data.code ?? "") },
+    });
     if (!res.ok) {
       return {
         ok: false as const,
-        error: res.signedIn ? apiErrorMessage(res.data, "Invalid code") : "You need to sign in first",
+        error:
+          !res.signedIn || res.status === 401
+            ? "You need to sign in first"
+            : apiErrorMessage(res.data, "Invalid code"),
       };
     }
     return { ok: true as const, recoveryCodes: (res.data?.recoveryCodes ?? []) as string[] };
@@ -901,15 +825,17 @@ export const disableTotp = createServerFn({ method: "POST" })
     if (!res.ok) {
       return {
         ok: false as const,
-        error: res.signedIn ? apiErrorMessage(res.data, "Invalid code") : "You need to sign in first",
+        error:
+          !res.signedIn || res.status === 401
+            ? "You need to sign in first"
+            : apiErrorMessage(res.data, "Invalid code"),
       };
     }
     return { ok: true as const };
   });
 
-function currentSession() {
-  const raw = getCookie(SESSION_COOKIE);
-  return raw ? resolveSessionFromToken(raw, getClientIp()) : Promise.resolve(null);
+async function currentSession() {
+  return fetchCurrentUser();
 }
 
 export const checkSession = createServerFn({ method: "GET" }).handler(async () => ({
@@ -934,14 +860,13 @@ export const exchangeGoogleCode = createServerFn({ method: "POST" })
   .validator(codec)
   .handler(async (ctx) => exchangeProviderCode("google", ctx.data.code, ctx.data.state));
 
-
 export function logout() {
   try {
     localStorage.removeItem("fitmentor.habits.v1");
   } catch {
     // ignore
   }
-  // Revoke the server-side session (and API token version) before leaving.
+  // Revoke every session for the account at the API before leaving.
   void clearSession()
     .catch(() => undefined)
     .finally(() => {
@@ -950,28 +875,15 @@ export function logout() {
 }
 
 export const clearSession = createServerFn({ method: "POST" }).handler(async () => {
-  const raw = getCookie(SESSION_COOKIE);
-  let sub = "";
-  if (raw) {
-    const sid = await extractSessionId(raw);
-    if (sid) {
-      const session = await getSession(sid);
-      if (session?.sub) sub = session.sub;
-      await deleteSession(sid);
-    }
-  }
-  if (sub) {
-    // Revoke other web sessions and bump the account's API token version so
-    // native tokens are invalidated too.
-    await revokeUserSessions(sub);
+  const token = getSessionToken();
+  if (token) {
     try {
       await apiJson("/v1/auth/logout", {
         method: "POST",
-        user: { sub, email: "" },
-        body: {},
+        authToken: token,
       });
     } catch {
-      // Best effort — local session is cleared regardless.
+      // best effort — local session is cleared regardless
     }
   }
   clearSessionCookie();
@@ -979,14 +891,6 @@ export const clearSession = createServerFn({ method: "POST" }).handler(async () 
 });
 
 export const forgetDevice = createServerFn({ method: "POST" }).handler(async () => {
-  const raw = getCookie(SESSION_COOKIE);
-  if (raw) {
-    const sid = await extractSessionId(raw);
-    if (sid) {
-      // deleteSession also removes the remember token and the subject index.
-      await deleteSession(sid);
-    }
-  }
   clearSessionCookie();
   return { ok: true } as const;
 });

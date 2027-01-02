@@ -1,17 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { getSessionToken } from "@/utils/web-session";
 import { requestCoachReply } from "./coach-request.server";
 import { getChatTitle } from "./coach-title";
-
-function resolveSession() {
-  const cookie = getCookie("fitmentor_session");
-  return cookie
-    ? resolveSessionFromToken(cookie, getRequestClientIp())
-    : Promise.resolve(null);
-}
 
 const input = z.object({
   session_id: z.string().min(1).max(160).optional(),
@@ -34,9 +26,8 @@ export const askCoach = createServerFn({ method: "POST" })
   .validator((value: unknown) => input.parse(value))
   .handler(({ data }) =>
     requestCoachReply(data, {
-      resolveSession,
+      getSessionToken,
       getApiUrl: () => getEnv("API_URL"),
-      getApiKey: () => getEnv("API_SHARED_SECRET"),
       fetch,
     }),
   );
@@ -44,6 +35,6 @@ export const askCoach = createServerFn({ method: "POST" })
 export const generateChatTitle = createServerFn({ method: "POST" })
   .validator((value: unknown) => z.object({ userMessage: z.string().min(1).max(500) }).parse(value))
   .handler(async ({ data }) => {
-    if (!(await resolveSession())?.sub) throw new Error("Sign in to use the coach.");
+    if (!getSessionToken()) throw new Error("Sign in to use the coach.");
     return { title: getChatTitle(data.userMessage) };
   });

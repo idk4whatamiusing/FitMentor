@@ -1,7 +1,5 @@
 import type { QuotaWindow } from "@/utils/sse";
 
-type Session = { sub: string };
-
 type CoachInput = {
   session_id?: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
@@ -9,9 +7,8 @@ type CoachInput = {
 };
 
 type CoachDependencies = {
-  resolveSession: () => Promise<Session | null>;
+  getSessionToken: () => Promise<string | null> | string | null;
   getApiUrl: () => string;
-  getApiKey: () => string;
   fetch: typeof fetch;
 };
 
@@ -27,8 +24,8 @@ export async function requestCoachReply(
   windows?: QuotaWindow[];
   resetAt?: number | null;
 }> {
-  const session = await dependencies.resolveSession();
-  if (!session?.sub) throw new Error("Sign in to use the coach.");
+  const token = await dependencies.getSessionToken();
+  if (!token) throw new Error("Sign in to use the coach.");
 
   const message = [...input.messages]
     .reverse()
@@ -38,13 +35,13 @@ export async function requestCoachReply(
   if (!message && attachments.length === 0) return { reply: "Ask me anything about your plan." };
 
   const apiUrl = dependencies.getApiUrl().replace(/\/+$/, "");
-  const apiKey = dependencies.getApiKey();
-  if (!apiUrl || !apiKey) throw new Error("Coach is unavailable right now.");
+  if (!apiUrl) throw new Error("Coach is unavailable right now.");
 
+  // The API validates the bearer token and derives the user identity itself.
   const headers = {
     "Content-Type": "application/json",
-    "X-Api-Key": apiKey,
-    "X-User-Id": session.sub,
+    Authorization: `Bearer ${token}`,
+    "X-Platform": "web",
   };
 
   async function post(path: string, body: object, timeoutMs = 120_000) {

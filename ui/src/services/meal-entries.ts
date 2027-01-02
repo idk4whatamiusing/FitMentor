@@ -1,24 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
-import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { bearerHeaders, getSessionToken } from "@/utils/web-session";
 import type { MealEntry, NewMealEntry } from "@/utils/meal-entries";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
+function apiUrl(): string {
+  return getEnv("API_URL").replace(/\/+$/, "");
+}
+
 async function callApi<T>(path: string, method = "GET", body?: unknown): Promise<Result<T>> {
-  const raw = getCookie("fitmentor_session");
-  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
-  const secret = getEnv("API_SHARED_SECRET");
-  if (!session || !secret) return { ok: false, error: "Sign in to log meals." };
+  const token = getSessionToken();
+  if (!token || !apiUrl()) return { ok: false, error: "Sign in to log meals." };
   try {
-    const response = await fetch(`${getEnv("API_URL")}${path}`, {
+    const response = await fetch(`${apiUrl()}${path}`, {
       method,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": secret,
-        "X-User-Id": session.sub,
-      },
+      headers: bearerHeaders(token, { "Content-Type": "application/json" }),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -54,14 +51,12 @@ export const createMeal = createServerFn({ method: "POST" })
 export const deleteMeal = createServerFn({ method: "POST" })
   .validator((id: unknown) => id as string)
   .handler(async ({ data }) => {
-    const raw = getCookie("fitmentor_session");
-    const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
-    const secret = getEnv("API_SHARED_SECRET");
-    if (!session || !secret) return { ok: false, error: "Sign in to manage meals." };
+    const token = getSessionToken();
+    if (!token || !apiUrl()) return { ok: false, error: "Sign in to manage meals." };
     try {
-      const response = await fetch(`${getEnv("API_URL")}/v1/meals/${encodeURIComponent(data)}`, {
+      const response = await fetch(`${apiUrl()}/v1/meals/${encodeURIComponent(data)}`, {
         method: "DELETE",
-        headers: { "X-Api-Key": secret, "X-User-Id": session.sub },
+        headers: bearerHeaders(token),
         signal: AbortSignal.timeout(20_000),
       });
       return response.ok

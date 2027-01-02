@@ -1,21 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie } from "@tanstack/react-start/server";
-import { getRequestClientIp, resolveSessionFromToken } from "@/utils/session";
 import { getEnv } from "@/utils/env";
+import { bearerHeaders, getSessionToken } from "@/utils/web-session";
 
-const SESSION_COOKIE = "fitmentor_session";
-const API_URL = () => getEnv("API_URL");
+const API_URL = () => getEnv("API_URL").replace(/\/+$/, "");
 
-async function headers(): Promise<Record<string, string>> {
-  const raw = getCookie(SESSION_COOKIE);
-  const session = raw ? await resolveSessionFromToken(raw, getRequestClientIp()) : null;
-  if (!session?.sub) throw new Error("Not authenticated");
-  return {
-    "Content-Type": "application/json",
-    "X-Api-Key": getEnv("API_SHARED_SECRET") ?? "",
-    "X-User-Id": session.sub,
-    "X-User-Email": session.email,
-  };
+function headers(): Record<string, string> {
+  const token = getSessionToken();
+  if (!token) throw new Error("Not authenticated");
+  return bearerHeaders(token, { "Content-Type": "application/json" });
 }
 
 export type SessionListItem = {
@@ -40,7 +32,7 @@ export type FullSession = {
 };
 
 export const listSessions = createServerFn({ method: "POST" }).handler(async () => {
-  const h = await headers();
+  const h = headers();
   const res = await fetch(`${API_URL()}/v1/coach/sessions`, { headers: h });
   if (!res.ok) throw new Error(await res.text());
   return res.json() as Promise<SessionListItem[]>;
@@ -49,7 +41,7 @@ export const listSessions = createServerFn({ method: "POST" }).handler(async () 
 export const createSession = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { title?: string })
   .handler(async ({ data }) => {
-    const h = await headers();
+    const h = headers();
     const res = await fetch(`${API_URL()}/v1/coach/sessions`, {
       method: "POST",
       headers: h,
@@ -62,7 +54,7 @@ export const createSession = createServerFn({ method: "POST" })
 export const loadSession = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { id: string })
   .handler(async ({ data }) => {
-    const h = await headers();
+    const h = headers();
     const res = await fetch(`${API_URL()}/v1/coach/sessions/${data.id}`, { headers: h });
     if (!res.ok) throw new Error(await res.text());
     return res.json() as Promise<FullSession>;
@@ -71,7 +63,7 @@ export const loadSession = createServerFn({ method: "POST" })
 export const deleteSession = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { id: string })
   .handler(async ({ data }) => {
-    const h = await headers();
+    const h = headers();
     const res = await fetch(`${API_URL()}/v1/coach/sessions/${data.id}`, {
       method: "DELETE",
       headers: h,

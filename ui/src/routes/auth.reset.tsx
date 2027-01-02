@@ -83,7 +83,7 @@ function ResetPassword() {
       className="flex min-h-screen items-center justify-center bg-background px-4 py-10"
     >
       <div className="w-full max-w-sm">
-        <p className="label-micro text-orange">Password</p>
+        <p className="label-micro text-burnt">Password</p>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
           {token ? "Choose a new password" : "Reset your password"}
         </h1>
@@ -103,10 +103,7 @@ function ResetPassword() {
         ) : token ? (
           <form onSubmit={submitReset} className="mt-6 space-y-3">
             <div>
-              <label
-                htmlFor="reset-new-password"
-                className="label-micro text-muted-foreground"
-              >
+              <label htmlFor="reset-new-password" className="label-micro text-muted-foreground">
                 New password
               </label>
               <div className="relative mt-1.5">
@@ -157,7 +154,7 @@ function ResetPassword() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+              className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
             >
               {busy ? "Saving…" : "Set new password"}
             </button>
@@ -197,7 +194,7 @@ function ResetPassword() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+              className="w-full rounded-full bg-orange py-3 text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
             >
               {busy ? "Sending…" : "Email me a reset link"}
             </button>

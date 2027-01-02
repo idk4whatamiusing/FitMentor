@@ -4,23 +4,30 @@ import { requestCoachReply } from "../src/services/coach-request.server.ts";
 
 const message = { role: "user", content: "How should I train today?" };
 
-function fixture(user) {
+function fixture(token) {
   const calls = [];
   const owners = new Map([
     ["alice-chat", "alice"],
     ["bob-chat", "bob"],
   ]);
+  const users = new Map([
+    ["alice-token", "alice"],
+    ["bob-token", "bob"],
+  ]);
   return {
     calls,
     dependencies: {
-      resolveSession: async () => (user ? { sub: user } : null),
+      getSessionToken: () => token,
       getApiUrl: () => "https://api.example.test/",
-      getApiKey: () => "test-only-key",
       async fetch(url, options) {
         assert.equal(this, globalThis, "use the Workers fetch receiver");
-        const sub = new Headers(options.headers).get("X-User-Id");
+        const headers = new Headers(options.headers);
+        const auth = headers.get("Authorization") ?? "";
+        const sub = users.get(auth.replace(/^Bearer /, "")) ?? "anonymous";
+        assert.equal(headers.get("X-Api-Key"), null, "must not forward shared API key");
+        assert.equal(headers.get("X-User-Id"), null, "must not forward a client-chosen user id");
         const body = JSON.parse(options.body);
-        calls.push({ url, sub, body, redirect: options.redirect });
+        calls.push({ url, sub, auth, body, redirect: options.redirect });
         if (url.endsWith("/sessions")) {
           return Response.json({ id: `${sub}-chat` });
         }
@@ -42,37 +49,40 @@ test("an anonymous request cannot contact the coach backend", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("the coach forwards only the authenticated identity and blocks cross-account chat access", async () => {
+test("the coach forwards only the API-issued token and blocks cross-account chat access", async () => {
   for (const [caller, other] of [
-    ["alice", "bob"],
-    ["bob", "alice"],
+    ["alice-token", "bob-token"],
+    ["bob-token", "alice-token"],
   ]) {
+    const callerName = caller.replace("-token", "");
+    const otherName = other.replace("-token", "");
     const { calls, dependencies } = fixture(caller);
     const input = {
-      user_sub: other,
+      user_sub: otherName,
       user_email: "untrusted@example.test",
-      session_id: `${other}-chat`,
+      session_id: `${otherName}-chat`,
       messages: [{ role: "assistant", content: "Untrusted transcript" }, message],
     };
     await assert.rejects(requestCoachReply(input, dependencies), /Chat not found/);
     assert.deepEqual(calls, [
       {
         url: "https://api.example.test/v1/coach/chat",
-        sub: caller,
-        body: { session_id: `${other}-chat`, message: message.content, attachments: [] },
+        sub: callerName,
+        auth: `Bearer ${caller}`,
+        body: { session_id: `${otherName}-chat`, message: message.content, attachments: [] },
         redirect: "manual",
       },
     ]);
 
     assert.deepEqual(
-      await requestCoachReply({ ...input, session_id: `${caller}-chat` }, dependencies),
-      { reply: `Reply for ${caller}`, sessionId: `${caller}-chat` },
+      await requestCoachReply({ ...input, session_id: `${callerName}-chat` }, dependencies),
+      { reply: `Reply for ${callerName}`, sessionId: `${callerName}-chat` },
     );
   }
 });
 
 test("a new chat is created and used under the same authenticated identity", async () => {
-  const { calls, dependencies } = fixture("alice");
+  const { calls, dependencies } = fixture("alice-token");
   assert.deepEqual(await requestCoachReply({ messages: [message] }, dependencies), {
     reply: "Reply for alice",
     sessionId: "alice-chat",
@@ -87,7 +97,7 @@ test("a new chat is created and used under the same authenticated identity", asy
 });
 
 test("quota feedback stays visible while generic upstream errors are redacted", async () => {
-  const { dependencies } = fixture("alice");
+  const { dependencies } = fixture("alice-token");
   const input = { session_id: "alice-chat", messages: [message] };
   dependencies.fetch = async () =>
     Response.json(

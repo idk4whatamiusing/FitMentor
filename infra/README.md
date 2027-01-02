@@ -1,11 +1,13 @@
 # FitMentor on AWS Lambda + DynamoDB
 
 The API in `api/` is a Rust Lambda function (Axum) backed by DynamoDB.
-The TanStack Start UI stays on Cloudflare Pages and calls the API
-server-to-server with `x-api-key` + `x-user-id`.
+The TanStack Start UI stays on Cloudflare Pages; after sign-in it stores the
+API-issued session JWT in an HttpOnly cookie and forwards it as
+`Authorization: Bearer <token>`. Pre-auth server functions use `x-api-key`
+with the shared secret.
 
 ```
-Browser -> Cloudflare Pages (OAuth, sessions)
+Browser -> Cloudflare Pages (stores API-issued session cookie)
               |  server-side fetch
               v
         Lambda Function URL -> Rust API -> DynamoDB
@@ -88,10 +90,15 @@ Set these in the Pages project (`fitmentor`) and redeploy:
 | `API_URL` | Lambda Function URL from `terraform output api_function_url` |
 | `API_SHARED_SECRET` | **must equal** the Lambda value |
 | `APP_URL` | `https://fitmentor.gt.tc` (flip the TF `app_url` var default once the Pages custom domain + DNS are live; until then the deployed value may still be the `pages.dev` URL) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Web OAuth client used by the Pages server function to exchange Google's authorization code |
+| `GOOGLE_TOKENINFO_URL` | Optional override for Google tokeninfo verification |
 
 `AI_WORKER_URL` and `AI_SHARED_SECRET` are Lambda environment variables set
-from the inference stack's remote-state outputs, not Pages settings. Sessions
-and auth stay on Pages; no frontend code changes are needed.
+from the inference stack's remote-state outputs, not Pages settings. Session
+tokens are issued by the API and stored in the Pages HttpOnly cookie; the
+legacy `SESSION_SECRET` is no longer used. Cloudflare KV (`fitmentor_sessions`)
+is only for short-lived OAuth state and pending 2FA records. See
+`docs/runbooks/` for incident, breach and restore procedures.
 
 ## Current status
 
@@ -100,7 +107,8 @@ and auth stay on Pages; no frontend code changes are needed.
 - API Function URL:
   `https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws/`
 - Production data lives in DynamoDB (`fitmentor-data-v1`); see
-  [DYNAMODB-MIGRATION.md](DYNAMODB-MIGRATION.md).
+  [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and
+  [docs/runbooks/restore-drill.md](../docs/runbooks/restore-drill.md).
 - Cloudflare Pages env is set (`API_URL`, `API_SHARED_SECRET`, `APP_URL`) and
   the project was redeployed. The API targets the self-hosted inference Lambda;
   apply the inference stack before the app stack so its remote-state outputs exist.
