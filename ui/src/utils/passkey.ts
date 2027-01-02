@@ -39,7 +39,16 @@ export function passkeysSupported(): boolean {
 }
 
 type OptionsJson = {
-  publicKey: Record<string, any>;
+  publicKey: Record<string, unknown>;
+};
+
+/** WebAuthn options JSON with base64url fields swapped for raw bytes. */
+type PublicKeyOptionsWorking = {
+  challenge: string | Uint8Array;
+  user?: { id: string | Uint8Array; name?: string; displayName?: string };
+  excludeCredentials?: Array<Record<string, unknown> & { id: string | Uint8Array }>;
+  allowCredentials?: Array<Record<string, unknown> & { id: string | Uint8Array }>;
+  [key: string]: unknown;
 };
 
 function credentialJson(credential: PublicKeyCredential): Record<string, unknown> {
@@ -50,17 +59,17 @@ function credentialJson(credential: PublicKeyCredential): Record<string, unknown
 export async function createPasskeyFromOptions(
   options: OptionsJson,
 ): Promise<Record<string, unknown>> {
-  const pk = structuredClone(options.publicKey) as Record<string, any>;
+  const pk = structuredClone(options.publicKey) as unknown as PublicKeyOptionsWorking;
   pk.challenge = b64urlToBytes(String(pk.challenge));
   if (pk.user?.id) pk.user.id = b64urlToBytes(String(pk.user.id));
   if (Array.isArray(pk.excludeCredentials)) {
-    pk.excludeCredentials = pk.excludeCredentials.map((c: any) => ({
+    pk.excludeCredentials = pk.excludeCredentials.map((c) => ({
       ...c,
       id: b64urlToBytes(String(c.id)),
     }));
   }
   const credential = (await navigator.credentials.create({
-    publicKey: pk as PublicKeyCredentialCreationOptions,
+    publicKey: pk as unknown as PublicKeyCredentialCreationOptions,
   })) as PublicKeyCredential;
   if (!credential) throw new Error("Passkey creation was cancelled");
   return credentialJson(credential);
@@ -70,16 +79,16 @@ export async function createPasskeyFromOptions(
 export async function authenticatePasskeyFromOptions(
   options: OptionsJson,
 ): Promise<Record<string, unknown>> {
-  const pk = structuredClone(options.publicKey) as Record<string, any>;
+  const pk = structuredClone(options.publicKey) as unknown as PublicKeyOptionsWorking;
   pk.challenge = b64urlToBytes(String(pk.challenge));
   if (Array.isArray(pk.allowCredentials)) {
-    pk.allowCredentials = pk.allowCredentials.map((c: any) => ({
+    pk.allowCredentials = pk.allowCredentials.map((c) => ({
       ...c,
       id: b64urlToBytes(String(c.id)),
     }));
   }
   const credential = (await navigator.credentials.get({
-    publicKey: pk as PublicKeyCredentialRequestOptions,
+    publicKey: pk as unknown as PublicKeyCredentialRequestOptions,
   })) as PublicKeyCredential;
   if (!credential) throw new Error("Passkey sign-in was cancelled");
   return credentialJson(credential);

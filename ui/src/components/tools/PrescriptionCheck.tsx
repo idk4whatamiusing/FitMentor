@@ -120,11 +120,13 @@ export function PrescriptionCheck() {
           </div>
           <div className="rounded-2xl border border-border p-4 text-sm leading-relaxed">
             <p className="font-semibold">Extracted text</p>
-            <p className="mt-2 whitespace-pre-wrap text-muted-foreground">{result.extracted_text}</p>
+            <p className="mt-2 whitespace-pre-wrap text-muted-foreground">
+              {result.extracted_text}
+            </p>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            AI extraction can miss or misread words. FitMentor does not provide diagnosis or
-            medical clearance — confirm with your clinician before training.
+            AI extraction can miss or misread words. FitMentor does not provide diagnosis or medical
+            clearance — confirm with your clinician before training.
           </p>
         </div>
       ) : (

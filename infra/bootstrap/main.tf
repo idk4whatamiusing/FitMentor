@@ -287,6 +287,48 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid = "MonitoringAlarms"
+    actions = [
+      "cloudwatch:PutMetricAlarm",
+      "cloudwatch:DeleteAlarms",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+      "cloudwatch:ListTagsForResource",
+    ]
+    resources = ["arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:fitmentor-*"]
+  }
+
+  statement {
+    sid = "AlertTopics"
+    actions = [
+      "sns:CreateTopic",
+      "sns:DeleteTopic",
+      "sns:GetTopicAttributes",
+      "sns:SetTopicAttributes",
+      "sns:SetTopicPolicy",
+      "sns:Subscribe",
+      "sns:Unsubscribe",
+      "sns:ListSubscriptionsByTopic",
+      "sns:TagResource",
+      "sns:UntagResource",
+      "sns:ListTagsForResource",
+    ]
+    resources = ["arn:aws:sns:${var.aws_region}:${data.aws_caller_identity.current.account_id}:fitmentor-*"]
+  }
+
+  statement {
+    sid = "Budgets"
+    actions = [
+      "budgets:CreateBudget",
+      "budgets:DeleteBudget",
+      "budgets:ModifyBudget",
+      "budgets:ViewBudget",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
     sid       = "CallerIdentity"
     actions   = ["sts:GetCallerIdentity"]
     resources = ["*"]

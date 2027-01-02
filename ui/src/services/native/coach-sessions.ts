@@ -27,21 +27,15 @@ export async function listSessions(): Promise<SessionListItem[]> {
   return Array.isArray(body) ? body : [];
 }
 
-export async function createSession(opts?: {
-  data?: { title?: string };
-}): Promise<{ id: string }> {
+export async function createSession(opts?: { data?: { title?: string } }): Promise<{ id: string }> {
   return request<{ id: string }>("/v1/coach/sessions", {
     method: "POST",
     body: JSON.stringify({ title: opts?.data?.title }),
   });
 }
 
-export async function loadSession(opts: {
-  data: { id: string };
-}): Promise<FullSession> {
-  return request<FullSession>(
-    `/v1/coach/sessions/${encodeURIComponent(opts.data.id)}`,
-  );
+export async function loadSession(opts: { data: { id: string } }): Promise<FullSession> {
+  return request<FullSession>(`/v1/coach/sessions/${encodeURIComponent(opts.data.id)}`);
 }
 
 export async function deleteSession(opts: { data: { id: string } }): Promise<void> {

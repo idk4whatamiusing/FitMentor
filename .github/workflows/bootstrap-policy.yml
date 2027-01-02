@@ -1,0 +1,96 @@
+name: Apply monitoring IAM policy
+
+# One-off alternative to running `terraform apply` in infra/bootstrap:
+# merges the MonitoringAlarms / AlertTopics / Budgets statements into the
+# deploy role policy (the same statements bootstrap/main.tf now declares).
+# Idempotent — safe to re-run. A later manual bootstrap apply reconciles
+# any formatting drift. Dispatch manually when alarms fail to deploy with
+# SNS/CloudWatch/Budgets authorization errors.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  apply:
+    name: Merge monitoring statements into deploy role
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: fitmentor-bootstrap-policy
+
+      - name: Merge policy statements
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          aws iam get-role-policy \
+            --role-name fitmentor-github-deploy \
+            --policy-name fitmentor-deploy \
+            --query PolicyDocument --output text > /tmp/policy.enc.json
+          ACCOUNT_ID="$ACCOUNT_ID" python3 - <<'PYEOF'
+          import json, os, urllib.parse
+
+          acct = os.environ["ACCOUNT_ID"]
+          region = "ap-south-1"
+          with open("/tmp/policy.enc.json") as f:
+              pol = json.loads(urllib.parse.unquote(f.read().strip()))
+          stmts = pol.get("Statement", [])
+          existing = {s.get("Sid") for s in stmts if isinstance(s, dict)}
+          new = []
+          if "MonitoringAlarms" not in existing:
+              new.append({
+                  "Sid": "MonitoringAlarms",
+                  "Effect": "Allow",
+                  "Action": [
+                      "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms",
+                      "cloudwatch:DescribeAlarms", "cloudwatch:TagResource",
+                      "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource",
+                  ],
+                  "Resource": f"arn:aws:cloudwatch:{region}:{acct}:alarm:fitmentor-*",
+              })
+          if "AlertTopics" not in existing:
+              new.append({
+                  "Sid": "AlertTopics",
+                  "Effect": "Allow",
+                  "Action": [
+                      "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes",
+                      "sns:SetTopicAttributes", "sns:SetTopicPolicy", "sns:Subscribe",
+                      "sns:Unsubscribe", "sns:ListSubscriptionsByTopic",
+                      "sns:TagResource", "sns:UntagResource", "sns:ListTagsForResource",
+                  ],
+                  "Resource": f"arn:aws:sns:{region}:{acct}:fitmentor-*",
+              })
+          if "Budgets" not in existing:
+              new.append({
+                  "Sid": "Budgets",
+                  "Effect": "Allow",
+                  "Action": [
+                      "budgets:CreateBudget", "budgets:DeleteBudget",
+                      "budgets:ModifyBudget", "budgets:ViewBudget",
+                  ],
+                  "Resource": "*",
+              })
+          if not new:
+              print("Already applied: MonitoringAlarms/AlertTopics/Budgets present")
+          else:
+              pol["Statement"] = stmts + new
+              with open("/tmp/policy-new.json", "w") as f:
+                  json.dump(pol, f)
+              print("Adding statements:", [s["Sid"] for s in new])
+          PYEOF
+          if [ -f /tmp/policy-new.json ]; then
+            aws iam put-role-policy \
+              --role-name fitmentor-github-deploy \
+              --policy-name fitmentor-deploy \
+              --policy-document file:///tmp/policy-new.json
+            echo "Policy updated"
+          fi

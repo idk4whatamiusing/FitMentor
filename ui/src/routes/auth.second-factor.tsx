@@ -79,15 +79,15 @@ function SecondFactor() {
     }
   };
 
-  const usePasskey = async () => {
+  const startPasskeyLogin = async () => {
     if (!ctx?.challenge) return;
     setError("");
     setBusy(true);
     try {
-      const begin: any = await beginPasskeyLogin({ data: { email: ctx.email } });
+      const begin = await beginPasskeyLogin({ data: { email: ctx.email } });
       if (!begin?.ok) throw new Error(begin?.error ?? "Passkey sign-in unavailable");
       const credential = await authenticatePasskeyFromOptions(begin.options);
-      const result: any = await finishPasskeyLogin({
+      const result = await finishPasskeyLogin({
         data: { pendingId: begin.pendingId, credential, challenge: ctx.challenge },
       });
       if (result?.ok) {
@@ -146,7 +146,7 @@ function SecondFactor() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void usePasskey()}
+                onClick={() => void startPasskeyLogin()}
                 className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
               >
                 <Fingerprint className="h-4 w-4" aria-hidden />

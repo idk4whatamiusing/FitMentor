@@ -161,7 +161,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     }
     setEmailBusy(true);
     try {
-      const begin: any = await beginPasskeyLogin({
+      const begin = await beginPasskeyLogin({
         data: { email: email.trim().includes("@") ? email.trim() : undefined },
       });
       if (!begin?.ok) throw new Error(begin?.error ?? "Passkey sign-in unavailable");
@@ -173,7 +173,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         return;
       }
       const credential = await authenticatePasskeyFromOptions(begin.options);
-      const result: any = await finishPasskeyLogin({
+      const result = await finishPasskeyLogin({
         data: { pendingId: begin.pendingId, credential, challenge },
       });
       if (result?.ok && "requiresTotp" in result && result.requiresTotp) {
@@ -186,7 +186,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         window.location.href = postAuthDestination();
         return;
       }
-      setEmailError(result?.error ?? "Passkey sign-in failed");
+      setEmailError("error" in result ? result.error : "Passkey sign-in failed");
     } catch (e) {
       setEmailError(friendlyPasskeyError(e));
     }
@@ -207,7 +207,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       }
       setEmailBusy(true);
       try {
-        const r: any = await adminUnlock({ data: { username: identifier, password } });
+        const r = await adminUnlock({ data: { username: identifier, password } });
         if (r?.ok && r.requiresTotp && r.challenge) {
           try {
             localStorage.setItem("fitmentor.adminChallenge", String(r.challenge));
@@ -250,7 +250,9 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     setEmailBusy(true);
     try {
       const result = isSignup
-        ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim(), legalVersion: LEGAL_VERSION } })
+        ? await signUpWithEmail({
+            data: { email: email.trim(), password, name: name.trim(), legalVersion: LEGAL_VERSION },
+          })
         : await signInWithEmail({ data: { email: email.trim(), password } });
       if (result.ok && "requiresEmailVerification" in result) {
         setSignupPending(true);

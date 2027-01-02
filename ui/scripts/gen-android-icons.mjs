@@ -32,7 +32,7 @@ const FOREGROUND = {
 };
 
 const SPLASH = {
-  "drawable": [480, 320],
+  drawable: [480, 320],
   "drawable-land-mdpi": [480, 320],
   "drawable-land-hdpi": [800, 480],
   "drawable-land-xhdpi": [1280, 720],

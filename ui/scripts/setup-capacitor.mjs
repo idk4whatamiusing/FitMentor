@@ -34,9 +34,7 @@ try {
 
   const shell = join(uiDir, "dist-mobile/client/index.html");
   if (!existsSync(shell)) {
-    throw new Error(
-      "dist-mobile/client/index.html is missing — run `npm run build:mobile` first",
-    );
+    throw new Error("dist-mobile/client/index.html is missing — run `npm run build:mobile` first");
   }
   log("SPA shell: " + shell);
 
@@ -47,9 +45,7 @@ try {
   ];
   const capBin = candidates.map((p) => (existsSync(p) ? realpathSync(p) : null)).find(Boolean);
   if (!capBin) {
-    throw new Error(
-      "Capacitor CLI not found in ui/node_modules or the workspace root",
-    );
+    throw new Error("Capacitor CLI not found in ui/node_modules or the workspace root");
   }
   log("CLI: " + capBin);
 

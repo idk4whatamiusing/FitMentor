@@ -52,9 +52,13 @@ function GoogleCallback() {
     }
     exchangeGoogleCode({ data: { code, state } })
       .then((result) => {
-        if (result.ok && (result as any).secondFactor) {
+        const secondFactorResult = result as typeof result & {
+          secondFactor?: boolean;
+          pendingId?: string;
+        };
+        if (result.ok && secondFactorResult.secondFactor) {
           window.location.replace(
-            `/auth/second-factor?pending=${encodeURIComponent((result as any).pendingId)}`,
+            `/auth/second-factor?pending=${encodeURIComponent(secondFactorResult.pendingId ?? "")}`,
           );
         } else if (result.ok) {
           // Paid-plan intent from the pricing popup: returning users resume
@@ -63,9 +67,7 @@ function GoogleCallback() {
           const intent = (() => {
             try {
               const value = localStorage.getItem("fitmentor.planIntent");
-              return value === "pro" || value === "premium" || value === "unlimited"
-                ? value
-                : null;
+              return value === "pro" || value === "premium" || value === "unlimited" ? value : null;
             } catch {
               return null;
             }

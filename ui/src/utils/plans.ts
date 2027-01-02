@@ -36,9 +36,7 @@ export function clearPlanIntent() {
 export function useCurrentTier(): PlanTier {
   const read = (): PlanTier => {
     const sub = loadSubscription();
-    return sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date()
-      ? sub.tier
-      : "free";
+    return sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date() ? sub.tier : "free";
   };
   const [tier, setTier] = useState<PlanTier>(read);
   useEffect(() => {

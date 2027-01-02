@@ -189,10 +189,7 @@ export interface CommunityNotification {
   created_at: string;
 }
 
-async function gql<T = any>(
-  query: string,
-  variables?: Record<string, unknown>,
-): Promise<T> {
+async function gql<T = unknown>(query: string, variables?: Record<string, unknown>): Promise<T> {
   const result = await proxyCommunityGraphQL({ data: { query, variables } });
   if (result.errors) {
     throw new Error(result.errors[0]?.message ?? "Community API error");
@@ -224,51 +221,36 @@ export const community = {
   },
 
   myPosts(limit = 20) {
-    return gql<{ myPosts: CommunityPost[] }>(
-      "query myPosts($limit: Int)",
-      { limit },
-    );
+    return gql<{ myPosts: CommunityPost[] }>("query myPosts($limit: Int)", { limit });
   },
 
   myLikedPosts(limit = 20) {
-    return gql<{ myLikedPosts: CommunityPost[] }>(
-      "query myLikedPosts($limit: Int)",
-      { limit },
-    );
+    return gql<{ myLikedPosts: CommunityPost[] }>("query myLikedPosts($limit: Int)", { limit });
   },
 
   myUpvotedPosts(limit = 20) {
-    return gql<{ myUpvotedPosts: CommunityPost[] }>(
-      "query myUpvotedPosts($limit: Int)",
-      { limit },
-    );
+    return gql<{ myUpvotedPosts: CommunityPost[] }>("query myUpvotedPosts($limit: Int)", { limit });
   },
 
   search(query: string, limit = 20) {
-    return gql<{ search: CommunityPost[] }>(
-      "query search($query: String, $limit: Int)",
-      { query, limit },
-    );
+    return gql<{ search: CommunityPost[] }>("query search($query: String, $limit: Int)", {
+      query,
+      limit,
+    });
   },
 
   notifications(limit = 20) {
-    return gql<{ notifications: CommunityNotification[] }>(
-      "query notifications($limit: Int)",
-      { limit },
-    );
+    return gql<{ notifications: CommunityNotification[] }>("query notifications($limit: Int)", {
+      limit,
+    });
   },
 
   unreadNotificationCount() {
-    return gql<{ unreadNotificationCount: number }>(
-      "query unreadNotificationCount",
-    );
+    return gql<{ unreadNotificationCount: number }>("query unreadNotificationCount");
   },
 
   trendingPosts(limit = 20) {
-    return gql<{ trendingPosts: CommunityPost[] }>(
-      "query trendingPosts($limit: Int)",
-      { limit },
-    );
+    return gql<{ trendingPosts: CommunityPost[] }>("query trendingPosts($limit: Int)", { limit });
   },
 
   postsByUser(
@@ -284,10 +266,10 @@ export const community = {
   },
 
   searchUsers(query: string, limit = 20) {
-    return gql<{ searchUsers: SuggestedUser[] }>(
-      "query searchUsers($query: String, $limit: Int)",
-      { query, limit },
-    );
+    return gql<{ searchUsers: SuggestedUser[] }>("query searchUsers($query: String, $limit: Int)", {
+      query,
+      limit,
+    });
   },
 
   searchCommunities(query: string, limit = 20) {
@@ -298,10 +280,7 @@ export const community = {
   },
 
   suggestedUsers(limit = 10) {
-    return gql<{ suggestedUsers: SuggestedUser[] }>(
-      "query suggestedUsers($limit: Int)",
-      { limit },
-    );
+    return gql<{ suggestedUsers: SuggestedUser[] }>("query suggestedUsers($limit: Int)", { limit });
   },
 
   streakLeaderboard() {
@@ -354,10 +333,7 @@ export const community = {
   },
 
   blockedUsers(limit = 50) {
-    return gql<{ blockedUsers: SuggestedUser[] }>(
-      "query blockedUsers($limit: Int)",
-      { limit },
-    );
+    return gql<{ blockedUsers: SuggestedUser[] }>("query blockedUsers($limit: Int)", { limit });
   },
 
   followingFeed(limit = 20, sort: SortMode = "best", window: TopWindow = "week") {
@@ -371,12 +347,7 @@ export const community = {
     return gql<{ communities: CommunityMeta[] }>("query listCommunities");
   },
 
-  getCommunity(
-    slug: string,
-    limit = 20,
-    sort: SortMode = "best",
-    window: TopWindow = "week",
-  ) {
+  getCommunity(slug: string, limit = 20, sort: SortMode = "best", window: TopWindow = "week") {
     return gql<{ community: CommunityMeta; posts: CommunityPost[] }>(
       "query getCommunity($slug: String, $limit: Int, $sort: String, $window: String)",
       { slug, limit, sort, window },
@@ -419,10 +390,9 @@ export const community = {
   },
 
   toggleFollow(userId: string) {
-    return gql<{ toggleFollow: { following: boolean; followee_id: string; follower_count: number } }>(
-      "mutation toggleFollow($userId: String)",
-      { userId },
-    );
+    return gql<{
+      toggleFollow: { following: boolean; followee_id: string; follower_count: number };
+    }>("mutation toggleFollow($userId: String)", { userId });
   },
 
   deletePost(id: string) {
@@ -501,10 +471,7 @@ export const community = {
   },
 
   resharePost(postId: string) {
-    return gql<{ resharePost: CommunityPost }>(
-      "mutation resharePost($postId: String)",
-      { postId },
-    );
+    return gql<{ resharePost: CommunityPost }>("mutation resharePost($postId: String)", { postId });
   },
 
   requestUploadUrl(kind: MediaKind, contentType: string, size: number, duration?: number) {
@@ -523,22 +490,18 @@ export const community = {
   },
 
   markNotificationsRead() {
-    return gql<{ markNotificationsRead: boolean }>(
-      "mutation markNotificationsRead",
-    );
+    return gql<{ markNotificationsRead: boolean }>("mutation markNotificationsRead");
   },
 
   markAllNotificationsRead() {
-    return gql<{ markAllNotificationsRead: boolean }>(
-      "mutation markAllNotificationsRead",
-    );
+    return gql<{ markAllNotificationsRead: boolean }>("mutation markAllNotificationsRead");
   },
 
   reportPost(postId: string, reason: string) {
-    return gql<{ reportPost: boolean }>(
-      "mutation reportPost($postId: String, $reason: String)",
-      { postId, reason },
-    );
+    return gql<{ reportPost: boolean }>("mutation reportPost($postId: String, $reason: String)", {
+      postId,
+      reason,
+    });
   },
 
   blockUser(userId: string) {
@@ -548,10 +511,7 @@ export const community = {
   },
 
   unblockUser(userId: string) {
-    return gql<{ unblockUser: boolean }>(
-      "mutation unblockUser($userId: String)",
-      { userId },
-    );
+    return gql<{ unblockUser: boolean }>("mutation unblockUser($userId: String)", { userId });
   },
 };
 
@@ -856,4 +816,3 @@ export async function uploadNativeMedia(file: PickedMedia): Promise<UploadedMedi
     if (cacheName) await removeCacheFile(cacheName);
   }
 }
-

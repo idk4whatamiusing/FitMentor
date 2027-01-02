@@ -155,7 +155,7 @@ function Coach() {
     let attempts = 6;
     const poll = () => {
       getSub()
-        .then((json: any) => {
+        .then((json) => {
           const srv = json?.data?.subscription;
           if (srv?.tier && srv.tier !== "free") {
             const now = new Date();

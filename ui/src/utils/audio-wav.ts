@@ -53,7 +53,12 @@ export function encodeWavPcm16(samples: Float32Array, sampleRate: number): Blob 
  */
 export async function convertAudioBlobToWav(blob: Blob): Promise<Blob> {
   const mime = (blob.type || "").split(";")[0].trim().toLowerCase();
-  if (mime === "audio/wav" || mime === "audio/x-wav" || mime === "audio/mpeg" || mime === "audio/mp3") {
+  if (
+    mime === "audio/wav" ||
+    mime === "audio/x-wav" ||
+    mime === "audio/mpeg" ||
+    mime === "audio/mp3"
+  ) {
     return blob;
   }
   const AudioCtx =

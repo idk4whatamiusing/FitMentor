@@ -5,15 +5,14 @@ import { cn } from "@/utils/cn";
 
 type LinkTo = ComponentProps<typeof Link>["to"];
 
-export function Wordmark({
-  className,
-  href,
-}: {
-  className?: string;
-  href?: LinkTo;
-}) {
+export function Wordmark({ className, href }: { className?: string; href?: LinkTo }) {
   const mark = (
-    <span className={cn("inline-flex items-baseline gap-1 font-wordmark text-[13px] leading-none", className)}>
+    <span
+      className={cn(
+        "inline-flex items-baseline gap-1 font-wordmark text-[13px] leading-none",
+        className,
+      )}
+    >
       FITMENTOR
       <span className="inline-block h-[5px] w-[5px] translate-y-[-1px] bg-orange" aria-hidden />
     </span>
@@ -95,7 +94,11 @@ export function PrimaryLink({
       <span>{children}</span>
       {arrow !== "none" ? (
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white transition-transform duration-300 group-hover:rotate-45">
-          {arrow === "up" ? <ArrowUpRight className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+          {arrow === "up" ? (
+            <ArrowUpRight className="h-4 w-4" />
+          ) : (
+            <ArrowRight className="h-4 w-4" />
+          )}
         </span>
       ) : null}
     </Link>
@@ -119,7 +122,11 @@ export function PrimaryButton({
       <span>{children}</span>
       {arrow !== "none" ? (
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white transition-transform duration-300 group-hover:rotate-45">
-          {arrow === "up" ? <ArrowUpRight className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+          {arrow === "up" ? (
+            <ArrowUpRight className="h-4 w-4" />
+          ) : (
+            <ArrowRight className="h-4 w-4" />
+          )}
         </span>
       ) : null}
     </button>
@@ -149,15 +156,23 @@ export function StatBlock({
         className,
       )}
     >
-      <p className={cn("label-micro", invert ? "text-cream/50" : "text-muted-foreground")}>{label}</p>
+      <p className={cn("label-micro", invert ? "text-cream/50" : "text-muted-foreground")}>
+        {label}
+      </p>
       <div className="mt-4 flex items-baseline gap-1.5">
-        <span className="text-4xl font-medium leading-none tracking-tight tabular-nums">{value}</span>
+        <span className="text-4xl font-medium leading-none tracking-tight tabular-nums">
+          {value}
+        </span>
         {unit ? (
-          <span className={cn("text-xs", invert ? "text-cream/50" : "text-muted-foreground")}>{unit}</span>
+          <span className={cn("text-xs", invert ? "text-cream/50" : "text-muted-foreground")}>
+            {unit}
+          </span>
         ) : null}
       </div>
       {hint ? (
-        <div className={cn("mt-2 text-xs", invert ? "text-cream/60" : "text-muted-foreground")}>{hint}</div>
+        <div className={cn("mt-2 text-xs", invert ? "text-cream/60" : "text-muted-foreground")}>
+          {hint}
+        </div>
       ) : null}
     </div>
   );
@@ -209,14 +224,18 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between", className)}>
+    <header
+      className={cn("flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between", className)}
+    >
       <div>
         {label ? <SectionLabel>{label}</SectionLabel> : null}
         <h1 className="mt-3 text-[2.5rem] font-semibold leading-[0.95] tracking-[-0.04em] sm:text-6xl">
           {title}
         </h1>
         {description ? (
-          <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            {description}
+          </p>
         ) : null}
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}
@@ -248,12 +267,6 @@ export function ProgressBar({
   );
 }
 
-export function HairlineRow({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
+export function HairlineRow({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("border-t border-border py-4", className)}>{children}</div>;
 }

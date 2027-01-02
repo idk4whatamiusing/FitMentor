@@ -16,7 +16,9 @@ test("consumeCoachStream forwards deltas and resolves on done", async () => {
   const stream = new ReadableStream({
     start(controller) {
       controller.enqueue(encoder.encode('data: {"delta":"Hel"}\n\n'));
-      controller.enqueue(encoder.encode('data: {"delta":"lo"}\n\ndata: {"done":true,"used":3,"limit":100}\n\n'));
+      controller.enqueue(
+        encoder.encode('data: {"delta":"lo"}\n\ndata: {"done":true,"used":3,"limit":100}\n\n'),
+      );
       controller.close();
     },
   });
@@ -36,5 +38,8 @@ test("consumeCoachStream throws on error events", async () => {
       controller.close();
     },
   });
-  await assert.rejects(consumeCoachStream(stream, () => {}), /boom/);
+  await assert.rejects(
+    consumeCoachStream(stream, () => {}),
+    /boom/,
+  );
 });

@@ -55,10 +55,10 @@ export function SessionPane({ onBack }: { onBack: () => void }) {
   const addPasskey = async () => {
     setPkBusy(true);
     try {
-      const begin: any = await beginPasskeyRegistration();
+      const begin = await beginPasskeyRegistration();
       if (!begin?.ok) throw new Error(begin?.error ?? "Could not start passkey setup");
       const credential = await createPasskeyFromOptions(begin.options);
-      const finish: any = await finishPasskeyRegistration({
+      const finish = await finishPasskeyRegistration({
         data: { pendingId: begin.pendingId, credential },
       });
       if (!finish?.ok) throw new Error(finish?.error ?? "Passkey could not be saved");
@@ -73,7 +73,7 @@ export function SessionPane({ onBack }: { onBack: () => void }) {
   const removePasskey = async (id: string) => {
     setPkBusy(true);
     try {
-      const r: any = await deletePasskey({ data: { id } });
+      const r = await deletePasskey({ data: { id } });
       if (r?.ok) {
         setPasskeys(r.passkeys);
         toast.success("Passkey removed");

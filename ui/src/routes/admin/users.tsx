@@ -12,14 +12,33 @@ export const Route = createFileRoute("/admin/users")({
   component: UsersPage,
 });
 
-
 function UsersPage() {
-  const ctx: any = useContext(AdminDataContext);
+  const ctx = useContext(AdminDataContext);
   const overview = (ctx as { overview: AdminOverview }).overview;
   const users = ctx.users as AdminUserRow[];
-  const { usersTotal, usersLoading, searchInput, setSearchInput, appliedQuery, setAppliedQuery, sort, setSort, planFilter, setPlanFilter, kindFilter, setKindFilter, offset, setOffset, loadUsers, setSelectedId, toggleBanRow, togglePersonalBlock, PAGE_SIZE } = ctx;
+  const {
+    usersTotal,
+    usersLoading,
+    searchInput,
+    setSearchInput,
+    appliedQuery,
+    setAppliedQuery,
+    sort,
+    setSort,
+    planFilter,
+    setPlanFilter,
+    kindFilter,
+    setKindFilter,
+    offset,
+    setOffset,
+    loadUsers,
+    setSelectedId,
+    toggleBanRow,
+    togglePersonalBlock,
+    PAGE_SIZE,
+  } = ctx;
   return (
-<section aria-label="Users" className="mt-4 rounded-[2rem] border border-border bg-card p-5">
+    <section aria-label="Users" className="mt-4 rounded-[2rem] border border-border bg-card p-5">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm font-semibold">Users</p>
         <span className="text-xs text-muted-foreground">{usersTotal} total</span>
@@ -200,7 +219,5 @@ function UsersPage() {
         <p className="mt-4 text-sm text-muted-foreground">No users match.</p>
       )}
     </section>
-
-    
   );
 }

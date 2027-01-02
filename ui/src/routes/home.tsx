@@ -160,8 +160,7 @@ function TodayPanel() {
         if (localStorage.getItem(WELCOME_PAYWALL_KEY) === "1") {
           localStorage.removeItem(WELCOME_PAYWALL_KEY);
           const sub = loadSubscription();
-          const paid =
-            sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date();
+          const paid = sub && sub.tier !== "free" && new Date(sub.expiryDate) > new Date();
           welcomePending = !paid && !isPlayBuild;
         }
       } catch {
@@ -201,7 +200,7 @@ function TodayPanel() {
       window.removeEventListener("fitmentor:logs", onChange);
       window.removeEventListener("fitmentor:profile", onChange);
     };
-  }, []);
+  }, [authUser?.sub, meFn, navigate]);
 
   // Polar returns here after payment (?checkout=success) — poll until the
   // webhook lands and toast the activation (e.g. from the welcome paywall).
@@ -213,7 +212,7 @@ function TodayPanel() {
     let attempts = 6;
     const poll = () => {
       getSub()
-        .then((json: any) => {
+        .then((json) => {
           const srv = json?.data?.subscription;
           if (srv?.tier && srv.tier !== "free") {
             const now = new Date();
@@ -228,9 +227,7 @@ function TodayPanel() {
             attempts -= 1;
             setTimeout(poll, 2000);
           } else {
-            toast.message(
-              "Payment received — refresh in a moment if your plan hasn't updated.",
-            );
+            toast.message("Payment received — refresh in a moment if your plan hasn't updated.");
           }
         })
         .catch(() => {
@@ -417,10 +414,7 @@ function TodayPanel() {
         onClose={() => {
           setSecurityOpen(false);
           try {
-            localStorage.setItem(
-              `fitmentor.securityPromptSeen.${authUser?.sub ?? "anon"}`,
-              "1",
-            );
+            localStorage.setItem(`fitmentor.securityPromptSeen.${authUser?.sub ?? "anon"}`, "1");
           } catch {
             // storage unavailable — prompt may show again next launch
           }

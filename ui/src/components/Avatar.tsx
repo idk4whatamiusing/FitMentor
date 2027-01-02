@@ -41,7 +41,12 @@ export function GeneratedAvatarSvg({
   const fg = color === "ink" ? "#FFF7ED" : "#1C1917";
   const variant = fnvHash(`${seed ?? ""}:${name}`) % 4;
   return (
-    <svg viewBox="0 0 100 100" className={className} aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+    <svg
+      viewBox="0 0 100 100"
+      className={className}
+      aria-hidden="true"
+      preserveAspectRatio="xMidYMid slice"
+    >
       <rect width="100" height="100" fill={bg} />
       {variant === 0 && (
         <>
@@ -95,8 +100,13 @@ export function Avatar({
     setBroken(false);
   }, [url]);
 
-  const initials = (name?.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") ||
-    "U");
+  const initials =
+    name
+      ?.trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "U";
 
   if (url && !broken) {
     return (
@@ -139,7 +149,10 @@ export function Avatar({
       )}
       style={colored ? { backgroundColor: avatarColorHex(color) } : undefined}
     >
-      <span className={textClassName} style={colored && color === "ink" ? { color: "#FFF7ED" } : undefined}>
+      <span
+        className={textClassName}
+        style={colored && color === "ink" ? { color: "#FFF7ED" } : undefined}
+      >
         {initials}
       </span>
     </span>

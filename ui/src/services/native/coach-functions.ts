@@ -29,9 +29,7 @@ async function ensureSession(sessionId?: string): Promise<string> {
   return dashboardSessionId;
 }
 
-export async function askCoach(opts: {
-  data: ChatInput;
-}): Promise<{
+export async function askCoach(opts: { data: ChatInput }): Promise<{
   reply: string;
   sessionId?: string;
   used?: number;
@@ -39,9 +37,7 @@ export async function askCoach(opts: {
   windows?: import("@/utils/sse").QuotaWindow[];
   resetAt?: number | null;
 }> {
-  const lastUser = [...opts.data.messages]
-    .reverse()
-    .find((message) => message.role === "user");
+  const lastUser = [...opts.data.messages].reverse().find((message) => message.role === "user");
   const message = lastUser?.content?.trim() ?? "";
   const attachments = opts.data.attachments ?? [];
   if (!message && attachments.length === 0) return { reply: "Ask me anything about your plan." };
@@ -78,13 +74,13 @@ export async function askCoach(opts: {
       sessionId = await ensureSession();
       const result = await send(sessionId);
       return {
-      reply: result.reply,
-      sessionId,
-      ...(typeof result.used === "number" ? { used: result.used } : {}),
-      ...(typeof result.limit === "number" ? { limit: result.limit } : {}),
-      ...(result.windows ? { windows: result.windows } : {}),
-      ...(result.resetAt !== undefined ? { resetAt: result.resetAt } : {}),
-    };
+        reply: result.reply,
+        sessionId,
+        ...(typeof result.used === "number" ? { used: result.used } : {}),
+        ...(typeof result.limit === "number" ? { limit: result.limit } : {}),
+        ...(result.windows ? { windows: result.windows } : {}),
+        ...(result.resetAt !== undefined ? { resetAt: result.resetAt } : {}),
+      };
     }
     throw error;
   }

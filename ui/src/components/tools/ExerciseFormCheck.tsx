@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Sparkles, Video, X } from "lucide-react";
-import { deleteAiUpload, reviewAiMedia, uploadAiBlob, type AiAttachment } from "@/services/ai-media";
+import {
+  deleteAiUpload,
+  reviewAiMedia,
+  uploadAiBlob,
+  type AiAttachment,
+} from "@/services/ai-media";
 
 type FormFeedback = {
   summary: string;
@@ -111,7 +116,9 @@ export function ExerciseFormCheck({ exercises }: { exercises: string[] }) {
       setFeedback(reviewed.result as unknown as FormFeedback);
       setStatus("");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "AI form analysis is unavailable right now.");
+      setStatus(
+        error instanceof Error ? error.message : "AI form analysis is unavailable right now.",
+      );
     } finally {
       setBusy(false);
     }

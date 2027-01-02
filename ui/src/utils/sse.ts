@@ -46,7 +46,13 @@ export function parseSseBuffer(buffer: string): { events: CoachStreamEvent[]; re
 export async function consumeCoachStream(
   body: ReadableStream<Uint8Array>,
   onDelta: (delta: string) => void,
-): Promise<{ reply: string; used?: number; limit?: number; windows?: QuotaWindow[]; resetAt?: number | null }> {
+): Promise<{
+  reply: string;
+  used?: number;
+  limit?: number;
+  windows?: QuotaWindow[];
+  resetAt?: number | null;
+}> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -54,7 +60,13 @@ export async function consumeCoachStream(
 
   const handle = (
     events: CoachStreamEvent[],
-  ): { reply: string; used?: number; limit?: number; windows?: QuotaWindow[]; resetAt?: number | null } | null => {
+  ): {
+    reply: string;
+    used?: number;
+    limit?: number;
+    windows?: QuotaWindow[];
+    resetAt?: number | null;
+  } | null => {
     for (const event of events) {
       if (event.delta) {
         reply += event.delta;

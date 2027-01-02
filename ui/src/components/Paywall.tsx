@@ -140,7 +140,7 @@ export function PaywallDialog({
     setCurrentExpiry(local && localTier !== "free" ? local.expiryDate : null);
     setSelected(preselected ?? (localTier !== "free" ? localTier : "premium"));
     getSub()
-      .then((json: any) => {
+      .then((json) => {
         const srv = json?.data?.subscription;
         if (srv?.tier && srv.tier !== "free") {
           const now = new Date();
@@ -170,7 +170,7 @@ export function PaywallDialog({
     setStarting(true);
     setCheckoutError(null);
     try {
-      const data: any = await checkout({
+      const data = await checkout({
         data: { tier, returnTo: window.location.pathname },
       });
       if (data?.checkout_url) {

@@ -13,8 +13,7 @@ const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(uiDir, "dist-mobile/client");
 const port = Number(process.env.PORT || 8090);
 const upstream = (
-  process.env.API_URL ||
-  "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws"
+  process.env.API_URL || "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws"
 ).replace(/\/+$/, "");
 
 if (!existsSync(join(root, "index.html"))) {

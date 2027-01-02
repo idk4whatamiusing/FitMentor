@@ -63,9 +63,7 @@ function ExerciseDetail() {
         <div className="relative mt-6 overflow-hidden rounded-[2rem] bg-ink px-7 py-10 text-cream lg:px-10 lg:py-14">
           <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full bg-orange/15 blur-3xl" />
           <div className="relative">
-            <p className="label-micro text-orange">
-              Exercise {String(index + 1).padStart(2, "0")}
-            </p>
+            <p className="label-micro text-orange">Exercise {String(index + 1).padStart(2, "0")}</p>
             <h1 className="mt-4 text-5xl font-semibold leading-[0.92] tracking-[-0.045em] sm:text-7xl">
               {ex.name}
             </h1>
@@ -74,7 +72,10 @@ function ExerciseDetail() {
         </div>
 
         {tutorial && (
-          <section aria-labelledby="exercise-video-title" className="mt-4 overflow-hidden rounded-[1.75rem] border border-border bg-card">
+          <section
+            aria-labelledby="exercise-video-title"
+            className="mt-4 overflow-hidden rounded-[1.75rem] border border-border bg-card"
+          >
             <div className="px-6 pt-6">
               <SectionLabel index="00">Watch the movement</SectionLabel>
               <h2 id="exercise-video-title" className="mt-3 text-xl font-semibold">
@@ -113,8 +114,24 @@ function ExerciseDetail() {
               </video>
             )}
             <p className="px-6 py-4 text-xs text-muted-foreground">
-              Video: <a className="underline underline-offset-2" href={tutorial.sourcePage} target="_blank" rel="noopener noreferrer">{tutorial.credit}</a>
-              {" · "}<a className="underline underline-offset-2" href={tutorial.licenseUrl} target="_blank" rel="noopener noreferrer">{tutorial.license}</a>
+              Video:{" "}
+              <a
+                className="underline underline-offset-2"
+                href={tutorial.sourcePage}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {tutorial.credit}
+              </a>
+              {" · "}
+              <a
+                className="underline underline-offset-2"
+                href={tutorial.licenseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {tutorial.license}
+              </a>
               {tutorial.format === "webm" ? " · Converted to MP4 for playback" : ""}
               {" · Spoken coaching cues added"}
             </p>

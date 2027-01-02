@@ -29,12 +29,10 @@ function isForcedLightLanding(): boolean {
   if (typeof window === "undefined") return false;
   // Inline native check (no platform import: node tests load this module
   // directly and cannot resolve Capacitor or extensionless imports).
-  const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } })
-    .Capacitor;
+  const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   const native =
     cap?.isNativePlatform?.() ||
-    (import.meta as { env?: Record<string, string> }).env?.VITE_FORCE_NATIVE ===
-      "1";
+    (import.meta as { env?: Record<string, string> }).env?.VITE_FORCE_NATIVE === "1";
   return !native && window.location?.pathname === "/";
 }
 
@@ -62,9 +60,7 @@ export function applyTheme(mode: ThemeMode): Theme {
   const resolved = isForcedLightLanding() ? "light" : resolveTheme(mode);
   if (typeof document !== "undefined") {
     document.documentElement.classList.toggle("dark", resolved === "dark");
-    window.dispatchEvent(
-      new CustomEvent("fitmentor:theme", { detail: { mode, resolved } }),
-    );
+    window.dispatchEvent(new CustomEvent("fitmentor:theme", { detail: { mode, resolved } }));
   }
   return resolved;
 }

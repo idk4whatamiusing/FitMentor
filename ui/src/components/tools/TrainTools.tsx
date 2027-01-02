@@ -44,10 +44,12 @@ export function TrainTools({ exercises }: { exercises: string[] }) {
           <span className="inline-flex rounded-full bg-orange/15 p-3">
             <Lock className="h-5 w-5 text-orange" aria-hidden />
           </span>
-          <h3 className="mt-4 text-lg font-semibold">Posture &amp; form checks are a Pro feature</h3>
+          <h3 className="mt-4 text-lg font-semibold">
+            Posture &amp; form checks are a Pro feature
+          </h3>
           <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
-            Form analysis and prescription reading use heavy AI vision — they’re included from
-            Pro (₹299/month) and Max. Your training and logging stay free.
+            Form analysis and prescription reading use heavy AI vision — they’re included from Pro
+            (₹299/month) and Max. Your training and logging stay free.
           </p>
           <button
             type="button"

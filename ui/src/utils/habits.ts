@@ -73,9 +73,7 @@ export function last7(): DailyLog[] {
     const dt = new Date(d);
     dt.setDate(d.getDate() - i);
     const k = dt.toISOString().slice(0, 10);
-    out.push(
-      logs[k] ?? { date: k, water: 0, sleep: 0, steps: 0, proteinG: 0, workoutDone: false },
-    );
+    out.push(logs[k] ?? { date: k, water: 0, sleep: 0, steps: 0, proteinG: 0, workoutDone: false });
   }
   return out;
 }

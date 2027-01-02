@@ -19,7 +19,7 @@ import {
 import { toast } from "sonner";
 import { MobileShell } from "@/components/MobileShell";
 import { fmtDate } from "@/components/admin-ui";
-import { AdminDataContext } from "@/components/admin-context";
+import { AdminDataContext, type AdminDataValue } from "@/components/admin-context";
 import { Avatar } from "@/components/Avatar";
 import { cn } from "@/utils/cn";
 import { getPlanName, type PlanTier } from "@/utils/subscription";
@@ -55,7 +55,6 @@ export const Route = createFileRoute("/admin")({
 });
 
 const PAGE_SIZE = 20;
-
 
 function AdminPage() {
   const getOverview = useServerFn(proxyAdminOverview);
@@ -115,7 +114,7 @@ function AdminPage() {
     setLockError("");
     setLockBusy(true);
     try {
-      const r: any = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
+      const r = await unlockFn({ data: { username: lockUser.trim(), password: lockPass } });
       if (!r?.ok) {
         setLockError(r?.error ?? "Invalid username or password");
       } else if (r.requiresTotp && r.challenge) {
@@ -144,7 +143,7 @@ function AdminPage() {
     setLockError("");
     setLockBusy(true);
     try {
-      const r: any = await unlockVerifyFn({
+      const r = await unlockVerifyFn({
         data: { code: lockCode.trim(), challenge: lockChallenge },
       });
       if (r?.ok) {
@@ -216,11 +215,24 @@ function AdminPage() {
   const [confirmText, setConfirmText] = useState("");
   const [cleanupBusy, setCleanupBusy] = useState(false);
 
-  const loadUsers = async (q: string, nextOffset: number, nextSort: string, nextPlan: string, nextKind: string) => {
+  const loadUsers = async (
+    q: string,
+    nextOffset: number,
+    nextSort: string,
+    nextPlan: string,
+    nextKind: string,
+  ) => {
     setUsersLoading(true);
     try {
       const data = await getUsers({
-        data: { q, limit: PAGE_SIZE, offset: nextOffset, sort: nextSort, plan: nextPlan, kind: nextKind },
+        data: {
+          q,
+          limit: PAGE_SIZE,
+          offset: nextOffset,
+          sort: nextSort,
+          plan: nextPlan,
+          kind: nextKind,
+        },
       });
       setUsers(data?.users ?? []);
       setUsersTotal(data?.total ?? 0);
@@ -232,12 +244,11 @@ function AdminPage() {
     }
   };
 
-  const reloadUsers = () =>
-    void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
+  const reloadUsers = () => void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
 
   const toggleBanRow = async (user: AdminUserRow) => {
     try {
-      const res: any = await userAction({
+      const res = await userAction({
         data: { id: user.id, action: user.banned ? "unban" : "ban" },
       });
       if (res?.error) throw new Error("action failed");
@@ -266,7 +277,9 @@ function AdminPage() {
     try {
       const data = await getOverview({ data: { days } });
       setOverview(data ?? null);
-      setLastUpdated(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
+      setLastUpdated(
+        new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+      );
       void loadUsers(appliedQuery, offset, sort, planFilter, kindFilter);
       if (data?.isAdmin) {
         const [b, a] = await Promise.all([
@@ -333,7 +346,7 @@ function AdminPage() {
     if (!detail) return;
     setActionBusy(action);
     try {
-      const res: any = await userAction({
+      const res = await userAction({
         data: { id: detail.user.id, action: action as never, ...extra },
       });
       if (res?.error) throw new Error("action failed");
@@ -402,7 +415,7 @@ function AdminPage() {
     if (!text) return;
     setBroadcastBusy(true);
     try {
-      const res: any = await createBroadcastFn({
+      const res = await createBroadcastFn({
         data: { text, expiresInHours: broadcastHours },
       });
       if (!res?.broadcast) throw new Error("send failed");
@@ -538,28 +551,28 @@ function AdminPage() {
               <p className="mt-1 text-sm text-muted-foreground">
                 Enter the admin username and password to continue.
               </p>
-                <div className="mt-6 space-y-3">
-                  <label className="block">
-                    <span className="label-micro text-muted-foreground">Username</span>
-                    <input
-                      value={lockUser}
-                      onChange={(e) => setLockUser(e.target.value)}
-                      autoComplete="username"
-                      autoFocus
-                      className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="label-micro text-muted-foreground">Password</span>
-                    <input
-                      type="password"
-                      value={lockPass}
-                      onChange={(e) => setLockPass(e.target.value)}
-                      autoComplete="current-password"
-                      className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
-                    />
-                  </label>
-                </div>
+              <div className="mt-6 space-y-3">
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Username</span>
+                  <input
+                    value={lockUser}
+                    onChange={(e) => setLockUser(e.target.value)}
+                    autoComplete="username"
+                    autoFocus
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                  />
+                </label>
+                <label className="block">
+                  <span className="label-micro text-muted-foreground">Password</span>
+                  <input
+                    type="password"
+                    value={lockPass}
+                    onChange={(e) => setLockPass(e.target.value)}
+                    autoComplete="current-password"
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-orange"
+                  />
+                </label>
+              </div>
               {lockError ? (
                 <p role="alert" className="mt-3 text-sm text-destructive">
                   {lockError}
@@ -581,14 +594,48 @@ function AdminPage() {
   }
 
   const ctx = {
-    overview, loading, rangeDays, setRangeDays, lastUpdated, refreshAll,
-    users, usersTotal, usersLoading, searchInput, setSearchInput, appliedQuery, setAppliedQuery,
-    sort, setSort, planFilter, setPlanFilter, kindFilter, setKindFilter, offset, setOffset,
-    loadUsers, setSelectedId, toggleBanRow, togglePersonalBlock,
-    broadcasts, broadcastText, setBroadcastText, broadcastHours, setBroadcastHours, broadcastBusy,
-    sendBroadcast, cancelBroadcast, auditRows,
-    cleanupReport, confirmText, setConfirmText, cleanupBusy, previewCleanup, executeCleanup,
-    chartMax, PAGE_SIZE,
+    overview,
+    loading,
+    rangeDays,
+    setRangeDays,
+    lastUpdated,
+    refreshAll,
+    users,
+    usersTotal,
+    usersLoading,
+    searchInput,
+    setSearchInput,
+    appliedQuery,
+    setAppliedQuery,
+    sort,
+    setSort,
+    planFilter,
+    setPlanFilter,
+    kindFilter,
+    setKindFilter,
+    offset,
+    setOffset,
+    loadUsers,
+    setSelectedId,
+    toggleBanRow,
+    togglePersonalBlock,
+    broadcasts,
+    broadcastText,
+    setBroadcastText,
+    broadcastHours,
+    setBroadcastHours,
+    broadcastBusy,
+    sendBroadcast,
+    cancelBroadcast,
+    auditRows,
+    cleanupReport,
+    confirmText,
+    setConfirmText,
+    cleanupBusy,
+    previewCleanup,
+    executeCleanup,
+    chartMax,
+    PAGE_SIZE,
   };
 
   return (
@@ -667,18 +714,20 @@ function AdminPage() {
         </div>
 
         <nav aria-label="Admin pages" className="mt-5 flex flex-wrap gap-1.5">
-          {[
-            ["/admin/overview", "Overview"],
-            ["/admin/traffic", "Traffic"],
-            ["/admin/retention", "Retention"],
-            ["/admin/revenue", "Revenue"],
-            ["/admin/features", "Features"],
-            ["/admin/community", "Community"],
-            ["/admin/users", "Users"],
-          ].map(([to, label]) => (
+          {(
+            [
+              ["/admin/overview", "Overview"],
+              ["/admin/traffic", "Traffic"],
+              ["/admin/retention", "Retention"],
+              ["/admin/revenue", "Revenue"],
+              ["/admin/features", "Features"],
+              ["/admin/community", "Community"],
+              ["/admin/users", "Users"],
+            ] as const
+          ).map(([to, label]) => (
             <Link
               key={to}
-              to={to as any}
+              to={to}
               className={cn(
                 "rounded-full px-4 py-2 text-xs font-semibold transition-colors",
                 location.pathname.startsWith(to)
@@ -705,14 +754,18 @@ function AdminPage() {
           </div>
         ) : (
           <>
-            <AdminDataContext.Provider value={ctx}>
-            <Outlet />
-          </AdminDataContext.Provider>
+            <AdminDataContext.Provider value={ctx as unknown as AdminDataValue}>
+              <Outlet />
+            </AdminDataContext.Provider>
           </>
         )}
       </div>
       {detail ? (
-        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label={`User details for ${detail.user.name}`}>
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-label={`User details for ${detail.user.name}`}
+        >
           <button
             type="button"
             aria-label="Close user details"
@@ -767,7 +820,9 @@ function AdminPage() {
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-2xl border border-border bg-background p-3">
                       <p className="truncate text-sm font-semibold">{value}</p>
-                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                        {label}
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -776,7 +831,9 @@ function AdminPage() {
                   <p className="mt-3 text-xs text-muted-foreground">
                     Subscription: {detail.subscription.status} · renews{" "}
                     {fmtDate(detail.subscription.currentPeriodEnd)}
-                    {detail.subscription.paymentMethod ? ` · ${detail.subscription.paymentMethod}` : ""}
+                    {detail.subscription.paymentMethod
+                      ? ` · ${detail.subscription.paymentMethod}`
+                      : ""}
                   </p>
                 ) : null}
 
@@ -797,7 +854,10 @@ function AdminPage() {
                           </div>
                           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary">
                             <div
-                              className={cn("h-full rounded-full", pct >= 90 ? "bg-red-500" : "bg-orange")}
+                              className={cn(
+                                "h-full rounded-full",
+                                pct >= 90 ? "bg-red-500" : "bg-orange",
+                              )}
                               style={{ width: `${Math.min(100, pct)}%` }}
                             />
                           </div>
@@ -925,7 +985,10 @@ function AdminPage() {
                     </p>
                     <div className="mt-2 space-y-2">
                       {detail.recentPosts.map((post) => (
-                        <div key={post.id} className="rounded-2xl border border-border bg-background p-3">
+                        <div
+                          key={post.id}
+                          className="rounded-2xl border border-border bg-background p-3"
+                        >
                           <p className="line-clamp-2 text-sm">{post.text || "Media post"}</p>
                           <p className="mt-1 text-[11px] text-muted-foreground">
                             {fmtDate(post.created_at)}
@@ -969,7 +1032,11 @@ function AdminPage() {
       ) : null}
 
       {previewPosts ? (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-label="User preview">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          role="dialog"
+          aria-label="User preview"
+        >
           <button
             type="button"
             aria-label="Close preview"

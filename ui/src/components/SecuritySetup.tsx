@@ -10,23 +10,13 @@ import {
   finishPasskeyRegistration,
   setupTotp,
 } from "@/utils/oauth";
-import {
-  createPasskeyFromOptions,
-  friendlyPasskeyError,
-  passkeysSupported,
-} from "@/utils/passkey";
+import { createPasskeyFromOptions, friendlyPasskeyError, passkeysSupported } from "@/utils/passkey";
 
 /**
  * One-time post-onboarding security setup: passkey + authenticator 2FA.
  * Both optional and skippable — shown once per account (caller tracks seen).
  */
-export function SecuritySetupDialog({
-  open,
-  onClose,
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
+export function SecuritySetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [supported] = useState(() => passkeysSupported());
   const [pkState, setPkState] = useState<"idle" | "working" | "done" | "error">("idle");
   const [pkError, setPkError] = useState("");
@@ -59,10 +49,10 @@ export function SecuritySetupDialog({
     setPkError("");
     setPkState("working");
     try {
-      const begin: any = await beginPasskeyRegistration();
+      const begin = await beginPasskeyRegistration();
       if (!begin?.ok) throw new Error(begin?.error ?? "Could not start passkey setup");
       const credential = await createPasskeyFromOptions(begin.options);
-      const finish: any = await finishPasskeyRegistration({
+      const finish = await finishPasskeyRegistration({
         data: { pendingId: begin.pendingId, credential },
       });
       if (!finish?.ok) throw new Error(finish?.error ?? "Passkey could not be saved");
@@ -113,7 +103,12 @@ export function SecuritySetupDialog({
   const anyOn = pkState === "done" || totpOn || recoveryCodes !== null;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+    >
       <DialogContent className="block h-[100dvh] max-h-none w-full overflow-y-auto rounded-none p-0 sm:h-auto sm:max-h-[92vh] sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:rounded-[2rem]">
         <div className="p-6 sm:p-8">
           <span className="inline-flex rounded-full bg-orange/15 p-3">

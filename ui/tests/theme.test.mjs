@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  loadTheme,
-  loadThemeMode,
-  resolveTheme,
-  saveThemeMode,
-} from "../src/utils/theme.ts";
+import { loadTheme, loadThemeMode, resolveTheme, saveThemeMode } from "../src/utils/theme.ts";
 
 function stubWindow({ stored = null, prefersLight = false } = {}) {
   const store = new Map(stored ? [["fitmentor.theme.v1", stored]] : []);

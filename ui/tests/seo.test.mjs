@@ -56,8 +56,8 @@ test("structured data is emitted as JSON-LD descriptors", () => {
     path: "/",
     structuredData: LANDING_STRUCTURED_DATA,
   });
-  const ld = head.meta.find((entry) => "script:ld+json" in entry);
-  assert.equal(ld["script:ld+json"]["@type"], "WebApplication");
+  const ld = head.scripts.find((entry) => entry.type === "application/ld+json");
+  assert.equal(JSON.parse(ld.children)["@type"], "WebApplication");
 });
 
 test("robots.txt and sitemap.xml point at the production public routes", () => {

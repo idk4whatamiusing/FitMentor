@@ -18,12 +18,11 @@ export function absoluteUrl(path: string): string {
 }
 
 type HeadMeta =
-  | { title: string }
-  | { name: string; content: string }
-  | { property: string; content: string }
-  | { "script:ld+json": Record<string, unknown> };
+  { title: string } | { name: string; content: string } | { property: string; content: string };
 
 type HeadLink = { rel: string; href: string };
+
+type HeadScript = { type: string; children: string };
 
 export interface PageHeadInput {
   title: string;
@@ -45,7 +44,7 @@ export function pageHead({
   type = "website",
   noindex = false,
   structuredData,
-}: PageHeadInput): { meta: any[]; links: HeadLink[] } {
+}: PageHeadInput): { meta: HeadMeta[]; links: HeadLink[]; scripts: HeadScript[] } {
   const canonical = path ? absoluteUrl(path) : undefined;
   const meta: HeadMeta[] = [
     { title },
@@ -71,12 +70,15 @@ export function pageHead({
   if (canonical) {
     meta.push({ property: "og:url", content: canonical });
   }
+  const scripts: HeadScript[] = [];
   if (structuredData) {
     const items = Array.isArray(structuredData) ? structuredData : [structuredData];
-    for (const item of items) meta.push({ "script:ld+json": item });
+    for (const item of items) {
+      scripts.push({ type: "application/ld+json", children: JSON.stringify(item) });
+    }
   }
   const links: HeadLink[] = canonical ? [{ rel: "canonical", href: canonical }] : [];
-  return { meta, links };
+  return { meta, links, scripts };
 }
 
 export const LANDING_STRUCTURED_DATA: Record<string, unknown> = {

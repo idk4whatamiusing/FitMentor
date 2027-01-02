@@ -6,7 +6,21 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "dist-mobile", ".output", ".vinxi", ".wrangler", "android", "public", "worker-configuration.d.ts", "test-results", "playwright-report", ".lighthouseci"] },
+  {
+    ignores: [
+      "dist",
+      "dist-mobile",
+      ".output",
+      ".vinxi",
+      ".wrangler",
+      "android",
+      "public",
+      "worker-configuration.d.ts",
+      "test-results",
+      "playwright-report",
+      ".lighthouseci",
+    ],
+  },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],
@@ -34,6 +48,14 @@ export default tseslint.config(
       ],
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
+    },
+  },
+  {
+    // shadcn/ui primitives intentionally export variants/hooks alongside
+    // components; fast-refresh warnings there are accepted project-wide.
+    files: ["src/components/ui/**/*.{ts,tsx}"],
+    rules: {
+      "react-refresh/only-export-components": "off",
     },
   },
   eslintPluginPrettier,

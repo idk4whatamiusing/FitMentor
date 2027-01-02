@@ -7,11 +7,10 @@ export const Route = createFileRoute("/admin/community")({
   component: CommunityMetricsPage,
 });
 
-
 function CommunityMetricsPage() {
-  const ctx: any = useContext(AdminDataContext);
+  const ctx = useContext(AdminDataContext);
   const { overview } = ctx;
-  const postsInRange = overview.activity.reduce((n: number, d: any) => n + d.posts, 0);
+  const postsInRange = overview.activity.reduce((n: number, d) => n + d.posts, 0);
   const buckets = [
     ["0 days", overview.streakBuckets.zero],
     ["1-6 days", overview.streakBuckets.oneToSix],
@@ -37,7 +36,10 @@ function CommunityMetricsPage() {
         ))}
       </div>
 
-      <section aria-label="Streak distribution" className="mt-4 rounded-[2rem] border border-border bg-card p-5">
+      <section
+        aria-label="Streak distribution"
+        className="mt-4 rounded-[2rem] border border-border bg-card p-5"
+      >
         <p className="flex items-center gap-2 text-sm font-semibold">
           <Flame className="h-4 w-4 text-orange" /> Current workout streaks — all real users
         </p>
@@ -49,7 +51,10 @@ function CommunityMetricsPage() {
                 <span className="tabular-nums text-muted-foreground">{count} users</span>
               </div>
               <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-secondary">
-                <div className="h-full rounded-full bg-orange" style={{ width: `${(count / maxBucket) * 100}%` }} />
+                <div
+                  className="h-full rounded-full bg-orange"
+                  style={{ width: `${(count / maxBucket) * 100}%` }}
+                />
               </div>
             </div>
           ))}

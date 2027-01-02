@@ -42,10 +42,7 @@ async function saveAvatarKey(key: string): Promise<Profile | null> {
 }
 
 /** Web path: presigned PUT straight to storage, then attach the key. */
-export async function uploadAvatarBlob(
-  blob: Blob,
-  contentType: string,
-): Promise<Profile | null> {
+export async function uploadAvatarBlob(blob: Blob, contentType: string): Promise<Profile | null> {
   const presigned = await requestAvatarUpload({
     data: { contentType, size: blob.size },
   });
@@ -108,9 +105,7 @@ export async function uploadAvatarNative(picked: PickedMedia): Promise<Profile |
       shouldEncodeUrlParams: false,
     });
   } finally {
-    await Filesystem.deleteFile({ path: name, directory: Directory.Cache }).catch(
-      () => undefined,
-    );
+    await Filesystem.deleteFile({ path: name, directory: Directory.Cache }).catch(() => undefined);
   }
   return saveAvatarKey(upload.key);
 }

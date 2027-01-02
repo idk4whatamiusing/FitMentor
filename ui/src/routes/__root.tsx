@@ -26,9 +26,7 @@ import { OG_IMAGE_URL, SITE_NAME } from "@/utils/seo";
 function initTheme() {
   if (typeof document !== "undefined") {
     const forcedLight =
-      typeof window !== "undefined" &&
-      !isNative() &&
-      window.location.pathname === "/";
+      typeof window !== "undefined" && !isNative() && window.location.pathname === "/";
     document.documentElement.classList.toggle(
       "dark",
       !forcedLight && resolveTheme(loadThemeMode()) === "dark",
@@ -62,7 +60,10 @@ function NotFoundComponent() {
         className="mt-8 inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5"
       >
         Back home
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white" aria-hidden>
+        <span
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white"
+          aria-hidden
+        >
           ↗
         </span>
       </Link>
@@ -122,10 +123,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // Admin console gates itself (AdminPage shows the lock screen until a
     // valid admin token exists; every data endpoint enforces it too), so
     // admin paths must reach the page without an app user session.
-    if (
-      location.pathname === "/admin" ||
-      location.pathname.startsWith("/admin/")
-    ) {
+    if (location.pathname === "/admin" || location.pathname.startsWith("/admin/")) {
       return undefined;
     }
     throw notFound({ routeId: "__root__" });
@@ -149,7 +147,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "FitMentor — Train like you mean it" },
       {
         property: "og:description",
-        content: "Personalized workouts, meals from your own kitchen, and an AI coach in your pocket.",
+        content:
+          "Personalized workouts, meals from your own kitchen, and an AI coach in your pocket.",
       },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: SITE_NAME },

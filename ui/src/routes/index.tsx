@@ -47,6 +47,7 @@ export const Route = createFileRoute("/")({
     return {
       meta: seo.meta,
       links: seo.links,
+      scripts: seo.scripts,
     };
   },
   component: Landing,
@@ -838,10 +839,18 @@ function Landing() {
                     "Yes. Settings → Privacy & your data lets you export everything we hold about you and permanently delete your account and data. If you have a paid plan, cancel it in the billing portal first — deleting the account does not cancel Polar billing by itself.",
                   ],
                 ].map(([question, answer]) => (
-                  <details key={question} className="group border-t border-white/15 py-5 last:border-b">
+                  <details
+                    key={question}
+                    className="group border-t border-white/15 py-5 last:border-b"
+                  >
                     <summary className="flex cursor-pointer items-center justify-between gap-4 text-base font-semibold text-white sm:text-lg">
                       {question}
-                      <span aria-hidden className="text-orange transition-transform group-open:rotate-45">+</span>
+                      <span
+                        aria-hidden
+                        className="text-orange transition-transform group-open:rotate-45"
+                      >
+                        +
+                      </span>
                     </summary>
                     <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/70">{answer}</p>
                   </details>
@@ -849,11 +858,17 @@ function Landing() {
               </div>
               <p className="mt-8 text-sm text-white/60">
                 Still stuck? Email{" "}
-                <a href="mailto:support@fitmentor.gt.tc" className="font-medium text-white underline underline-offset-2 hover:text-white/80">
+                <a
+                  href="mailto:support@fitmentor.gt.tc"
+                  className="font-medium text-white underline underline-offset-2 hover:text-white/80"
+                >
                   support@fitmentor.gt.tc
                 </a>{" "}
                 or read our{" "}
-                <Link to="/privacy" className="font-medium text-white underline underline-offset-2 hover:text-white/80">
+                <Link
+                  to="/privacy"
+                  className="font-medium text-white underline underline-offset-2 hover:text-white/80"
+                >
                   Privacy Policy
                 </Link>
                 .

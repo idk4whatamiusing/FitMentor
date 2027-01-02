@@ -84,7 +84,9 @@ export function HomeHeader({
         <h1 className="mt-2 text-[2.65rem] font-semibold leading-[0.9] tracking-[-0.055em]">
           Today<span className="text-orange">.</span>
         </h1>
-        <p className="mt-2 truncate text-sm text-muted-foreground">{greeting}, {name}.</p>
+        <p className="mt-2 truncate text-sm text-muted-foreground">
+          {greeting}, {name}.
+        </p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
         <button
@@ -344,10 +346,7 @@ export function LoadCard({
         {days.map((done, index) => (
           <span
             key={index}
-            className={cn(
-              "h-2 flex-1 rounded-full",
-              done ? "bg-ink dark:bg-cream" : "bg-muted",
-            )}
+            className={cn("h-2 flex-1 rounded-full", done ? "bg-ink dark:bg-cream" : "bg-muted")}
           />
         ))}
       </div>

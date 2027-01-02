@@ -42,8 +42,7 @@ export function computeReadiness(
   const parts = {
     sleep: log.sleep > 0 ? pct(log.sleep, SLEEP_TARGET) : null,
     hydration: log.water > 0 ? pct(log.water, WATER_TARGET) : null,
-    protein:
-      log.proteinG > 0 && proteinTarget > 0 ? pct(log.proteinG, proteinTarget) : null,
+    protein: log.proteinG > 0 && proteinTarget > 0 ? pct(log.proteinG, proteinTarget) : null,
     steps: log.steps > 0 ? pct(log.steps, STEP_TARGET) : null,
     recovery: trainedYesterday === null ? null : trainedYesterday ? 0.5 : 1,
   };

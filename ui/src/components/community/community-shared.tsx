@@ -3,7 +3,18 @@ import { Avatar } from "@/components/Avatar";
 import { cn } from "@/utils/cn";
 import type { CommunityMedia, CommunityPost, PollData, ShareCard } from "@/utils/community";
 
-export const hoverProfileCache = new Map<string, any>();
+interface HoverProfile {
+  avatar_url?: string | null;
+  account_kind?: string | null;
+  follower_count?: number;
+  following_count?: number;
+  followed_by_me?: boolean;
+  post_count?: number;
+  comment_count?: number;
+  karma?: number;
+}
+
+export const hoverProfileCache = new Map<string, HoverProfile>();
 
 /** X-style desktop hover card for authors (pointer:fine only). */
 export function HoverProfile({
@@ -22,7 +33,9 @@ export function HoverProfile({
   children: React.ReactNode;
 }) {
   const [show, setShow] = useState(false);
-  const [data, setData] = useState<any>(() => hoverProfileCache.get(userId) ?? null);
+  const [data, setData] = useState<HoverProfile | null>(
+    () => hoverProfileCache.get(userId) ?? null,
+  );
   const timer = useRef<number | null>(null);
 
   const enter = () => {
