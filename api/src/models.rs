@@ -48,6 +48,14 @@ pub struct UserRow {
     #[serde(default)]
     pub totp_secret_enc: Option<String>,
     #[serde(default)]
+    pub terms_version: Option<String>,
+    #[serde(default)]
+    pub privacy_version: Option<String>,
+    #[serde(default)]
+    pub terms_accepted_at: Option<String>,
+    #[serde(default)]
+    pub privacy_accepted_at: Option<String>,
+    #[serde(default)]
     pub totp_enabled: Option<bool>,
     #[serde(default)]
     pub recovery_code_hashes: Option<Vec<String>>,
@@ -91,6 +99,10 @@ pub struct ProfileRow {
     pub avatar_color: Option<String>,
     #[serde(default)]
     pub notification_prefs: Option<serde_json::Value>,
+    #[serde(default)]
+    pub health_consent_version: Option<String>,
+    #[serde(default)]
+    pub health_consent_at: Option<String>,
     pub custom_protein_g: Option<i64>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -151,6 +163,8 @@ impl ProfileRow {
             "avatarSeed": self.avatar_seed,
             "avatarColor": self.avatar_color,
             "notificationPrefs": self.notification_prefs,
+            "healthConsentVersion": self.health_consent_version,
+            "healthConsentAt": self.health_consent_at,
             "customProteinG": self.custom_protein_g,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,

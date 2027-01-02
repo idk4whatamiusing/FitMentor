@@ -386,7 +386,7 @@ export function MealPhotoLog({
           </div>
           <div className="flex flex-wrap gap-3">
             <button
-              className="min-h-11 inline-flex items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-ink disabled:opacity-50"
+              className="min-h-11 inline-flex items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-white disabled:opacity-50"
               type="button"
               onClick={() => void estimateFromPhoto()}
               disabled={estimating || saving || loading || !photo}

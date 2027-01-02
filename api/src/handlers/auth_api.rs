@@ -20,11 +20,15 @@ use crate::models::UserRow;
 #[derive(Deserialize)]
 struct GoogleLoginRequest {
     id_token: String,
+    #[serde(default)]
+    legal_version: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct DevicePollRequest {
     device_code: String,
+    #[serde(default)]
+    legal_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +183,8 @@ struct EmailSignupRequest {
     email: String,
     password: String,
     name: Option<String>,
+    #[serde(default)]
+    legal_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -396,6 +402,54 @@ async fn take_token(
 // records. Attempts are counted per challenge and per owner per hour.
 
 const CHALLENGE_TTL_SECS: i64 = 300;
+
+/// Version of the published Terms/Privacy text that clients may record
+/// consent for. Bump in lockstep with `LEGAL_VERSION` in `ui/src/utils/legal.ts`.
+pub(crate) const SUPPORTED_LEGAL_VERSION: &str = "2027-01-02";
+
+pub(crate) fn legal_version_supported(version: Option<&str>) -> bool {
+    version == Some(SUPPORTED_LEGAL_VERSION)
+}
+
+/// Stores the user's Terms/Privacy acceptance (version + timestamp) the first
+/// time they sign up or sign in under a supported legal version. Existing
+/// records are never overwritten, so acceptance history is append-only per
+/// version transition handled by re-acceptance flows.
+pub(crate) async fn record_legal_consent(
+    state: &AppState,
+    subject: &str,
+    version: Option<&str>,
+) -> Result<(), ApiError> {
+    if !legal_version_supported(version) {
+        return Ok(());
+    }
+    let Some(user) = dynamo_user::find_user_fresh(&state.dynamo, subject)
+        .await
+        .map_err(|_| ApiError::Internal("account lookup failed".into()))?
+    else {
+        return Ok(());
+    };
+    if user.terms_version.as_deref() == Some(SUPPORTED_LEGAL_VERSION) {
+        return Ok(());
+    }
+    let now = crate::db::now_text();
+    dynamo_user::set_user_fields(
+        &state.dynamo,
+        &user.id,
+        &[
+            ("terms_version".to_string(), json!(SUPPORTED_LEGAL_VERSION)),
+            (
+                "privacy_version".to_string(),
+                json!(SUPPORTED_LEGAL_VERSION),
+            ),
+            ("terms_accepted_at".to_string(), json!(now)),
+            ("privacy_accepted_at".to_string(), json!(now)),
+        ],
+    )
+    .await
+    .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    Ok(())
+}
 const CHALLENGE_MAX_ATTEMPTS: i64 = 5;
 
 pub(crate) struct ChallengeRecord {
@@ -561,7 +615,7 @@ fn too_many_attempts() -> ApiError {
 
 async fn send_email(state: &AppState, to: &str, subject: &str, html: &str) -> bool {
     if state.config.resend_api_key.is_empty() {
-        tracing::warn!("RESEND_API_KEY not configured; email to {to} not sent");
+        tracing::warn!("RESEND_API_KEY not configured; email not sent");
         return false;
     }
     let response = state
@@ -739,6 +793,7 @@ pub async fn email_signup(
     )
     .await
     .map_err(|_| ApiError::Internal("account storage failed".into()))?;
+    record_legal_consent(&state, &sub, request.legal_version.as_deref()).await?;
     let _ = send_verification_email(&state, &email, &sub).await;
     Ok(Json(
         json!({ "ok": true, "requiresEmailVerification": true }),
@@ -2256,6 +2311,8 @@ struct GoogleWebAuthRequest {
     name: Option<String>,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    legal_version: Option<String>,
 }
 
 /// Decide whether the website's Google sign-in/sign-up mode is allowed.
@@ -2333,6 +2390,12 @@ pub async fn google_web(
         None => upsert_identity(&state, &identity).await?,
     };
     crate::handlers::admin::ensure_not_banned(&state.dynamo, &user.cf_access_sub).await?;
+    record_legal_consent(
+        &state,
+        &user.cf_access_sub,
+        request.legal_version.as_deref(),
+    )
+    .await?;
     bump_login_platform(&state.dynamo, &headers).await;
     let user_json = google_user_json(&user, &identity);
 
@@ -2378,6 +2441,9 @@ pub async fn google(State(state): State<AppState>, body: Bytes) -> ApiResult {
 
     let identity = verify_google_id_token(&state, &request.id_token).await?;
     let (user_json, session) = create_google_session(&state, &identity).await?;
+    if let Some(subject) = user_json.get("sub").and_then(Value::as_str) {
+        record_legal_consent(&state, subject, request.legal_version.as_deref()).await?;
+    }
     crate::handlers::quota::bump_analytics_day(&state.dynamo, "login:native").await;
 
     match session {
@@ -2441,6 +2507,9 @@ pub async fn google_device(State(state): State<AppState>, body: Bytes) -> ApiRes
             .ok_or(ApiError::Unauthorized)?;
         let identity = verify_google_id_token(&state, id_token).await?;
         let (user_json, session) = create_google_session(&state, &identity).await?;
+        if let Some(subject) = user_json.get("sub").and_then(Value::as_str) {
+            record_legal_consent(&state, subject, request.legal_version.as_deref()).await?;
+        }
         return Ok(match session {
             GoogleSession::Token(token) => Json(json!({
                 "status": "ok",
@@ -2507,6 +2576,8 @@ struct AuthStateRow {
     expires_at: i64,
     #[serde(default)]
     code_verifier: Option<String>,
+    #[serde(default)]
+    legal_version: Option<String>,
 }
 
 fn auth_state_error() -> ApiError {
@@ -2535,6 +2606,7 @@ async fn insert_auth_state(
     id: &str,
     expires_at: i64,
     code_verifier: &str,
+    legal_version: Option<&str>,
 ) -> Result<(), ApiError> {
     let store = &state.dynamo;
     let key = crate::dynamo::DynamoStore::key_for_id(id);
@@ -2544,7 +2616,7 @@ async fn insert_auth_state(
             .get_fresh(&partition, &key)
             .await
             .map_err(|_| auth_state_error())?;
-        let payload = json!({
+        let mut payload = json!({
             "state": id,
             "status": "pending",
             "token": null,
@@ -2554,6 +2626,9 @@ async fn insert_auth_state(
             "created_at": crate::db::now_text(),
             "expires_at": expires_at,
         });
+        if legal_version_supported(legal_version) {
+            payload["legal_version"] = json!(SUPPORTED_LEGAL_VERSION);
+        }
         if store
             .put_with_ttl(
                 &partition,
@@ -2672,7 +2747,15 @@ fn pkce_challenge(verifier: &str) -> String {
 ///
 /// State and PKCE verifier are always generated server-side; a caller-supplied
 /// state is ignored so nobody can fixate a state they already know.
-pub async fn google_start(State(state): State<AppState>, _body: Bytes) -> ApiResult {
+pub async fn google_start(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    let legal_version = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("legal_version")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        });
     let state_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let code_verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     if state.config.google_web_client_id.is_empty()
@@ -2686,7 +2769,14 @@ pub async fn google_start(State(state): State<AppState>, _body: Bytes) -> ApiRes
     }
 
     let expires_at = Utc::now().timestamp() + 600;
-    insert_auth_state(&state, &state_id, expires_at, &code_verifier).await?;
+    insert_auth_state(
+        &state,
+        &state_id,
+        expires_at,
+        &code_verifier,
+        legal_version.as_deref(),
+    )
+    .await?;
 
     let mut auth_url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
         .map_err(|error| ApiError::Internal(error.to_string()))?;
@@ -2878,7 +2968,11 @@ pub async fn google_callback(
         }
     };
     let user = match upsert_identity(&state, &identity).await {
-        Ok(user) => user,
+        Ok(user) => {
+            let _ = record_legal_consent(&state, &user.cf_access_sub, row.legal_version.as_deref())
+                .await;
+            user
+        }
         Err(_) => {
             let message = "Could not create your FitMentor session.";
             let _ = update_auth_state(&state, &state_id, "error", None, None, Some(message)).await;
@@ -3069,6 +3163,13 @@ mod tests {
         other.jwt_secret = "another-secret-another-secret-00".to_string();
         assert!(totp_decrypt(&other, &encrypted).is_none());
         assert!(totp_decrypt(&config, "not-base64").is_none());
+    }
+
+    #[test]
+    fn legal_version_gate_accepts_only_the_supported_version() {
+        assert!(legal_version_supported(Some(SUPPORTED_LEGAL_VERSION)));
+        assert!(!legal_version_supported(Some("2020-01-01")));
+        assert!(!legal_version_supported(None));
     }
 
     #[test]

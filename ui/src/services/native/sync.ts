@@ -46,6 +46,7 @@ export async function syncProfile(
         daysPerWeek: profile.daysPerWeek,
         budgetPerDay: profile.budgetPerDay,
         healthConditions: profile.healthConditions,
+        healthConsentVersion: profile.healthConsentVersion ?? undefined,
         notificationPrefs: profile.notificationPrefs ?? {
           reply: true,
           reshare: true,

@@ -8,11 +8,13 @@ export function PlanPane({
   activeSub,
   onRemove,
   onOpenPaywall,
+  onManageBilling,
   onBack,
 }: {
   activeSub: Subscription | null;
   onRemove: () => void;
   onOpenPaywall: () => void;
+  onManageBilling?: () => void;
   onBack: () => void;
 }) {
   const sectionShell = (_id: SectionId, title: string, blurb: string, children: ReactNode) => (
@@ -35,9 +37,19 @@ export function PlanPane({
           </p>
           <div className="mt-5 border-t border-white/10 pt-4">
             <p className="text-xs leading-relaxed text-cream/55">
-              Billing is handled by Polar. To stop future charges, cancel from the link in your
-              Polar receipt email. Removing below only signs this device out of the premium plan.
+              Billing is handled by Polar. Use the button below to manage your plan or cancel future
+              renewals in Polar's portal. Removing below only signs this device out of the premium
+              plan; it does not cancel billing.
             </p>
+            {onManageBilling ? (
+              <button
+                type="button"
+                onClick={onManageBilling}
+                className="mt-3 inline-flex items-center gap-2 rounded-full bg-orange px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-white hover:opacity-90"
+              >
+                Manage or cancel billing
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onRemove}

@@ -97,6 +97,10 @@ fn sanitized_user(user: &UserRow, row: &DynamoRow) -> Value {
         "totpEnabled": user.totp_enabled.unwrap_or(false),
         "hasPassword": user.password_hash.is_some(),
         "passkeys": passkeys,
+        "termsVersion": user.terms_version,
+        "privacyVersion": user.privacy_version,
+        "termsAcceptedAt": user.terms_accepted_at,
+        "privacyAcceptedAt": user.privacy_accepted_at,
         "banned": row.payload.get("banned").and_then(Value::as_bool).unwrap_or(false),
         "bannedReason": row.payload.get("banned_reason").cloned().unwrap_or(Value::Null),
     })
@@ -338,7 +342,7 @@ pub(crate) async fn purge_account(
             .map_err(|error| format!("media cleanup failed: {error}"))?;
     } else {
         outcome.media_skipped = true;
-        tracing::warn!(%subject, "media bucket not configured; skipping S3 cleanup");
+        tracing::warn!("media bucket not configured; skipping S3 cleanup");
     }
 
     // Community, DM, uploads, social mirrors, hosted communities.

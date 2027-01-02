@@ -82,7 +82,7 @@ export function CoachSidebarInfo({
               }}
               title="View plans"
               aria-label="View plans"
-              className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink transition-opacity hover:opacity-85"
+              className="rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-85"
             >
               {getPlanName(quota.tier as PlanTier)}
             </button>
@@ -111,7 +111,7 @@ export function CoachSidebarInfo({
               <button
                 type="button"
                 onClick={() => setPaywallOpen(true)}
-                className="mt-3 inline-flex items-center rounded-full bg-orange px-4 py-1.5 text-[11px] font-semibold text-ink transition-transform hover:-translate-y-0.5"
+                className="mt-3 inline-flex items-center rounded-full bg-orange px-4 py-1.5 text-[11px] font-semibold text-white transition-transform hover:-translate-y-0.5"
               >
                 {quotaPctRaw >= 100 ? "Limit reached — view plans" : "Running low — view plans"}
               </button>
@@ -123,8 +123,8 @@ export function CoachSidebarInfo({
               const days = Math.ceil(ms / 86_400_000);
               return (
                 <p className="mt-2 text-[11px] font-medium text-orange">
-                  {getPlanName(pillSub.tier)} ends in {days} day{days > 1 ? "s" : ""} — renew
-                  anytime via your Polar receipt link
+                  {getPlanName(pillSub.tier)} ends in {days} day{days > 1 ? "s" : ""} — renew in
+                  Settings → Manage or cancel billing
                 </p>
               );
             })()}
@@ -270,7 +270,7 @@ export function CoachSidebarInfo({
                 className={cn(
                   "flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold",
                   log.workoutDone
-                    ? "bg-orange text-ink"
+                    ? "bg-orange text-white"
                     : log.water >= 6 || log.proteinG > 0
                       ? "bg-secondary text-foreground"
                       : "border border-border text-muted-foreground",

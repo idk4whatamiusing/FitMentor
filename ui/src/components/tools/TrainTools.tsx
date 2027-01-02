@@ -52,7 +52,7 @@ export function TrainTools({ exercises }: { exercises: string[] }) {
           <button
             type="button"
             onClick={() => setPaywallOpen(true)}
-            className="mt-5 inline-flex min-h-12 items-center rounded-full bg-orange px-7 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5"
+            className="mt-5 inline-flex min-h-12 items-center rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
           >
             View Pro plans
           </button>

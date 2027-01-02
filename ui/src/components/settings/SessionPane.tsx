@@ -307,7 +307,7 @@ export function SessionPane({ onBack }: { onBack: () => void }) {
           <span
             className={cn(
               "rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
-              totpOn ? "bg-orange text-ink" : "border border-border text-muted-foreground",
+              totpOn ? "bg-orange text-white" : "border border-border text-muted-foreground",
             )}
           >
             {totpOn === null ? "…" : totpOn ? "On" : "Off"}
@@ -502,7 +502,7 @@ export function SessionPane({ onBack }: { onBack: () => void }) {
               onClick={() => void toggleBiometric()}
               className={cn(
                 "shrink-0 rounded-full px-4 py-2 text-xs font-semibold disabled:pointer-events-none disabled:opacity-50",
-                bioOn ? "bg-orange text-ink" : "border border-border hover:border-foreground/40",
+                bioOn ? "bg-orange text-white" : "border border-border hover:border-foreground/40",
               )}
             >
               {bioOn ? "On — tap to turn off" : "Turn on"}

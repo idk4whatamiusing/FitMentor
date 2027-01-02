@@ -241,6 +241,34 @@ export async function proxyCheckout(opts: { data: { tier: string; returnTo?: str
   }
 }
 
+export async function proxySubscriptionPortal(): Promise<
+  { portal_url: string } | { error: string }
+> {
+  try {
+    const body = await request<{ portal_url?: unknown }>("/v1/subscriptions/portal-session", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    if (typeof body.portal_url === "string" && body.portal_url.startsWith("https://")) {
+      return { portal_url: body.portal_url };
+    }
+    return { error: "billing_portal_unavailable" };
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : "";
+    const start = raw.indexOf("{");
+    if (start >= 0) {
+      try {
+        const parsed = JSON.parse(raw.slice(start));
+        const message = parsed?.error?.message;
+        if (typeof message === "string" && message) return { error: message };
+      } catch {
+        // fall through to the generic message
+      }
+    }
+    return { error: "billing_portal_unavailable" };
+  }
+}
+
 export async function proxyMealPlan(): Promise<unknown> {
   const body = await requestOrNull<Record<string, unknown>>("/v1/meal/today");
   return body ?? { error: "meal plan not found" };

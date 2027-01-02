@@ -5,10 +5,17 @@ import { getCloudflareEnv } from "@/utils/env";
 
 const OAUTH_STATE_TTL = 600; // 10 minutes
 
-function getKV(): any | null {
+interface SessionKv {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+function getKV(): SessionKv | null {
   const env = getCloudflareEnv();
   if (!env) return null;
-  return env.fitmentor_sessions ?? null;
+  const kv = env?.fitmentor_sessions;
+  return kv && typeof kv === "object" ? (kv as SessionKv) : null;
 }
 
 export async function putOAuthState(
@@ -67,7 +74,7 @@ export async function putPendingSecondFactor(
   }
 }
 
-export async function getPendingSecondFactor(id: string): Promise<any | null> {
+export async function getPendingSecondFactor(id: string): Promise<Record<string, unknown> | null> {
   const kv = getKV();
   if (!kv || !id.startsWith("pending2fa_")) return null;
   try {
@@ -75,7 +82,7 @@ export async function getPendingSecondFactor(id: string): Promise<any | null> {
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (typeof data?.expiresAt === "number" && data.expiresAt <= Date.now()) return null;
-    return data;
+    return data as Record<string, unknown>;
   } catch {
     return null;
   }

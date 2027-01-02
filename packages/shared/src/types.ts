@@ -19,6 +19,8 @@ export interface Profile {
   daysPerWeek: number;
   budgetPerDay: number;
   healthConditions: string[];
+  healthConsentVersion?: string | null;
+  healthConsentAt?: string | null;
   avatarKey?: string | null;
   avatarStyle?: string | null;
   avatarSeed?: string | null;

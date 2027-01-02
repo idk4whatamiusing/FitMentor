@@ -86,7 +86,7 @@ export function VoicePlayer({ src, label }: { src: string; label: string }) {
         type="button"
         onClick={toggle}
         aria-label={playing ? `Pause ${label}` : `Play ${label}`}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange text-white transition-transform hover:scale-105"
       >
         {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
       </button>

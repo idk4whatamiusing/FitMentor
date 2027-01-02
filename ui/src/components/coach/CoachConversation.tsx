@@ -66,7 +66,7 @@ export function CoachConversation({
     <section className="flex min-h-[420px] flex-col overflow-hidden rounded-[2rem] border border-border bg-card max-lg:h-[calc(100dvh-15rem)] lg:min-h-[540px]">
       <div className="flex items-center justify-between border-b border-border px-5 py-4 sm:px-6">
         <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white">
             <Sparkles className="h-4 w-4" />
           </span>
           <div>
@@ -249,7 +249,7 @@ export function CoachConversation({
             }}
             disabled={loading}
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
-              recording ? "bg-orange text-ink" : "text-muted-foreground hover:text-foreground"
+              recording ? "bg-orange text-white" : "text-muted-foreground hover:text-foreground"
             }`}
             aria-label={
               attachLocked
@@ -271,7 +271,7 @@ export function CoachConversation({
           <button
             type="submit"
             disabled={loading || uploading || (!input.trim() && attachments.length === 0)}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:scale-105 disabled:opacity-40 sm:h-9 sm:w-9"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-white transition-transform hover:scale-105 disabled:opacity-40 sm:h-9 sm:w-9"
             aria-label="Send message"
           >
             <ArrowUp className="h-4 w-4" />

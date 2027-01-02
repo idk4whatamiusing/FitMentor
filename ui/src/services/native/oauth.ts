@@ -14,6 +14,7 @@ import {
   sessionWasVerified,
   setToken,
 } from "./http";
+import { LEGAL_VERSION } from "@/utils/legal";
 
 type SessionUser = { sub: string; email: string };
 
@@ -66,7 +67,9 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 export function useAuth() {
   const [user, setUser] = useState<SessionUser | null>(null);
   useEffect(() => {
-    getCurrentUser().then(setUser).catch(() => setUser(null));
+    getCurrentUser()
+      .then(setUser)
+      .catch(() => setUser(null));
   }, []);
   return user;
 }
@@ -100,12 +103,12 @@ async function pollForToken(state: string): Promise<string> {
  * Returns the path to navigate to, so `window.location.href = url` works
  * unchanged in the shared auth screen.
  */
-export async function getGoogleAuthUrl(_opts?: {
-  data?: { mode?: string };
-}): Promise<string> {
+export async function getGoogleAuthUrl(opts?: { data?: { mode?: string } }): Promise<string> {
   const start = await request<StartResponse>("/v1/auth/google/start", {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      legal_version: opts?.data?.mode === "signup" ? LEGAL_VERSION : undefined,
+    }),
   });
 
   const { Browser } = await import("@capacitor/browser");
@@ -192,7 +195,10 @@ async function emailLoginOrSignup(
   }
   const token = res.data?.token;
   if (!res.ok || !token || !res.data?.user?.sub) {
-    return { ok: false, error: apiErrorMessage(res.data, "Something went wrong. Please try again.") };
+    return {
+      ok: false,
+      error: apiErrorMessage(res.data, "Something went wrong. Please try again."),
+    };
   }
   await setToken(String(token));
   markSessionVerified(true);
@@ -268,7 +274,11 @@ export async function beginPasskeyRegistration() {
       error: apiErrorMessage(res.data, "Could not start passkey setup"),
     };
   }
-  return { ok: true as const, pendingId: String(res.data?.pendingId ?? ""), options: res.data?.options };
+  return {
+    ok: true as const,
+    pendingId: String(res.data?.pendingId ?? ""),
+    options: res.data?.options,
+  };
 }
 
 export async function finishPasskeyRegistration(input: {
@@ -335,9 +345,7 @@ export async function finishPasskeyLogin(input: {
   return { ok: true, user: toEmailUser(res.data.user) };
 }
 
-export async function recordAttribution(input: {
-  data: { source?: string; refCode?: string };
-}) {
+export async function recordAttribution(input: { data: { source?: string; refCode?: string } }) {
   const res = await apiJson("/v1/me/attribution", { authed: true, body: input.data });
   return { ok: res.ok };
 }
@@ -386,9 +394,7 @@ export async function enableTotp(input: { data: { code: string } }) {
   return { ok: true as const, recoveryCodes: (res.data?.recoveryCodes ?? []) as string[] };
 }
 
-export async function disableTotp(input: {
-  data: { code?: string; recoveryCode?: string };
-}) {
+export async function disableTotp(input: { data: { code?: string; recoveryCode?: string } }) {
   const res = await apiJson("/v1/user/2fa/disable", { authed: true, body: input.data });
   if (!res.ok) {
     return { ok: false as const, error: apiErrorMessage(res.data, "Invalid code") };
@@ -403,15 +409,25 @@ export async function signInWithEmail(input: {
 }
 
 export async function signUpWithEmail(input: {
-  data: { email: string; password: string; name: string };
+  data: { email: string; password: string; name: string; legalVersion?: string };
 }): Promise<EmailAuthResult> {
-  return emailLoginOrSignup("/v1/auth/email/signup", input.data, true);
+  const { legalVersion, ...rest } = input.data;
+  return emailLoginOrSignup(
+    "/v1/auth/email/signup",
+    { ...rest, ...(legalVersion === LEGAL_VERSION ? { legal_version: LEGAL_VERSION } : {}) },
+    true,
+  );
 }
 
-export async function verifyEmailToken(input: { data: { token: string } }): Promise<EmailAuthResult> {
+export async function verifyEmailToken(input: {
+  data: { token: string };
+}): Promise<EmailAuthResult> {
   const res = await apiJson("/v1/auth/email/verify", { body: { token: input.data.token } });
   if (!res.ok || !res.data?.sub) {
-    return { ok: false, error: apiErrorMessage(res.data, "This verification link is invalid or expired.") };
+    return {
+      ok: false,
+      error: apiErrorMessage(res.data, "This verification link is invalid or expired."),
+    };
   }
   if (res.data.token) {
     await setToken(String(res.data.token));
@@ -436,12 +452,13 @@ export async function requestPasswordReset(input: { data: { email: string } }) {
   return { ok: true as const };
 }
 
-export async function resetEmailPassword(input: {
-  data: { token: string; newPassword: string };
-}) {
+export async function resetEmailPassword(input: { data: { token: string; newPassword: string } }) {
   const res = await apiJson("/v1/auth/email/reset", { body: input.data });
   if (!res.ok) {
-    return { ok: false as const, error: apiErrorMessage(res.data, "This reset link is invalid or expired.") };
+    return {
+      ok: false as const,
+      error: apiErrorMessage(res.data, "This reset link is invalid or expired."),
+    };
   }
   return { ok: true as const };
 }

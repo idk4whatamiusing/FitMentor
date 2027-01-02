@@ -23,6 +23,7 @@ const privatePages = new Set([
   "/nutrition",
   "/tools",
   "/progress",
+  "/settings",
 ]);
 
 function withoutTrailingSlash(pathname: string) {
@@ -35,5 +36,10 @@ export function isPublicPage(pathname: string): boolean {
 
 export function isPrivatePage(pathname: string): boolean {
   const path = withoutTrailingSlash(pathname);
-  return privatePages.has(path) || path.startsWith("/exercise/");
+  return (
+    privatePages.has(path) ||
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
+    path.startsWith("/exercise/")
+  );
 }

@@ -1714,7 +1714,7 @@ export function useCommunityController() {
             </button>
           ) : null}
           {communityView?.sticky_post_id === post.id ? (
-            <span className="mb-3 inline-flex items-center gap-1 rounded-full bg-orange px-2.5 py-1 text-[10px] font-bold text-ink">
+            <span className="mb-3 inline-flex items-center gap-1 rounded-full bg-orange px-2.5 py-1 text-[10px] font-bold text-white">
               <Pin className="h-3 w-3" /> Pinned
             </span>
           ) : null}
@@ -1952,7 +1952,7 @@ export function useCommunityController() {
         >
           <MessageCircle className="h-4 w-4 shrink-0" /> Messages
           {dmTotalUnread > 0 ? (
-            <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-ink">
+            <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-white">
               {dmTotalUnread > 9 ? "9+" : dmTotalUnread}
             </span>
           ) : null}
@@ -2109,7 +2109,7 @@ export function useCommunityController() {
             <Flame className="h-4 w-4 text-orange" /> Top post this week
           </p>
           <div className="mt-3 flex items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-white">
               {(topPost.author[0] ?? "U").toUpperCase()}
             </span>
             <span className="min-w-0 flex-1">
@@ -2162,7 +2162,7 @@ export function useCommunityController() {
                 onClick={() => void openThread(post.id)}
                 className="flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-white">
                   {(post.author[0] ?? "U").toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -2206,7 +2206,7 @@ export function useCommunityController() {
           <div className="mt-3 space-y-1">
             {topCommunities.map((c) => (
               <div key={c.id} className="flex items-center gap-2.5 px-2 py-2">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-white">
                   {(c.name[0] ?? "C").toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">

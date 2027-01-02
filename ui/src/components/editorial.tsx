@@ -56,7 +56,7 @@ export function Pill({
 }) {
   const tones = {
     outline: "border-border text-muted-foreground",
-    orange: "border-transparent bg-orange text-ink",
+    orange: "border-transparent bg-orange text-white",
     ink: "border-transparent bg-ink text-cream",
     cream: "border-transparent bg-cream text-ink",
   } as const;
@@ -94,7 +94,7 @@ export function PrimaryLink({
     >
       <span>{children}</span>
       {arrow !== "none" ? (
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink transition-transform duration-300 group-hover:rotate-45">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white transition-transform duration-300 group-hover:rotate-45">
           {arrow === "up" ? <ArrowUpRight className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
         </span>
       ) : null}
@@ -118,7 +118,7 @@ export function PrimaryButton({
     >
       <span>{children}</span>
       {arrow !== "none" ? (
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink transition-transform duration-300 group-hover:rotate-45">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white transition-transform duration-300 group-hover:rotate-45">
           {arrow === "up" ? <ArrowUpRight className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
         </span>
       ) : null}

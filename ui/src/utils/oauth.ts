@@ -8,6 +8,7 @@ import {
   consumeOAuthState,
 } from "@/utils/auth-state";
 import { getEnv } from "@/utils/env";
+import { LEGAL_VERSION } from "@/utils/legal";
 import {
   clearSessionCookie,
   fetchCurrentUser,
@@ -170,7 +171,12 @@ async function apiJson(
     authToken?: string;
     timeoutMs?: number;
   } = {},
-): Promise<{ ok: boolean; status: number; data: any }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API JSON boundary; callers narrow fields before use
+  data: any;
+}> {
   const apiUrl = getEnv("API_URL").replace(/\/+$/, "");
   const apiKey = init.authToken ? "" : getApiKey();
   if (!apiUrl || (!init.authToken && !apiKey)) return { ok: false, status: 0, data: null };
@@ -193,13 +199,15 @@ async function apiJson(
   }
 }
 
-function apiErrorMessage(data: any, fallback: string): string {
-  const message = data?.error?.message;
+function apiErrorMessage(data: unknown, fallback: string): string {
+  const record = data as { error?: { message?: unknown } } | null;
+  const message = record?.error?.message;
   return typeof message === "string" && message ? message : fallback;
 }
 
-function apiErrorCode(data: any): string {
-  const code = data?.error?.code;
+function apiErrorCode(data: unknown): string {
+  const record = data as { error?: { code?: unknown } } | null;
+  const code = record?.error?.code;
   return typeof code === "string" ? code : "";
 }
 
@@ -227,8 +235,9 @@ async function exchangeProviderCode(provider: Provider, code: string, state: str
   let exchange: { accessToken: string; user: ProviderUser };
   try {
     exchange = await cfg.exchangeToken(code, redirectUri, clientId, clientSecret, codeVerifier);
-  } catch (e: any) {
-    return { ok: false, error: e?.message || "token_exchange_failed" } as const;
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "";
+    return { ok: false, error: message || "token_exchange_failed" } as const;
   }
 
   const { user } = exchange;
@@ -245,6 +254,7 @@ async function exchangeProviderCode(provider: Provider, code: string, state: str
       email,
       name,
       mode,
+      legal_version: LEGAL_VERSION,
     },
   });
 
@@ -342,7 +352,12 @@ async function emailLoginOrSignup(
 }
 
 const signInCodec = (d: { email: string; password: string }) => d;
-const signUpCodec = (d: { email: string; password: string; name?: string }) => d;
+const signUpCodec = (d: {
+  email: string;
+  password: string;
+  name?: string;
+  legalVersion?: string;
+}) => d;
 const emailOnlyCodec = (d: { email: string }) => d;
 const tokenCodec = (d: { token: string }) => d;
 const resetCodec = (d: { token: string; newPassword: string }) => d;
@@ -366,6 +381,7 @@ export const signUpWithEmail = createServerFn({ method: "POST" })
         email: String(ctx.data.email ?? ""),
         password: String(ctx.data.password ?? ""),
         name: String(ctx.data.name ?? ""),
+        legal_version: ctx.data.legalVersion === LEGAL_VERSION ? LEGAL_VERSION : undefined,
       },
       true,
     ),
@@ -529,7 +545,7 @@ export const checkAdminSession = createServerFn({ method: "GET" }).handler(async
       body: JSON.stringify({}),
       signal: AbortSignal.timeout(8000),
     });
-    const data: any = await resp.json().catch(() => null);
+    const data = (await resp.json().catch(() => null)) as { valid?: unknown } | null;
     return { valid: Boolean(data?.valid) };
   } catch {
     return { valid: false };

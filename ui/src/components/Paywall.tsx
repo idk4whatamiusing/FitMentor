@@ -86,7 +86,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Can I cancel anytime?",
-    a: "Yes — cancel from the link in your Polar receipt email. You keep your paid limits until the end of the current period, then drop back to Free. No calls, no retention scripts.",
+    a: "Yes — open Settings → Manage or cancel billing to cancel in Polar's portal. You keep your paid limits until the end of the current period, then drop back to Free. No calls, no retention scripts.",
   },
   {
     q: "Is Free really free?",
@@ -98,7 +98,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Can I switch or cancel my plan?",
-    a: "Upgrade anytime from Settings. To downgrade or cancel, use the link in your Polar receipt email — you keep paid access until the period ends, then drop back to Free.",
+    a: "Upgrade anytime from Settings. To downgrade or cancel, use Manage or cancel billing in Settings — you keep paid access until the period ends, then drop back to Free.",
   },
   {
     q: "Do unused actions roll over?",
@@ -250,195 +250,192 @@ export function PaywallDialog({
           </div>
 
           <div className="px-6 pb-8 sm:px-10">
-              {/* ── Plans ──────────────────────────────────────────── */}
-              <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {PLANS.map((plan) => {
-                  const isSelected = selected === plan.tier;
-                  const isCurrentPlan = currentTier === plan.tier;
-                  return (
-                    <button
-                      key={plan.tier}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setSelected(plan.tier)}
-                      className={cn(
-                        "relative flex flex-col rounded-[1.5rem] border p-6 text-left transition-all",
-                        plan.accent
-                          ? "border-ink bg-ink text-cream dark:border-cream/20"
-                          : "border-border bg-card",
-                        isSelected && "ring-2 ring-orange ring-offset-2 ring-offset-background",
-                      )}
-                    >
-                      {plan.accent ? (
-                        <span className="absolute -top-3 left-6 rounded-full bg-orange px-3 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-ink">
-                          Most popular
+            {/* ── Plans ──────────────────────────────────────────── */}
+            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {PLANS.map((plan) => {
+                const isSelected = selected === plan.tier;
+                const isCurrentPlan = currentTier === plan.tier;
+                return (
+                  <button
+                    key={plan.tier}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelected(plan.tier)}
+                    className={cn(
+                      "relative flex flex-col rounded-[1.5rem] border p-6 text-left transition-all",
+                      plan.accent
+                        ? "border-ink bg-ink text-cream dark:border-cream/20"
+                        : "border-border bg-card",
+                      isSelected && "ring-2 ring-orange ring-offset-2 ring-offset-background",
+                    )}
+                  >
+                    {plan.accent ? (
+                      <span className="absolute -top-3 left-6 rounded-full bg-orange px-3 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-white">
+                        Most popular
+                      </span>
+                    ) : null}
+                    <span className="flex h-6 items-center justify-between">
+                      <span className="font-wordmark text-xs uppercase tracking-[0.16em]">
+                        {plan.name}
+                      </span>
+                      {isCurrentPlan ? (
+                        <span className="rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-white">
+                          Current
                         </span>
-                      ) : null}
-                      <span className="flex h-6 items-center justify-between">
-                        <span className="font-wordmark text-xs uppercase tracking-[0.16em]">
-                          {plan.name}
-                        </span>
-                        {isCurrentPlan ? (
-                          <span className="rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-ink">
-                            Current
-                          </span>
-                        ) : (
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "flex h-4 w-4 items-center justify-center rounded-full border",
-                              isSelected
-                                ? "border-orange bg-orange"
-                                : "border-current opacity-40",
-                            )}
-                          >
-                            {isSelected ? <Check className="h-3 w-3 text-ink" /> : null}
-                          </span>
-                        )}
-                      </span>
-                      <span className="mt-5 text-[32px] font-medium leading-none tracking-tight tabular-nums">
-                        ₹{plan.price}
-                        <span
-                          className={cn(
-                            "ml-1 text-xs font-normal",
-                            plan.accent ? "text-cream/50" : "text-muted-foreground",
-                          )}
-                        >
-                          /{plan.period}
-                        </span>
-                      </span>
-                      <span className="mt-2.5 min-h-[28px] text-[11px] font-medium tabular-nums text-orange">
-                        {plan.tier === "free"
-                          ? "Forever free · no card needed"
-                          : `${multiplierLabel(plan.actions)} AI usage vs Free · ${plan.tier === "unlimited" ? "Full power" : savePercentLabel(plan.price)}`}
-                      </span>
-                      <span
-                        className={cn(
-                          "mt-4 min-h-[60px] text-[13px] leading-relaxed",
-                          plan.accent ? "text-cream/70" : "text-muted-foreground",
-                        )}
-                      >
-                        {plan.blurb}
-                      </span>
-                      <span className="mt-5 flex-1 space-y-2.5">
-                        {plan.features.map((feature) => (
-                          <span key={feature} className="flex items-start gap-2 text-[13px]">
-                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
-                            {feature}
-                          </span>
-                        ))}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* ── What's included ─────────────────────────────────── */}
-              <div className="mt-10 border-t border-border pt-8">
-                <SectionLabel>What's included</SectionLabel>
-                <div className="mt-5 rounded-3xl bg-secondary/60 p-6">
-                  <p className="text-sm leading-relaxed text-foreground">
-                    In every paid plan, from one shared AI pool:
-                  </p>
-                  <ul className="mt-5 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-                    {INCLUDED.map((item) => (
-                      <li key={item} className="flex items-start gap-2.5 text-sm">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              {/* ── Members ─────────────────────────────────────────── */}
-              <div className="mt-10 border-t border-border pt-8">
-                <SectionLabel>Members</SectionLabel>
-                <div className="mt-5 grid gap-4">
-                  {TESTIMONIALS.map((t) => (
-                    <figure
-                      key={t.name}
-                      className="rounded-3xl border border-border bg-card p-6 sm:p-7"
-                    >
-                      <span className="inline-flex rounded-full bg-orange/15 p-2.5">
-                        <Quote className="h-5 w-5 text-orange" aria-hidden />
-                      </span>
-                      <blockquote className="mt-5 text-lg leading-relaxed text-foreground sm:text-xl">
-                        “{t.quote}”
-                      </blockquote>
-                      <figcaption className="mt-5 flex items-center gap-3">
+                      ) : (
                         <span
                           aria-hidden
-                          className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-sm font-semibold text-ink"
+                          className={cn(
+                            "flex h-4 w-4 items-center justify-center rounded-full border",
+                            isSelected ? "border-orange bg-orange" : "border-current opacity-40",
+                          )}
                         >
-                          {t.initials}
+                          {isSelected ? <Check className="h-3 w-3 text-ink" /> : null}
                         </span>
-                        <span>
-                          <span className="block text-sm font-semibold">{t.name}</span>
-                          <span className="block text-xs text-muted-foreground">{t.role}</span>
+                      )}
+                    </span>
+                    <span className="mt-5 text-[32px] font-medium leading-none tracking-tight tabular-nums">
+                      ₹{plan.price}
+                      <span
+                        className={cn(
+                          "ml-1 text-xs font-normal",
+                          plan.accent ? "text-cream/50" : "text-muted-foreground",
+                        )}
+                      >
+                        /{plan.period}
+                      </span>
+                    </span>
+                    <span className="mt-2.5 min-h-[28px] text-[11px] font-medium tabular-nums text-orange">
+                      {plan.tier === "free"
+                        ? "Forever free · no card needed"
+                        : `${multiplierLabel(plan.actions)} AI usage vs Free · ${plan.tier === "unlimited" ? "Full power" : savePercentLabel(plan.price)}`}
+                    </span>
+                    <span
+                      className={cn(
+                        "mt-4 min-h-[60px] text-[13px] leading-relaxed",
+                        plan.accent ? "text-cream/70" : "text-muted-foreground",
+                      )}
+                    >
+                      {plan.blurb}
+                    </span>
+                    <span className="mt-5 flex-1 space-y-2.5">
+                      {plan.features.map((feature) => (
+                        <span key={feature} className="flex items-start gap-2 text-[13px]">
+                          <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
+                          {feature}
                         </span>
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
-              </div>
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-              {/* ── Questions ───────────────────────────────────────── */}
-              <div className="mt-10 border-t border-border pt-8">
-                <SectionLabel>Questions</SectionLabel>
-                <div className="mt-5 divide-y divide-border rounded-3xl border border-border bg-card">
-                  {FAQS.map((faq) => (
-                    <details key={faq.q} className="group">
-                      <summary className="flex cursor-pointer list-none items-center justify-between px-6 py-4 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden">
-                        {faq.q}
-                        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-                      </summary>
-                      <p className="px-6 pb-5 text-sm leading-relaxed text-muted-foreground">
-                        {faq.a}
-                      </p>
-                    </details>
+            {/* ── What's included ─────────────────────────────────── */}
+            <div className="mt-10 border-t border-border pt-8">
+              <SectionLabel>What's included</SectionLabel>
+              <div className="mt-5 rounded-3xl bg-secondary/60 p-6">
+                <p className="text-sm leading-relaxed text-foreground">
+                  In every paid plan, from one shared AI pool:
+                </p>
+                <ul className="mt-5 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                  {INCLUDED.map((item) => (
+                    <li key={item} className="flex items-start gap-2.5 text-sm">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange" />
+                      {item}
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             </div>
+
+            {/* ── Members ─────────────────────────────────────────── */}
+            <div className="mt-10 border-t border-border pt-8">
+              <SectionLabel>Members</SectionLabel>
+              <div className="mt-5 grid gap-4">
+                {TESTIMONIALS.map((t) => (
+                  <figure
+                    key={t.name}
+                    className="rounded-3xl border border-border bg-card p-6 sm:p-7"
+                  >
+                    <span className="inline-flex rounded-full bg-orange/15 p-2.5">
+                      <Quote className="h-5 w-5 text-orange" aria-hidden />
+                    </span>
+                    <blockquote className="mt-5 text-lg leading-relaxed text-foreground sm:text-xl">
+                      “{t.quote}”
+                    </blockquote>
+                    <figcaption className="mt-5 flex items-center gap-3">
+                      <span
+                        aria-hidden
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-sm font-semibold text-white"
+                      >
+                        {t.initials}
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold">{t.name}</span>
+                        <span className="block text-xs text-muted-foreground">{t.role}</span>
+                      </span>
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            </div>
+
+            {/* ── Questions ───────────────────────────────────────── */}
+            <div className="mt-10 border-t border-border pt-8">
+              <SectionLabel>Questions</SectionLabel>
+              <div className="mt-5 divide-y divide-border rounded-3xl border border-border bg-card">
+                {FAQS.map((faq) => (
+                  <details key={faq.q} className="group">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-6 py-4 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                      {faq.q}
+                      <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                    </summary>
+                    <p className="px-6 pb-5 text-sm leading-relaxed text-muted-foreground">
+                      {faq.a}
+                    </p>
+                  </details>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
 
-        
-          <div className="border-t border-border bg-background px-6 py-4 sm:px-10 sm:py-5">
-            {checkoutError ? (
-              <p role="alert" className="pb-3 text-center text-sm text-destructive">
-                {checkoutError}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              disabled={isCurrent || playLocked || starting}
-              onClick={chooseSelected}
-              className={cn(
-                "flex min-h-14 w-full items-center justify-center rounded-full bg-orange px-6 text-base font-semibold text-ink transition-transform",
-                isCurrent || playLocked ? "cursor-default opacity-40" : "hover:-translate-y-0.5",
-              )}
-            >
-              {starting ? (
-                <span className="flex items-center gap-2">
-                  <Loader className="h-5 w-5 animate-spin" /> One moment…
-                </span>
-              ) : (
-                ctaLabel
-              )}
-            </button>
-            <p className="mt-2.5 text-center text-[11px] text-muted-foreground">
-              {isCurrent && currentExpiry
-                ? `Renews ${new Date(currentExpiry).toLocaleDateString("en-IN")} · Cancel anytime via Polar`
-                : isCurrent
-                  ? "Cancel anytime via Polar"
-                  : playLocked
-                    ? "Paid plans arrive on Google Play soon — training, logging and your daily coach stay free."
-                    : selectedPlan.tier === "free"
-                      ? "No card needed · Upgrade anytime"
-                      : "Billed today by Polar · Renews monthly · Cancel anytime"}
+        <div className="border-t border-border bg-background px-6 py-4 sm:px-10 sm:py-5">
+          {checkoutError ? (
+            <p role="alert" className="pb-3 text-center text-sm text-destructive">
+              {checkoutError}
             </p>
-          </div>
+          ) : null}
+          <button
+            type="button"
+            disabled={isCurrent || playLocked || starting}
+            onClick={chooseSelected}
+            className={cn(
+              "flex min-h-14 w-full items-center justify-center rounded-full bg-orange px-6 text-base font-semibold text-white transition-transform",
+              isCurrent || playLocked ? "cursor-default opacity-40" : "hover:-translate-y-0.5",
+            )}
+          >
+            {starting ? (
+              <span className="flex items-center gap-2">
+                <Loader className="h-5 w-5 animate-spin" /> One moment…
+              </span>
+            ) : (
+              ctaLabel
+            )}
+          </button>
+          <p className="mt-2.5 text-center text-[11px] text-muted-foreground">
+            {isCurrent && currentExpiry
+              ? `Renews ${new Date(currentExpiry).toLocaleDateString("en-IN")} · Cancel anytime via Polar`
+              : isCurrent
+                ? "Cancel anytime via Polar"
+                : playLocked
+                  ? "Paid plans arrive on Google Play soon — training, logging and your daily coach stay free."
+                  : selectedPlan.tier === "free"
+                    ? "No card needed · Upgrade anytime"
+                    : "Billed today by Polar · Renews monthly · Cancel anytime"}
+          </p>
+        </div>
       </DialogContent>
     </Dialog>
   );

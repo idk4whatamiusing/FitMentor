@@ -208,7 +208,7 @@ export function CommunityDmDialog({
                       <div
                         className={cn(
                           "max-w-[80%] rounded-2xl px-3.5 py-2.5",
-                          mine ? "bg-orange text-ink" : "bg-secondary text-foreground",
+                          mine ? "bg-orange text-white" : "bg-secondary text-foreground",
                         )}
                       >
                         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
@@ -252,7 +252,7 @@ export function CommunityDmDialog({
                   type="submit"
                   disabled={dmSending || !dmInput.trim()}
                   aria-label="Send message"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-50"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange text-white transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
                 </button>
@@ -351,7 +351,7 @@ export function CommunityLeaderboardDialog({
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">
                       {row.name}
                       {row.is_me ? (
-                        <span className="ml-2 rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ink">
+                        <span className="ml-2 rounded-full bg-orange px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
                           You
                         </span>
                       ) : null}
@@ -467,7 +467,7 @@ export function CommunityMessagesDialog({
                         </span>
                       ) : null}
                       {conv.unread > 0 ? (
-                        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-ink">
+                        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-[10px] font-bold text-white">
                           {conv.unread > 9 ? "9+" : conv.unread}
                         </span>
                       ) : null}
@@ -750,7 +750,7 @@ export function CommunityComposeDialog({
                 void addPost();
                 setComposeOpen(false);
               }}
-              className="ml-auto inline-flex min-h-10 items-center rounded-full bg-orange px-6 text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-50"
+              className="ml-auto inline-flex min-h-10 items-center rounded-full bg-orange px-6 text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-50"
             >
               {pollMode ? "Post poll" : "Post"}
             </button>

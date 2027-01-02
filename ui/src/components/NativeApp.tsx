@@ -156,7 +156,7 @@ export function NativeAuthGate({
             disabled={bioBusy}
             aria-busy={bioBusy}
             onClick={() => void unlockBiometric()}
-            className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+            className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
           >
             {bioBusy ? (
               <Loader className="h-4 w-4 animate-spin" aria-hidden />

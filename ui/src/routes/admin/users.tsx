@@ -132,7 +132,7 @@ function UsersPage() {
                     {user.postCount} posts · Last active {fmtDate(user.lastActive)}
                   </span>
                 </span>
-                <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-white">
                   {getPlanName(user.plan as PlanTier)}
                 </span>
                 {overview.isAdmin ? (

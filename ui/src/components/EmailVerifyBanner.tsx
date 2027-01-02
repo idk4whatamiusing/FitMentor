@@ -63,7 +63,7 @@ export function EmailVerifyBanner() {
               type="button"
               onClick={resend}
               disabled={busy}
-              className="rounded-full bg-orange px-4 py-1.5 text-xs font-semibold text-ink transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
+              className="rounded-full bg-orange px-4 py-1.5 text-xs font-semibold text-white transition-transform hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-60"
             >
               {busy ? "Sending…" : "Resend email"}
             </button>

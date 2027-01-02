@@ -138,7 +138,7 @@ function ExerciseDetail() {
           className="group mb-4 inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background"
         >
           Back to the week
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white">
             <ArrowUpRight className="h-4 w-4 transition-transform group-hover:rotate-45" />
           </span>
         </Link>

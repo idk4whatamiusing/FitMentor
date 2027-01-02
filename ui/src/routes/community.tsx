@@ -364,7 +364,7 @@ function CommunityPage() {
             >
               <Bell className="h-4 w-4" />
               {unreadCount > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange px-1 text-[9px] font-bold text-ink">
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange px-1 text-[9px] font-bold text-white">
                   {unreadCount > 9 ? "9+" : unreadCount}
                 </span>
               ) : null}
@@ -694,7 +694,7 @@ function CommunityPage() {
                       className="inline-flex items-center gap-2 rounded-full bg-foreground py-1.5 pl-4 pr-2 text-xs font-semibold text-background disabled:opacity-40"
                     >
                       {posting ? <Loader className="h-3.5 w-3.5 animate-spin" /> : "Post"}
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-ink">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange text-white">
                         <Send className="h-3 w-3" />
                       </span>
                     </button>
@@ -770,7 +770,7 @@ function CommunityPage() {
                             key={c.id}
                             className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
                           >
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-white">
                               {(c.name[0] ?? "C").toUpperCase()}
                             </span>
                             <span className="min-w-0 flex-1">
@@ -974,7 +974,7 @@ function CommunityPage() {
                         onClick={() => void openCommunity(c.id)}
                         className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-secondary"
                       >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-ink">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange font-wordmark text-[10px] text-white">
                           {(c.name[0] ?? "C").toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1">

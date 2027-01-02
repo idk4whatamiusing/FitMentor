@@ -165,7 +165,7 @@ function Workouts() {
                         <span
                           className={cn(
                             "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-wordmark text-xs",
-                            open ? "bg-orange text-ink" : "bg-secondary text-muted-foreground",
+                            open ? "bg-orange text-white" : "bg-secondary text-muted-foreground",
                           )}
                         >
                           {String(i + 1).padStart(2, "0")}
@@ -246,7 +246,7 @@ function Workouts() {
                             }}
                           >
                             Mark session complete
-                            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white">
                               <Check className="h-4 w-4" />
                             </span>
                           </button>
@@ -270,7 +270,7 @@ function Workouts() {
                   <span className="label-micro text-muted-foreground">
                     {String(i + 1).padStart(2, "0")}
                   </span>
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors group-hover:bg-orange group-hover:text-ink">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-muted-foreground transition-colors group-hover:bg-orange group-hover:text-white">
                     <Play className="h-3 w-3" />
                   </span>
                 </div>

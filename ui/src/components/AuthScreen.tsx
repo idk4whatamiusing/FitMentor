@@ -22,6 +22,7 @@ import { proxyAdminUnlock } from "@/services/api-proxy";
 import { isNative } from "@/utils/platform";
 import { SectionLabel, Wordmark } from "@/components/editorial";
 import authImg from "@/assets/photos/auth-gym.webp";
+import { LEGAL_VERSION } from "@/utils/legal";
 
 function GoogleIcon({ className }: { className?: string }) {
   return (
@@ -249,7 +250,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
     setEmailBusy(true);
     try {
       const result = isSignup
-        ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim() } })
+        ? await signUpWithEmail({ data: { email: email.trim(), password, name: name.trim(), legalVersion: LEGAL_VERSION } })
         : await signInWithEmail({ data: { email: email.trim(), password } });
       if (result.ok && "requiresEmailVerification" in result) {
         setSignupPending(true);
@@ -408,7 +409,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                     ? "Sign up with Google"
                     : "Continue with Google"}
               </span>
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink transition-transform group-hover:rotate-45">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white transition-transform group-hover:rotate-45">
                 <ArrowUpRight className="h-4 w-4" />
               </span>
             </button>

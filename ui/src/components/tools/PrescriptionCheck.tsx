@@ -77,7 +77,7 @@ export function PrescriptionCheck() {
             type="button"
             onClick={() => void readPrescription()}
             disabled={busy}
-            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-ink disabled:opacity-50"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-orange px-5 text-sm font-semibold text-white disabled:opacity-50"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
             {busy ? "Reading…" : "Read prescription"}

@@ -201,6 +201,10 @@ pub fn router(state: AppState) -> Router {
         )
         // payments
         .route("/v1/subscriptions/checkout", post(payments::checkout))
+        .route(
+            "/v1/subscriptions/portal-session",
+            post(payments::portal_session),
+        )
         .route("/v1/user/subscription", get(payments::get_subscription))
         .route("/v1/webhooks/polar", post(payments::webhook))
         // logs

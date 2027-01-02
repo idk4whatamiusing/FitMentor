@@ -248,7 +248,7 @@ export function SecuritySetupDialog({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-11 items-center rounded-full bg-orange px-7 text-sm font-semibold text-ink transition-transform hover:-translate-y-0.5"
+              className="inline-flex min-h-11 items-center rounded-full bg-orange px-7 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5"
             >
               {anyOn ? "Done" : "Continue"}
             </button>

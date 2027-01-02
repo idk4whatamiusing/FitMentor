@@ -154,7 +154,7 @@ export function MobileShell({
                     "flex h-9 w-9 items-center justify-center rounded-full transition-all",
                     active
                       ? accent
-                        ? "bg-orange text-ink"
+                        ? "bg-orange text-white"
                         : "bg-foreground text-background"
                       : "text-muted-foreground",
                   )}

@@ -62,7 +62,7 @@ function NotFoundComponent() {
         className="mt-8 inline-flex items-center gap-3 rounded-full bg-foreground py-2 pl-6 pr-2 text-sm font-semibold text-background transition-transform hover:-translate-y-0.5"
       >
         Back home
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink" aria-hidden>
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white" aria-hidden>
           ↗
         </span>
       </Link>

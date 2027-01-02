@@ -247,7 +247,7 @@ export function CommunityViewDialog({
         {communityView ? (
           <div className="mt-4 rounded-2xl border border-border bg-background p-4">
             <div className="mt-3 flex items-start gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-sm text-ink">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange font-wordmark text-sm text-white">
                 {(communityView.name[0] ?? "C").toUpperCase()}
               </span>
               <span className="min-w-0 flex-1">

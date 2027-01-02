@@ -99,7 +99,12 @@ async function coachStreamProxy(request: Request): Promise<Response> {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
-      (globalThis as any).__cf_env = (request as any)?.runtime?.cloudflare?.env ?? env;
+      const cloudflareRuntime = (
+        request as Request & {
+          runtime?: { cloudflare?: { env?: unknown } };
+        }
+      )?.runtime?.cloudflare?.env;
+      (globalThis as Record<string, unknown>).__cf_env = cloudflareRuntime ?? env;
       const url = new URL(request.url);
       if (url.pathname === "/api/coach-stream") {
         if (request.method !== "POST") {

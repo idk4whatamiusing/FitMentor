@@ -16,6 +16,7 @@ import { PrimaryButton, SectionLabel, Wordmark } from "@/components/editorial";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WELCOME_PAYWALL_KEY } from "@/utils/plans";
 import { recordAttribution } from "@/utils/oauth";
+import { LEGAL_VERSION } from "@/utils/legal";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => ({ meta: [{ title: "Set up — FitMentor" }] }),
@@ -147,6 +148,7 @@ function Onboarding() {
           daysPerWeek: p.daysPerWeek,
           budgetPerDay: p.budgetPerDay,
           healthConditions: p.healthConditions,
+          ...(p.healthConditions.length > 0 ? { healthConsentVersion: LEGAL_VERSION } : {}),
         },
       });
     } catch (e) {
@@ -206,7 +208,7 @@ function Onboarding() {
                     className={cn(
                       "flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums",
                       active
-                        ? "bg-orange text-ink"
+                        ? "bg-orange text-white"
                         : done
                           ? "bg-ink text-cream dark:bg-cream dark:text-ink"
                           : "border border-border",
@@ -422,7 +424,7 @@ function Onboarding() {
                         <span
                           className={cn(
                             "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border",
-                            selected ? "border-orange bg-orange text-ink" : "border-border",
+                            selected ? "border-orange bg-orange text-white" : "border-border",
                           )}
                         >
                           {selected ? <Check className="h-3 w-3" /> : null}
@@ -729,7 +731,7 @@ function Choices<T extends string>({
             <span
               className={cn(
                 "flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-wordmark text-[10px]",
-                selected ? "bg-orange text-ink" : "bg-secondary text-muted-foreground",
+                selected ? "bg-orange text-white" : "bg-secondary text-muted-foreground",
               )}
             >
               {String(i + 1).padStart(2, "0")}

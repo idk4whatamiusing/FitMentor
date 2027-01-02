@@ -10,6 +10,7 @@ import type { Profile } from "@fitmentor/shared";
 import { syncProfile, requestAvatarUpload, saveAvatar, removeAvatar } from "@/services/sync";
 import { prepareAvatarImage, uploadAvatarNative } from "@/utils/avatar";
 import { cn } from "@/utils/cn";
+import { LEGAL_VERSION } from "@/utils/legal";
 import { Field, inputClass, SettingsSection, type SectionId } from "./shared";
 
 export function ProfilePane({
@@ -38,12 +39,14 @@ export function ProfilePane({
   const [genStyle, setGenStyle] = useState<"initials" | "illustration">("initials");
   const [genColor, setGenColor] = useState<string>("orange");
   const [genSeed, setGenSeed] = useState<string>("aurora");
+  const [healthConsentChecked, setHealthConsentChecked] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   // Keep the edit draft in sync with the loaded profile.
   useEffect(() => {
     if (profile) {
       setDraft(profile);
+      setHealthConsentChecked(false);
     }
   }, [profile]);
 
@@ -56,12 +59,20 @@ export function ProfilePane({
     return true;
   };
 
+  const needsHealthConsent =
+    (draft?.healthConditions.length ?? 0) > 0 && profile?.healthConsentVersion !== LEGAL_VERSION;
+
   const saveEdits = async () => {
     if (!draft || savingProfile) return;
+    if (needsHealthConsent && !healthConsentChecked) {
+      toast.error("Confirm consent before saving health information, or clear the field.");
+      return;
+    }
     setSavingProfile(true);
     try {
       const ok = await persistProfile({
         ...draft,
+        healthConsentVersion: needsHealthConsent ? LEGAL_VERSION : draft.healthConsentVersion,
         avatarKey: profile?.avatarKey ?? null,
         avatarUrl: profile?.avatarUrl ?? null,
       });
@@ -280,7 +291,7 @@ export function ProfilePane({
                       type="button"
                       onClick={() => void saveInlineName()}
                       aria-label="Save name"
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-ink"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-orange text-white"
                     >
                       <Check className="h-4 w-4" />
                     </button>
@@ -466,18 +477,34 @@ export function ProfilePane({
                     className={inputClass}
                     value={draft.healthConditions.join(", ")}
                     placeholder="e.g. knee pain, asthma"
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setHealthConsentChecked(false);
                       setDraftField(
                         "healthConditions",
                         e.target.value
                           .split(",")
                           .map((v) => v.trim())
                           .filter(Boolean),
-                      )
-                    }
+                      );
+                    }}
                   />
                 </Field>
               </div>
+              {needsHealthConsent ? (
+                <label className="mt-4 flex items-start gap-2.5 rounded-2xl border border-border bg-card p-4 text-sm leading-relaxed text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={healthConsentChecked}
+                    onChange={(event) => setHealthConsentChecked(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-orange"
+                  />
+                  <span>
+                    I consent to FitMentor storing and using the health information above to
+                    personalize my plans and safety-check workouts, meals, and coach guidance. I can
+                    withdraw this consent by clearing this field or deleting my account.
+                  </span>
+                </label>
+              ) : null}
               {draftTargets ? (
                 <div className="mt-5 grid grid-cols-2 gap-4 border-t border-border pt-4 sm:grid-cols-4">
                   {[
@@ -574,7 +601,7 @@ export function ProfilePane({
                   className={cn(
                     "min-h-11 flex-1 rounded-full text-sm font-semibold transition-colors",
                     genStyle === value
-                      ? "bg-orange text-ink"
+                      ? "bg-orange text-white"
                       : "border border-border text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -648,7 +675,7 @@ export function ProfilePane({
               type="button"
               disabled={avatarBusy}
               onClick={() => void saveGeneratedAvatar()}
-              className="mt-7 flex min-h-12 w-full items-center justify-center rounded-full bg-orange text-sm font-semibold text-ink disabled:opacity-50"
+              className="mt-7 flex min-h-12 w-full items-center justify-center rounded-full bg-orange text-sm font-semibold text-white disabled:opacity-50"
             >
               {avatarBusy ? "Saving…" : "Use this avatar"}
             </button>

@@ -18,6 +18,7 @@ import {
   type Subscription,
 } from "@/utils/subscription";
 import { syncProfile, fetchSubscription } from "@/services/sync";
+import { proxySubscriptionPortal } from "@/services/api-proxy";
 import type { SuggestedUser } from "@/utils/community";
 import { loadThemeMode, resolveTheme, type Theme, type ThemeMode } from "@/utils/theme";
 import { ProfilePane } from "@/components/settings/ProfilePane";
@@ -43,6 +44,7 @@ function SettingsPage() {
   const hash = useLocation({ select: (location) => location.hash });
   const { profile, loading: profileLoading } = useProfile();
   const saveProfileServer = useServerFn(syncProfile);
+  const portalServer = useServerFn(proxySubscriptionPortal);
   const getSubServer = useServerFn(fetchSubscription);
 
   const [section, setSection] = useState<SectionId | null>(null);
@@ -286,6 +288,22 @@ function SettingsPage() {
           setPaywallTier(null);
           setPaywallOpen(true);
         }}
+        onManageBilling={() => {
+          void (async () => {
+            try {
+              const res = await portalServer();
+              if ("portal_url" in res && res.portal_url.startsWith("https://")) {
+                window.location.href = res.portal_url;
+              } else {
+                toast.error(
+                  "error" in res ? res.error : "Billing portal is unavailable right now.",
+                );
+              }
+            } catch {
+              toast.error("Billing portal is unavailable right now.");
+            }
+          })();
+        }}
         onBack={onBack}
       />
     ),
@@ -401,7 +419,7 @@ function SettingsPage() {
                       {authUser?.email ?? "Community member"}
                     </p>
                   </div>
-                  <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                  <span className="shrink-0 rounded-full bg-orange px-2.5 py-0.5 text-[11px] font-semibold text-white">
                     {getPlanName(activeSub?.tier ?? "free")}
                   </span>
                 </div>

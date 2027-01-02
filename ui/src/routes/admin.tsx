@@ -513,7 +513,7 @@ function AdminPage() {
               <button
                 type="submit"
                 disabled={lockBusy || lockCode.trim().length < 6}
-                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
               >
                 {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
                 Verify code
@@ -568,7 +568,7 @@ function AdminPage() {
               <button
                 type="submit"
                 disabled={lockBusy}
-                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-ink disabled:pointer-events-none disabled:opacity-60"
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-orange text-sm font-semibold text-white disabled:pointer-events-none disabled:opacity-60"
               >
                 {lockBusy ? <Loader className="h-4 w-4 animate-spin" /> : null}
                 Unlock admin
@@ -633,7 +633,7 @@ function AdminPage() {
                 className={cn(
                   "hidden rounded-full px-3 py-1 text-[11px] font-semibold sm:block",
                   overview.isAdmin
-                    ? "bg-orange text-ink"
+                    ? "bg-orange text-white"
                     : "border border-border text-muted-foreground",
                 )}
               >

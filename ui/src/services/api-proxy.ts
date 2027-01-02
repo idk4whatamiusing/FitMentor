@@ -129,7 +129,12 @@ export const proxyAdminUnlock = createServerFn({ method: "POST" })
         headers: apiKeyHeaders(),
         body: JSON.stringify(data),
       });
-      const body: any = await res.json().catch(() => null);
+      const body = (await res.json().catch(() => null)) as {
+        token?: string;
+        requiresTotp?: boolean;
+        challenge?: string;
+        error?: { message?: string };
+      } | null;
       if (!res.ok) {
         return {
           ok: false as const,
@@ -162,7 +167,10 @@ export const proxyAdminUnlockVerify = createServerFn({ method: "POST" })
         headers: apiKeyHeaders(),
         body: JSON.stringify(data),
       });
-      const body: any = await res.json().catch(() => null);
+      const body = (await res.json().catch(() => null)) as {
+        token?: string;
+        error?: { message?: string };
+      } | null;
       if (!res.ok || !body?.token) {
         return {
           ok: false as const,
@@ -185,7 +193,7 @@ export const proxyAdminUnlockStatus = createServerFn({ method: "GET" }).handler(
       headers: { ...apiKeyHeaders(), "X-Admin-Token": token },
       body: JSON.stringify({}),
     });
-    const body: any = await res.json().catch(() => null);
+    const body = (await res.json().catch(() => null)) as { valid?: unknown } | null;
     return { valid: Boolean(body?.valid) };
   } catch {
     return { valid: false };
@@ -434,7 +442,7 @@ export const proxyCreateCoachSession = createServerFn({ method: "POST" })
   });
 
 export const proxyCheckout = createServerFn({ method: "POST" })
-  .validator((d: unknown) => d as { tier: string })
+  .validator((d: unknown) => d as { tier: string; returnTo?: string })
   .handler(async ({ data }) => {
     const token = getSessionToken();
     if (!token) return { error: "not authenticated" };
@@ -444,8 +452,7 @@ export const proxyCheckout = createServerFn({ method: "POST" })
       return { error: "Invalid tier" };
     }
 
-    const returnTo =
-      typeof (data as any).returnTo === "string" ? (data as any).returnTo : "/settings";
+    const returnTo = typeof data.returnTo === "string" ? data.returnTo : "/settings";
     const res = await fetch(`${apiUrl()}/v1/subscriptions/checkout`, {
       method: "POST",
       headers: userHeaders(token),
@@ -458,6 +465,24 @@ export const proxyCheckout = createServerFn({ method: "POST" })
     }
     return body;
   });
+
+export const proxySubscriptionPortal = createServerFn({ method: "POST" }).handler(async () => {
+  const token = getSessionToken();
+  if (!token) return { error: "not authenticated" };
+  const res = await fetch(`${apiUrl()}/v1/subscriptions/portal-session`, {
+    method: "POST",
+    headers: userHeaders(token),
+    body: JSON.stringify({}),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message = body?.error?.message;
+    return {
+      error: typeof message === "string" && message ? message : "billing_portal_unavailable",
+    };
+  }
+  return body as { portal_url: string };
+});
 
 export const proxyMealPlan = createServerFn({ method: "GET" }).handler(async () => {
   const token = getSessionToken();

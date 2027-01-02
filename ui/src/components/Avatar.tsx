@@ -102,7 +102,7 @@ export function Avatar({
     return (
       <span
         className={cn(
-          "flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-orange font-wordmark text-ink",
+          "flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-orange font-wordmark text-white",
           className,
         )}
       >
@@ -134,7 +134,7 @@ export function Avatar({
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-orange font-wordmark text-ink",
+        "flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-orange font-wordmark text-white",
         className,
       )}
       style={colored ? { backgroundColor: avatarColorHex(color) } : undefined}

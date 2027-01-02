@@ -97,6 +97,7 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
     let mut payload = json!({
         "products": [product_id],
         "success_url": success_url,
+        "customer_external_id": account.cf_access_sub,
         "metadata": {
             "user_id": account.cf_access_sub,
             "tier": tier,
@@ -139,6 +140,117 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, body: B
         .ok_or_else(|| ApiError::Internal("No checkout URL in Polar response".into()))?;
 
     Ok(Json(json!({ "checkout_url": checkout_url })))
+}
+
+async fn create_customer_portal_session(
+    state: &AppState,
+    payload: Value,
+) -> Result<String, ApiError> {
+    let url = format!(
+        "{}/v1/customer-sessions/",
+        state.config.polar_api_base.trim_end_matches('/')
+    );
+    let response = state
+        .http
+        .post(url)
+        .bearer_auth(&state.config.polar_access_token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| ApiError::Internal(format!("Polar request failed: {error}")))?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        tracing::error!(%status, "Polar customer session failed");
+        return Err(ApiError::ServiceUnavailable(
+            "Billing portal is temporarily unavailable. Please try again.".into(),
+        ));
+    }
+    let data: Value = serde_json::from_str(&text)
+        .map_err(|_| ApiError::Internal("Failed to parse Polar response".into()))?;
+    data.get("customer_portal_url")
+        .and_then(Value::as_str)
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::Internal("No customer portal URL in Polar response".into()))
+}
+
+/// POST /v1/subscriptions/portal-session — creates a short-lived Polar
+/// customer-portal session for the signed-in user so they can manage or
+/// cancel billing without hunting for a receipt email.
+pub async fn portal_session(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let auth_user = auth::require_user(&state, &headers).await?;
+    if state.config.polar_access_token.is_empty() {
+        return Err(ApiError::ServiceUnavailable(
+            "Billing portal is not configured".into(),
+        ));
+    }
+    let return_url = format!(
+        "{}/settings#plan",
+        state.config.app_url.trim_end_matches('/')
+    );
+    // Preferred: the customer Polar linked via customer_external_id at checkout.
+    match create_customer_portal_session(
+        &state,
+        json!({
+            "external_customer_id": auth_user.user_id,
+            "return_url": return_url,
+        }),
+    )
+    .await
+    {
+        Ok(url) => return Ok(Json(json!({ "portal_url": url }))),
+        Err(error) => {
+            if auth_user.email.trim().is_empty() {
+                return Err(error);
+            }
+        }
+    }
+    // Fallback for customers created before external IDs were sent: look the
+    // Polar customer up by the account email (unique within the organization).
+    let list_url = format!(
+        "{}/v1/customers/",
+        state.config.polar_api_base.trim_end_matches('/')
+    );
+    let response = state
+        .http
+        .get(list_url)
+        .query(&[("email", auth_user.email.as_str()), ("limit", "10")])
+        .bearer_auth(&state.config.polar_access_token)
+        .send()
+        .await
+        .map_err(|error| ApiError::Internal(format!("Polar request failed: {error}")))?;
+    if !response.status().is_success() {
+        return Err(ApiError::ServiceUnavailable(
+            "Billing portal is temporarily unavailable. Please try again.".into(),
+        ));
+    }
+    let data: Value = response
+        .json()
+        .await
+        .map_err(|_| ApiError::Internal("Failed to parse Polar response".into()))?;
+    let customer_id = data
+        .get("items")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("email")
+                    .and_then(Value::as_str)
+                    .is_some_and(|email| email.eq_ignore_ascii_case(&auth_user.email))
+            })
+        })
+        .and_then(|item| item.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable("No Polar customer found for this account".into())
+        })?;
+    let url = create_customer_portal_session(
+        &state,
+        json!({ "customer_id": customer_id, "return_url": return_url }),
+    )
+    .await?;
+    Ok(Json(json!({ "portal_url": url })))
 }
 
 #[derive(serde::Deserialize)]
@@ -352,6 +464,16 @@ async fn process_subscription(
         .get("cancel_at_period_end")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let customer_id = data
+        .get("customer_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            data.get("customer")
+                .and_then(|customer| customer.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
 
     let store = &state.dynamo;
     let resolved = resolve_user_dynamo(store, data).await?;
@@ -409,6 +531,7 @@ async fn process_subscription(
         period_start,
         period_end,
         cancel,
+        customer_id.as_deref(),
     )
     .await
 }
@@ -510,6 +633,7 @@ async fn upsert_subscription_dynamo(
     period_start: Option<&str>,
     period_end: Option<&str>,
     cancel: bool,
+    customer_id: Option<&str>,
 ) -> Result<(), ApiError> {
     let partition = user_partition("subscriptions", user_id);
     for _ in 0..5 {
@@ -549,6 +673,13 @@ async fn upsert_subscription_dynamo(
             "current_period_start": period_start,
             "current_period_end": period_end,
             "cancel_at_period_end": i64::from(cancel),
+            "polar_customer_id": customer_id
+                .map(|value| json!(value))
+                .or_else(|| {
+                    old.as_ref()
+                        .and_then(|row| row.payload.get("polar_customer_id").cloned())
+                })
+                .unwrap_or(Value::Null),
             "created_at": created_at,
             "updated_at": now,
         });
@@ -687,20 +818,6 @@ fn verify_webhook(
         return None;
     }
 
-    // Legacy Polar signature: `polar-signature: <hex hmac>`. Kept for
-    // in-flight webhook configuration migrations; has no id or timestamp.
-    if let Some(signature) = headers
-        .get("polar-signature")
-        .and_then(|value| value.to_str().ok())
-    {
-        let provided = signature.trim_start_matches("sha256=");
-        if let Ok(provided) = hex::decode(provided) {
-            if verify_hmac(secret.as_bytes(), body, &provided) {
-                return Some(VerifiedWebhook { event_id: None });
-            }
-        }
-    }
-
     None
 }
 
@@ -788,17 +905,14 @@ mod tests {
     }
 
     #[test]
-    fn legacy_webhook_signature_is_accepted_without_timestamp() {
+    fn legacy_webhook_signature_without_id_or_timestamp_is_rejected() {
         let secret = "legacy-secret";
         let body = br#"{"type":"order.paid"}"#;
         let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
         mac.update(body);
         let signature = hex::encode(mac.finalize().into_bytes());
         let headers = headers_with(&[("polar-signature", signature)]);
-        assert_eq!(
-            verify_webhook(&headers, body, secret, 1_767_225_600),
-            Some(VerifiedWebhook { event_id: None })
-        );
+        assert!(verify_webhook(&headers, body, secret, 1_767_225_600).is_none());
         assert!(verify_webhook(&headers, b"{}", secret, 1_767_225_600).is_none());
     }
 

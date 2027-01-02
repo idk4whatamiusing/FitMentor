@@ -98,6 +98,75 @@ pub async fn delete_account(
     Ok(Json(json!({ "ok": true })))
 }
 
+fn validate_profile_fields(body: &Value) -> Result<(), ApiError> {
+    let bad = || ApiError::BadRequest("invalid profile field".into());
+    if let Some(v) = body.get("name") {
+        let name = v.as_str().ok_or_else(bad)?.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(bad());
+        }
+    }
+    if let Some(v) = body.get("age") {
+        let age = v.as_i64().ok_or_else(bad)?;
+        if !(18..=120).contains(&age) {
+            return Err(bad());
+        }
+    }
+    let enum_check = |key: &str, allowed: &[&str]| -> Result<(), ApiError> {
+        if let Some(v) = body.get(key) {
+            let value = v.as_str().ok_or_else(bad)?;
+            if !allowed.contains(&value) {
+                return Err(bad());
+            }
+        }
+        Ok(())
+    };
+    enum_check("gender", &["male", "female", "other"])?;
+    enum_check(
+        "goal",
+        &["fat_loss", "muscle_gain", "strength", "recomp", "general"],
+    )?;
+    enum_check("place", &["gym", "home"])?;
+    enum_check("experience", &["beginner", "intermediate", "advanced"])?;
+    enum_check("diet", &["veg", "egg", "nonveg"])?;
+    if let Some(v) = body.get("heightCm") {
+        let n = v.as_f64().ok_or_else(bad)?;
+        if !(50.0..=300.0).contains(&n) {
+            return Err(bad());
+        }
+    }
+    if let Some(v) = body.get("weightKg") {
+        let n = v.as_f64().ok_or_else(bad)?;
+        if !(20.0..=500.0).contains(&n) {
+            return Err(bad());
+        }
+    }
+    if let Some(v) = body.get("daysPerWeek") {
+        let n = v.as_i64().ok_or_else(bad)?;
+        if !(1..=7).contains(&n) {
+            return Err(bad());
+        }
+    }
+    if let Some(v) = body.get("budgetPerDay") {
+        let n = v.as_i64().ok_or_else(bad)?;
+        if !(0..=100_000).contains(&n) {
+            return Err(bad());
+        }
+    }
+    if let Some(v) = body.get("healthConditions") {
+        let items = v.as_array().ok_or_else(bad)?;
+        if items.len() > 20
+            || items.iter().any(|item| {
+                item.as_str()
+                    .is_none_or(|text| text.trim().is_empty() || text.chars().count() > 80)
+            })
+        {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
 pub async fn update_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -106,6 +175,7 @@ pub async fn update_profile(
     let auth_user = auth::require_user(&state, &headers).await?;
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid json".into()))?;
+    validate_profile_fields(&body)?;
     let store = &state.dynamo;
     let (mut user, _) = dynamo_user::find_user(store, &auth_user.user_id)
         .await
@@ -114,6 +184,11 @@ pub async fn update_profile(
     dynamo_user::ensure_profile(store, &user.id)
         .await
         .map_err(|_| account_error())?;
+    let existing_profile = dynamo_user::find_profile(store, &user.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|(profile, _)| profile);
     if let Some(name) = body.get("name").and_then(Value::as_str) {
         user = dynamo_user::upsert_user(store, &auth_user.user_id, &user.email, Some(name))
             .await
@@ -141,6 +216,30 @@ pub async fn update_profile(
         })
         .collect();
     if let Some(health) = body.get("healthConditions") {
+        let nonempty = health.as_array().is_some_and(|items| !items.is_empty());
+        if nonempty {
+            let requested = body.get("healthConsentVersion").and_then(Value::as_str);
+            let already_consented = existing_profile
+                .as_ref()
+                .and_then(|profile| profile.health_consent_version.as_deref())
+                == Some(crate::handlers::auth_api::SUPPORTED_LEGAL_VERSION);
+            if crate::handlers::auth_api::legal_version_supported(requested) {
+                changes.push((
+                    "health_consent_version".into(),
+                    json!(crate::handlers::auth_api::SUPPORTED_LEGAL_VERSION),
+                ));
+                changes.push(("health_consent_at".into(), json!(crate::db::now_text())));
+            } else if !already_consented {
+                return Err(ApiError::BadRequest(
+                    "health_consent_required: confirm consent before saving health information"
+                        .into(),
+                ));
+            }
+        } else {
+            // Clearing the selections withdraws health-data consent.
+            changes.push(("health_consent_version".into(), Value::Null));
+            changes.push(("health_consent_at".into(), Value::Null));
+        }
         changes.push((
             "health_conditions".into(),
             Value::String(health.to_string()),
@@ -325,4 +424,25 @@ pub async fn update_protein_target(
     .await
     .map_err(|_| account_error())?;
     Ok(Json(json!({ "data": { "user": user.to_json() } })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn profile_validation_rejects_bad_types_and_ranges() {
+        assert!(validate_profile_fields(&json!({ "age": 17 })).is_err());
+        assert!(validate_profile_fields(&json!({ "age": "30" })).is_err());
+        assert!(validate_profile_fields(&json!({ "gender": "admin" })).is_err());
+        assert!(validate_profile_fields(&json!({ "healthConditions": "diabetes" })).is_err());
+        assert!(validate_profile_fields(&json!({ "healthConditions": ["x".repeat(81)] })).is_err());
+        assert!(validate_profile_fields(&json!({
+            "name": "Asha", "age": 30, "gender": "female", "heightCm": 165,
+            "weightKg": 60, "daysPerWeek": 4, "budgetPerDay": 200,
+            "healthConditions": ["asthma"]
+        }))
+        .is_ok());
+    }
 }
