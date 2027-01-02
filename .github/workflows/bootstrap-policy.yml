@@ -50,11 +50,15 @@ jobs:
                   pol = json.loads(urllib.parse.unquote(doc))
           else:
               pol = doc
-          stmts = pol.get("Statement", [])
-          existing = {s.get("Sid") for s in stmts if isinstance(s, dict)}
-          new = []
-          if "MonitoringAlarms" not in existing:
-              new.append({
+          # Canonicalize: drop any previous versions of these statements,
+          # then append the current canonical ones (idempotent).
+          canonical_sids = {"MonitoringAlarms", "AlertTopics", "Budgets"}
+          stmts = [
+              s for s in pol.get("Statement", [])
+              if not (isinstance(s, dict) and s.get("Sid") in canonical_sids)
+          ]
+          new = [
+              {
                   "Sid": "MonitoringAlarms",
                   "Effect": "Allow",
                   "Action": [
@@ -63,9 +67,8 @@ jobs:
                       "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource",
                   ],
                   "Resource": f"arn:aws:cloudwatch:{region}:{acct}:alarm:fitmentor-*",
-              })
-          if "AlertTopics" not in existing:
-              new.append({
+              },
+              {
                   "Sid": "AlertTopics",
                   "Effect": "Allow",
                   "Action": [
@@ -75,24 +78,23 @@ jobs:
                       "sns:TagResource", "sns:UntagResource", "sns:ListTagsForResource",
                   ],
                   "Resource": f"arn:aws:sns:{region}:{acct}:fitmentor-*",
-              })
-          if "Budgets" not in existing:
-              new.append({
+              },
+              {
                   "Sid": "Budgets",
                   "Effect": "Allow",
                   "Action": [
                       "budgets:CreateBudget", "budgets:DeleteBudget",
                       "budgets:ModifyBudget", "budgets:ViewBudget",
+                      "budgets:ListTagsForResource", "budgets:TagResource",
+                      "budgets:UntagResource",
                   ],
                   "Resource": "*",
-              })
-          if not new:
-              print("Already applied: MonitoringAlarms/AlertTopics/Budgets present")
-          else:
-              pol["Statement"] = stmts + new
-              with open("/tmp/policy-new.json", "w") as f:
-                  json.dump(pol, f)
-              print("Adding statements:", [s["Sid"] for s in new])
+              },
+          ]
+          pol["Statement"] = stmts + new
+          with open("/tmp/policy-new.json", "w") as f:
+              json.dump(pol, f)
+          print("Writing canonical statements:", [s["Sid"] for s in new])
           PYEOF
           if [ -f /tmp/policy-new.json ]; then
             aws iam put-role-policy \

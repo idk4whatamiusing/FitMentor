@@ -379,7 +379,7 @@ export function MacroBar({
         <span className="text-xs font-medium text-foreground">{label}</span>
         <span className="text-[11px] tabular-nums text-muted-foreground">
           {value}
-          <span className="text-muted-foreground/60"> / {target}</span>
+          <span className="text-muted-foreground"> / {target}</span>
         </span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -523,7 +523,7 @@ export function SleepCard({
               )}
               style={{ height: `${Math.max(8, ((value || 0) / max) * 100)}%` }}
             />
-            <span className="text-[8px] font-medium uppercase text-muted-foreground/60">
+            <span className="text-[8px] font-medium uppercase text-muted-foreground">
               {labels[index] ?? ""}
             </span>
           </div>

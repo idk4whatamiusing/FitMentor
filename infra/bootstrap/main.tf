@@ -324,6 +324,9 @@ data "aws_iam_policy_document" "deploy" {
       "budgets:DeleteBudget",
       "budgets:ModifyBudget",
       "budgets:ViewBudget",
+      "budgets:ListTagsForResource",
+      "budgets:TagResource",
+      "budgets:UntagResource",
     ]
     resources = ["*"]
   }

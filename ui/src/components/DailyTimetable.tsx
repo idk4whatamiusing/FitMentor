@@ -198,7 +198,7 @@ export function DailyTimetable({ plan }: { plan: WorkoutDay[] }) {
                           <span className="mt-auto line-clamp-2 text-xs font-semibold leading-snug">
                             {title}
                           </span>
-                          <span className="mt-1 text-[10px] opacity-70">
+                          <span className="mt-1 text-[10px] text-muted-foreground">
                             {isWorkout ? `${workout?.exercises.length ?? 0} moves` : "Meal"}
                           </span>
                         </div>
