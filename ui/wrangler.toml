@@ -9,8 +9,6 @@ pages_build_output_dir = "dist"
 binding = "fitmentor_sessions"
 id = "9b4c02d2a3cf4bce95d7950f76c2249c"
 
-[ai]
-binding = "AI"
 
 # === Set these in Cloudflare Pages dashboard → Settings → Environment variables ===
 # GOOGLE_CLIENT_ID=
