@@ -1,0 +1,31 @@
+name: Uptime check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: API readiness + web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: API readiness (DynamoDB probe)
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 10 "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws/v1/health/ready"
+          echo
+          curl -fsS --max-time 10 "https://vfvwjpw567ghnqwknc2m74thx40jmpiw.lambda-url.ap-south-1.on.aws/v1/health"
+      - name: Web app + security.txt
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 -o /dev/null "https://app.fitmentor.gt.tc/"
+          curl -fsS --max-time 15 -o /dev/null "https://app.fitmentor.gt.tc/.well-known/security.txt"

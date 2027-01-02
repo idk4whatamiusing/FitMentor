@@ -36,7 +36,9 @@ jobs:
 
   web:
     name: Web App
-    needs: [shared]
+    # Deploy only after E2E (incl. axe) and Lighthouse pass — these jobs
+    # previously ran in parallel and could not block a bad deploy.
+    needs: [e2e, lighthouse]
     runs-on: ubuntu-latest
     defaults:
       run:

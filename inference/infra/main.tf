@@ -571,3 +571,86 @@ output "ecr_repository_url" {
 output "usage_table_name" {
   value = aws_dynamodb_table.usage.name
 }
+
+# Monitoring: error/throttle alarms for every inference Lambda -> SNS.
+data "aws_iam_policy_document" "alerts_topic" {
+  statement {
+    sid    = "AllowCloudWatchAlarms"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values = [
+        "arn:aws:cloudwatch:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:alarm:*",
+      ]
+    }
+  }
+}
+
+resource "aws_sns_topic" "alerts" {
+  name = "fitmentor-inference-alerts"
+}
+
+resource "aws_sns_topic_policy" "alerts" {
+  arn    = aws_sns_topic.alerts.arn
+  policy = data.aws_iam_policy_document.alerts_topic.json
+}
+
+locals {
+  inference_alarm_targets = {
+    inference = aws_lambda_function.inference.function_name
+    vision    = aws_lambda_function.vision.function_name
+    asr       = aws_lambda_function.asr.function_name
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
+  for_each = local.inference_alarm_targets
+
+  alarm_name          = "fitmentor-${each.key}-errors"
+  alarm_description   = "${each.value} reported errors (3+ in each of two consecutive 5-minute windows)"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = each.value
+  }
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
+  for_each = local.inference_alarm_targets
+
+  alarm_name          = "fitmentor-${each.key}-throttles"
+  alarm_description   = "${each.value} was throttled (concurrency limit reached)"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Throttles"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = each.value
+  }
+
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
