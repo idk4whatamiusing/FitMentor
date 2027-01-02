@@ -53,8 +53,8 @@ export function ProfilePane({
   const draftTargets = draft ? calcTargets(draft) : null;
 
   const persistProfile = async (next: Profile): Promise<boolean> => {
-    const res: any = await saveProfileServer({ data: next });
-    if (res && res.ok === false) return false;
+    const res = await saveProfileServer({ data: next });
+    if (res && typeof res === "object" && "ok" in res && res.ok === false) return false;
     saveProfile(next);
     return true;
   };
@@ -127,7 +127,16 @@ export function ProfilePane({
       // Route through the same server-fn pair uploadAvatarBlob uses, but with
       // this page's useServerFn wrappers for native compatibility.
       const presigned = await requestAvatarServer({ data: { contentType, size: blob.size } });
-      const upload = (presigned as any)?.data;
+      const upload = (
+        presigned as {
+          data?: {
+            uploadUrl: string;
+            key: string;
+            expiresIn: number;
+            headers: Record<string, string>;
+          };
+        } | null
+      )?.data;
       if (!upload) throw new Error("Avatar uploads are not available right now.");
       const response = await fetch(upload.uploadUrl, {
         method: "PUT",
@@ -149,11 +158,10 @@ export function ProfilePane({
     if (avatarBusy || !profile) return;
     setAvatarBusy(true);
     try {
-      const res: any = await removeAvatarServer();
+      await removeAvatarServer();
       const updated = { ...profile, avatarKey: null, avatarUrl: null };
       saveProfile(updated);
       setDraft((prev) => (prev ? { ...prev, avatarKey: null, avatarUrl: null } : prev));
-      void res;
       toast.success("Avatar removed");
     } catch {
       toast.error("Could not remove your avatar");

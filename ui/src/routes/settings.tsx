@@ -91,8 +91,9 @@ function SettingsPage() {
     }
   }, [profile]);
 
-  const applyServerSubscription = (json: any): boolean => {
-    const srv = json?.data?.subscription;
+  const applyServerSubscription = (json: unknown): boolean => {
+    const srv = (json as { data?: { subscription?: { tier?: string; currentPeriodEnd?: string } } })
+      ?.data?.subscription;
     if (!srv?.tier || srv.tier === "free") return false;
     const now = new Date();
     saveSubscription({
@@ -125,9 +126,11 @@ function SettingsPage() {
     let attempts = 6;
     const poll = () => {
       getSubServer()
-        .then((json: any) => {
+        .then((json) => {
           if (applyServerSubscription(json)) {
-            toast.success(`${getPlanName(json.data.subscription.tier)} plan activated`);
+            const tier = (json as { data?: { subscription?: { tier: PlanTier } } }).data
+              ?.subscription?.tier;
+            if (tier) toast.success(`${getPlanName(tier)} plan activated`);
           } else if (attempts > 0) {
             attempts -= 1;
             setTimeout(poll, 2000);
@@ -173,7 +176,6 @@ function SettingsPage() {
 
   useEffect(() => {
     if (section === "privacy") void loadBlocked();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section]);
 
   const activeSub =
@@ -185,8 +187,9 @@ function SettingsPage() {
     const next = { ...prefs, [key]: !prefs[key] };
     setPrefs(next);
     try {
-      const res: any = await saveProfileServer({ data: { ...profile, notificationPrefs: next } });
-      if (res && res.ok === false) throw new Error("save failed");
+      const res = await saveProfileServer({ data: { ...profile, notificationPrefs: next } });
+      if (res && typeof res === "object" && "ok" in res && res.ok === false)
+        throw new Error("save failed");
       saveProfile({ ...profile, notificationPrefs: next });
     } catch {
       setPrefs(prefs);

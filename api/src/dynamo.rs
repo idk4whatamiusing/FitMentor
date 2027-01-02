@@ -135,6 +135,17 @@ impl DynamoStore {
         &self.table
     }
 
+    /// Cheap liveness-of-dependency check for readiness probes.
+    pub async fn ping(&self) -> Result<(), String> {
+        self.client
+            .describe_table()
+            .table_name(&self.table)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub async fn get(&self, pk: &str, sk: &str) -> Result<Option<DynamoRow>, String> {
         let cache_key = format!("G\0{pk}\0{sk}");
         if let Some(rows) = self.cache.get(&cache_key, Instant::now()) {

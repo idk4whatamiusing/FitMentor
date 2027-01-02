@@ -117,9 +117,10 @@ export async function getGoogleAuthUrl(opts?: { data?: { mode?: string } }): Pro
   let token: string;
   try {
     token = await pollForToken(start.state);
-  } catch (e) {
-    const challenge = (e as any)?.challenge as string | undefined;
-    if ((e as Error)?.message === "totp_required" && challenge) {
+  } catch (e: unknown) {
+    const challengeValue = (e as { challenge?: unknown })?.challenge;
+    const challenge = typeof challengeValue === "string" ? challengeValue : undefined;
+    if (e instanceof Error && e.message === "totp_required" && challenge) {
       try {
         localStorage.setItem("fitmentor.totpChallenge", challenge);
       } catch {
@@ -147,7 +148,12 @@ export type EmailAuthResult =
 async function apiJson(
   path: string,
   init: { method?: string; body?: unknown; authed?: boolean; timeoutMs?: number } = {},
-): Promise<{ ok: boolean; status: number; data: any }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- API JSON boundary; callers narrow fields before use
+  data: any;
+}> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (init.authed) {
     const token = await getToken();
@@ -167,17 +173,24 @@ async function apiJson(
   }
 }
 
-function apiErrorMessage(data: any, fallback: string): string {
-  const message = data?.error?.message;
+function apiErrorMessage(data: unknown, fallback: string): string {
+  const record = data as { error?: { message?: unknown } } | null;
+  const message = record?.error?.message;
   return typeof message === "string" && message ? message : fallback;
 }
 
-function toEmailUser(user: any): EmailUser {
+function toEmailUser(user: unknown): EmailUser {
+  const record = (user ?? {}) as {
+    sub?: unknown;
+    email?: unknown;
+    name?: unknown;
+    emailVerified?: unknown;
+  };
   return {
-    sub: String(user?.sub ?? ""),
-    email: String(user?.email ?? ""),
-    name: String(user?.name ?? ""),
-    emailVerified: Boolean(user?.emailVerified),
+    sub: String(record.sub ?? ""),
+    email: String(record.email ?? ""),
+    name: String(record.name ?? ""),
+    emailVerified: Boolean(record.emailVerified),
   };
 }
 
@@ -242,7 +255,7 @@ export async function checkAdminSession() {
     }
     return { valid: Boolean(body?.valid) };
   } catch (e) {
-    if ((e as any)?.status === 401) {
+    if ((e as { status?: unknown })?.status === 401) {
       try {
         localStorage.removeItem("fitmentor.adminToken");
       } catch {

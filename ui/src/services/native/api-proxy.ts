@@ -297,7 +297,12 @@ export async function proxyAdminUnlock(opts: {
   | { ok: false; error: string }
 > {
   try {
-    const body: any = await request("/v1/admin/unlock", {
+    const body = await request<{
+      token?: string;
+      requiresTotp?: boolean;
+      challenge?: string;
+      error?: { message?: string };
+    }>("/v1/admin/unlock", {
       method: "POST",
       body: JSON.stringify(opts.data),
       keepSessionOn401: true,
@@ -323,11 +328,14 @@ export async function proxyAdminUnlockVerify(opts: {
   data: { code: string; challenge: string };
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const body: any = await request("/v1/admin/unlock/verify", {
-      method: "POST",
-      body: JSON.stringify(opts.data),
-      keepSessionOn401: true,
-    });
+    const body = await request<{ token?: string; error?: { message?: string } }>(
+      "/v1/admin/unlock/verify",
+      {
+        method: "POST",
+        body: JSON.stringify(opts.data),
+        keepSessionOn401: true,
+      },
+    );
     if (body?.token) {
       try {
         localStorage.setItem("fitmentor.adminToken", body.token);
@@ -344,7 +352,7 @@ export async function proxyAdminUnlockVerify(opts: {
 
 export async function proxyAdminUnlockStatus(): Promise<{ valid: boolean }> {
   try {
-    const body: any = await request("/v1/admin/unlock/status", {
+    const body = await request<{ valid?: unknown }>("/v1/admin/unlock/status", {
       method: "POST",
       body: JSON.stringify({}),
       keepSessionOn401: true,

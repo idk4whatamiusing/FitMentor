@@ -15,7 +15,9 @@
     "format": "prettier --write .",
     "preview:mobile": "VITE_API_URL=/ VITE_FORCE_NATIVE=1 FITMENTOR_TARGET=mobile vite build && node scripts/prepare-mobile.mjs && node scripts/serve-mobile.mjs",
     "test:e2e": "playwright test",
-    "test:lighthouse": "lhci autorun"
+    "test:lighthouse": "lhci autorun",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "test:lighthouse:mobile": "lhci autorun --config=lighthouserc.mobile.json"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^11.0.0",

@@ -51,9 +51,15 @@ jobs:
           cache: npm
       - run: npm ci
         working-directory: .
+      - name: Audit production dependencies
+        working-directory: .
+        run: npm audit --omit=dev
+      - name: Lint auth/security surface
+        run: npx eslint src/utils/oauth.ts src/utils/env.ts src/utils/auth-state.ts src/utils/web-session.ts src/utils/session-token.ts src/utils/legal.ts src/utils/security-headers.ts src/server.ts src/start.ts src/services/api-proxy.ts src/services/community-proxy.ts src/services/coach-functions.ts src/services/coach-request.server.ts src/services/coach-sessions.server.ts src/services/sync.ts src/services/meal-entries.ts src/services/ai-media.ts e2e playwright.config.ts
       - run: npx tsc --noEmit
       - run: node --experimental-strip-types --test tests/*.test.mjs
       - run: npm run build
+      - run: npm run check:bundle
       - name: Install video tools
         if: github.ref == 'refs/heads/main'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
@@ -122,6 +128,7 @@ jobs:
             exit 1
           fi
           npm run test:lighthouse
+          npm run test:lighthouse:mobile
 
   api:
     name: Rust API (api)

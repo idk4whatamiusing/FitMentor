@@ -60,6 +60,27 @@ async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": "1.0.0" }))
 }
 
+/// Readiness: process is up **and** DynamoDB answers. No data is exposed.
+async fn readiness(State(state): State<AppState>) -> (axum::http::StatusCode, Json<Value>) {
+    match tokio::time::timeout(std::time::Duration::from_secs(3), state.dynamo.ping()).await {
+        Ok(Ok(())) => (
+            axum::http::StatusCode::OK,
+            Json(json!({ "status": "ready", "dynamodb": "ok" })),
+        ),
+        Ok(Err(error)) => {
+            tracing::error!(%error, "readiness check failed");
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "status": "not_ready", "dynamodb": "error" })),
+            )
+        }
+        Err(_) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "not_ready", "dynamodb": "timeout" })),
+        ),
+    }
+}
+
 /// Hard cap on request bodies. Multipart media goes straight to S3 via
 /// presigned PUTs, so JSON API payloads are small.
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -130,6 +151,7 @@ pub fn router(state: AppState) -> Router {
     let cors = cors_layer(&state.config.app_url);
     Router::new()
         .route("/v1/health", get(health))
+        .route("/v1/health/ready", get(readiness))
         // mobile auth
         .route("/v1/auth/google", post(auth_api::google))
         .route("/v1/auth/google/web", post(auth_api::google_web))
